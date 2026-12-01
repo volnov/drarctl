@@ -1,0 +1,5 @@
+# The `fulfillment-reports` resource and its actions.
+
+require "./fulfillment_reports/resource"
+require "./fulfillment_reports/list"
+require "./fulfillment_reports/get"

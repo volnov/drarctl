@@ -1,0 +1,18 @@
+/bin/*
+!/bin/.gitkeep
+/lib/
+/.shards/
+*.dwarf
+
+# Libraries don't need dependency lock
+# Dependencies will be locked in applications that use them
+/shard.lock
+
+# Generated documentation
+/docs/
+
+# Project Management
+TODO.md
+
+# Per-task git worktrees
+/work/

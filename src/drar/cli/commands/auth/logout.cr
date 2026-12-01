@@ -1,0 +1,22 @@
+require "../../command"
+
+module Drar
+  module CLI
+    # Revokes the session's token when the API accepts it and forgets the
+    # tokens either way.
+    class AuthLogout < Command
+      getter resource : String = "auth"
+      getter action : String = "logout"
+      getter summary : String = "Sign out and forget the tokens"
+
+      def run(options : Options, output : IO) : Int32
+        options.client.logout!
+        output.puts "Signed out."
+
+        EXIT_SUCCESS
+      end
+    end
+
+    register AuthLogout.new
+  end
+end

@@ -1,0 +1,160 @@
+require "option_parser"
+require "uri"
+
+require "../client"
+require "../session"
+require "./flags"
+require "./formatters"
+
+module Drar
+  module CLI
+    # The flags of one invocation, resolved against the environment: a flag
+    # beats its variable.
+    class Options
+      ENV_API_URL   = "DRAR_API_URL"
+      ENV_CLIENT_ID = "DRAR_CLIENT_ID"
+      ENV_SCOPE     = "DRAR_SCOPE"
+      ENV_FORMAT    = "DRAR_FORMAT"
+
+      # The base URL, from `--api-url` or `DRAR_API_URL`.
+      getter api_url : String
+
+      # The public OAuth client id, from `--client-id` or `DRAR_CLIENT_ID`.
+      getter client_id : String?
+
+      # The scopes `auth login` asks for, from `--scope` or `DRAR_SCOPE`.
+      getter scope : String
+
+      # What was not a flag: the resource, the action, then the arguments.
+      getter args : Array(String)
+
+      # The flags of the command this run names.
+      getter flags : Flags
+
+      # The output format, from `--format` or `DRAR_FORMAT`.
+      getter format : String
+
+      # Whether `--verbose` asked the client to trace what it does.
+      getter? verbose : Bool
+
+      # Whether `-h` or `--help` was passed.
+      getter? help : Bool
+
+      # Whether `--version` was passed.
+      getter? version : Bool
+
+      # The tokens this run uses. Shared by a shell, built from the
+      # environment by a one-shot run.
+      getter session : Session
+
+      # The IO `auth login` reads an answer from.
+      getter input : IO
+
+      # The IO a prompt is written to.
+      getter error : IO
+
+      @client : Client?
+
+      def initialize(
+        @env : Hash(String, String) = ENV.to_h,
+        session : Session? = nil,
+        @input : IO = STDIN,
+        @error : IO = STDERR,
+      )
+        @args = [] of String
+        @flags = Flags.new(@env)
+        @help = false
+        @version = false
+        @verbose = false
+        @api_url = @env[ENV_API_URL]?.presence || DEFAULT_API_URL
+        @client_id = @env[ENV_CLIENT_ID]?.presence
+        @scope = @env[ENV_SCOPE]?.presence || DEFAULT_SCOPE
+        @format = @env[ENV_FORMAT]?.presence || Formatter::DEFAULT
+        @session = session || Session.from_env(@env)
+      end
+
+      # Parses *args* against *env*, with *command*'s own flags on top of the
+      # global ones.
+      def self.parse(
+        args : Array(String),
+        env : Hash(String, String) = ENV.to_h,
+        command : Command? = nil,
+        session : Session? = nil,
+        input : IO = STDIN,
+        error : IO = STDERR,
+      ) : Options
+        options = new(env, session, input, error)
+        options.parser(command).parse args.dup
+        options
+      end
+
+      # The words of *args* that are not a flag nor the value of one.
+      def self.positional(args : Array(String), env : Hash(String, String) = ENV.to_h) : Array(String)
+        options = new(env)
+        parser = options.parser
+        parser.invalid_option { }
+        parser.missing_option { }
+        parser.parse args.dup
+        options.args
+      end
+
+      # The command's own arguments: `#args` without the resource and action.
+      def arguments : Array(String)
+        args[2..]? || [] of String
+      end
+
+      # The parser for this invocation: *command*'s own flags, then the global
+      # ones.
+      def parser(command : Command? = nil, banner : String? = nil) : OptionParser
+        OptionParser.new do |parser|
+          parser.banner = banner if banner
+          command.try &.setup(parser, @flags)
+
+          parser.on("--api-url=URL", "API base URL (#{ENV_API_URL})") do |value|
+            @api_url = value.presence || DEFAULT_API_URL
+          end
+          parser.on("--client-id=UUID", "OAuth client id (#{ENV_CLIENT_ID})") do |value|
+            @client_id = value.presence
+          end
+          parser.on("--scope=SCOPES", "Scopes auth login asks for (#{ENV_SCOPE})") do |value|
+            @scope = value.presence || DEFAULT_SCOPE
+          end
+          parser.on("--format=FORMAT", "Render the records as #{Formatter.names.join(", ")} (#{ENV_FORMAT})") do |value|
+            @format = value
+          end
+          parser.on("--verbose", "Trace each request and response, including credentials, to stderr") do
+            @verbose = true
+          end
+          parser.on("-h", "--help", "Show help for the program, a resource, or one action") do
+            @help = true
+          end
+          parser.on("--version", "Print the version, and what it was built from") do
+            @version = true
+          end
+
+          parser.invalid_option { |flag| raise UsageError.new("unknown flag #{flag}") }
+          parser.missing_option { |flag| raise UsageError.new("#{flag} needs a value") }
+          parser.unknown_args { |args, after_dash| @args = args + after_dash }
+        end
+      end
+
+      # The formatter `#format` names.
+      #
+      # Raises `UsageError` for a name no format answers to. Asked for where
+      # records are rendered, so `drarctl help` works with a stale variable.
+      def formatter : Formatter
+        Formatter.for?(@format) ||
+          raise UsageError.new("unknown format #{@format.inspect}: pick one of #{Formatter.names.join(", ")}")
+      end
+
+      # The client for this invocation, built on first use and kept.
+      def client : Client
+        @client ||= begin
+          Client.new(api_url, session)
+        rescue ex : URI::Error | ArgumentError
+          raise UsageError.new("--api-url is not a usable URL: #{api_url.inspect} (#{ex.message})")
+        end
+      end
+    end
+  end
+end

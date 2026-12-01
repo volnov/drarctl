@@ -1,0 +1,510 @@
+require "http/client"
+require "json"
+require "log"
+require "openssl"
+require "uri"
+
+require "./error"
+require "./session"
+require "./version"
+
+module Drar
+  # The answer to `POST /api/oauth/device/code`.
+  struct DeviceCode
+    getter device_code : String
+    getter user_code : String
+    getter verification_uri : String
+    getter verification_uri_complete : String?
+    getter expires_in : Int32
+    getter interval : Int32
+    getter message : String?
+
+    def initialize(
+      @device_code : String,
+      @user_code : String,
+      @verification_uri : String,
+      @verification_uri_complete : String? = nil,
+      @expires_in : Int32 = 900,
+      @interval : Int32 = 5,
+      @message : String? = nil,
+    )
+    end
+
+    # Reads a device-code response, refusing one that leaves out a field the
+    # polling loop needs.
+    def self.from_json(body : String) : DeviceCode
+      json = JSON.parse(body)
+      device_code = json["device_code"]?.try(&.as_s?)
+      user_code = json["user_code"]?.try(&.as_s?)
+      verification_uri = json["verification_uri"]?.try(&.as_s?)
+
+      unless device_code && user_code && verification_uri
+        raise Drar::Error.new("the API returned an incomplete device code")
+      end
+
+      new(
+        device_code: device_code,
+        user_code: user_code,
+        verification_uri: verification_uri,
+        verification_uri_complete: json["verification_uri_complete"]?.try(&.as_s?),
+        expires_in: integer(json["expires_in"]?) || 900,
+        interval: integer(json["interval"]?) || 5,
+        message: json["message"]?.try(&.as_s?),
+      )
+    end
+
+    # What to show the user when the API sent no complete link of its own.
+    def complete_link : String
+      if complete = @verification_uri_complete
+        return complete
+      end
+
+      separator = @verification_uri.includes?('?') ? "&" : "?"
+      "#{@verification_uri}#{separator}user_code=#{URI.encode_path_segment(@user_code)}"
+    end
+
+    private def self.integer(value : JSON::Any?) : Int32?
+      value.try(&.as_i?) || value.try(&.as_s?).try(&.to_i32?)
+    end
+  end
+
+  # The answer to a successful `POST /api/oauth/token`.
+  struct Tokens
+    getter access_token : String
+    getter refresh_token : String?
+    getter token_type : String?
+    getter expires_in : Int32?
+    getter scope : String?
+
+    def initialize(
+      @access_token : String,
+      @refresh_token : String? = nil,
+      @token_type : String? = nil,
+      @expires_in : Int32? = nil,
+      @scope : String? = nil,
+    )
+    end
+
+    def self.from_json(json : JSON::Any) : Tokens
+      access_token = json["access_token"]?.try(&.as_s?)
+      raise Drar::Error.new("the API returned no access token") unless access_token
+
+      new(
+        access_token: access_token,
+        refresh_token: json["refresh_token"]?.try(&.as_s?),
+        token_type: json["token_type"]?.try(&.as_s?),
+        expires_in: json["expires_in"]?.try(&.as_i?) || json["expires_in"]?.try(&.as_s?).try(&.to_i32?),
+        scope: json["scope"]?.try(&.as_s?),
+      )
+    end
+  end
+
+  # One page of records from a list endpoint.
+  struct Page
+    getter records : Array(JSON::Any)
+    getter total_count : Int32
+    getter total_pages : Int32
+    getter page : Int32
+
+    def initialize(
+      @records : Array(JSON::Any),
+      @total_count : Int32,
+      @total_pages : Int32,
+      @page : Int32 = 1,
+    )
+    end
+
+    # Reads either the Grape envelope (`results`/`total_count`/`total_pages`)
+    # or a defensively handled `data`/`meta` shape.
+    def self.parse(body : String, page : Int32 = 1, per_page : Int32 = 25) : Page
+      json = JSON.parse(body)
+      per_page = 1 if per_page <= 0
+
+      return bare_page(json, page, per_page) unless json.as_h?
+
+      records = records_from(json)
+      total_count = total_count_from(json, records)
+      total_pages = total_pages_from(json, total_count, per_page)
+
+      Page.new(records, total_count, total_pages, page)
+    end
+
+    private def self.bare_page(json : JSON::Any, page : Int32, per_page : Int32) : Page
+      records = json.as_a? || [] of JSON::Any
+      total_pages = records.empty? ? 0 : ((records.size + per_page - 1) // per_page)
+
+      Page.new(records, records.size, total_pages, page)
+    end
+
+    private def self.records_from(json : JSON::Any) : Array(JSON::Any)
+      data = json["data"]?
+
+      if list = json["results"]?.try(&.as_a?)
+        list
+      elsif list = data.try(&.as_a?)
+        list
+      elsif nested = data.try(&.as_h?)
+        nested["records"]?.try(&.as_a?) || nested["items"]?.try(&.as_a?) || nested["results"]?.try(&.as_a?) || [] of JSON::Any
+      else
+        [] of JSON::Any
+      end
+    end
+
+    private def self.total_count_from(json : JSON::Any, records : Array(JSON::Any)) : Int32
+      meta = json["meta"]?.try(&.as_h?)
+      integer(meta.try(&.["total_count"]?)) ||
+        integer(json["total_count"]?) ||
+        integer(json["total"]?) ||
+        records.size
+    end
+
+    private def self.total_pages_from(json : JSON::Any, total_count : Int32, per_page : Int32) : Int32
+      meta = json["meta"]?.try(&.as_h?)
+      integer(meta.try(&.["total_pages"]?)) ||
+        integer(json["total_pages"]?) ||
+        (total_count == 0 ? 0 : ((total_count + per_page - 1) // per_page))
+    end
+
+    private def self.integer(value : JSON::Any?) : Int32?
+      if number = value.try(&.as_i64?)
+        return number.to_i32 if Int32::MIN <= number <= Int32::MAX
+        return
+      end
+
+      value.try(&.as_s?).try(&.to_i32?)
+    end
+  end
+
+  # Client for the DrukArmy API.
+  #
+  # It signs in with the OAuth 2.0 Device Authorization Grant and then reads
+  # requests, fulfillment requests and fulfillment reports. Tokens live in a
+  # `Session`, which keeps them in the session file under the temporary
+  # directory when it is given one.
+  class Client
+    DEVICE_CODE_PATH          = "/api/oauth/device/code"
+    TOKEN_PATH                = "/api/oauth/token"
+    REVOKE_PATH               = "/api/oauth/revoke"
+    ME_PATH                   = "/api/oauth/me"
+    REQUESTS_PATH             = "/api/requests"
+    FULFILLMENT_REQUESTS_PATH = "/api/fulfillment_requests"
+    FULFILLMENT_REPORTS_PATH  = "/api/fulfillment_reports"
+
+    DEVICE_CODE_GRANT = "urn:ietf:params:oauth:grant-type:device_code"
+
+    CONNECT_TIMEOUT = 10.seconds
+    READ_TIMEOUT    = 60.seconds
+
+    getter api_url : String
+    getter session : Session
+    getter user_agent : String
+
+    @host : String
+    @port : Int32
+    @tls : Bool
+    @base_path : String
+    @http : HTTP::Client?
+
+    # Builds a client for *api_url*, with *session* holding the tokens.
+    def initialize(
+      @api_url : String,
+      @session : Session = Session.new,
+      @user_agent : String = Drar.user_agent,
+    )
+      uri = URI.parse(@api_url)
+      scheme = uri.scheme || "https"
+      host = uri.host
+      raise ArgumentError.new("the API URL needs a host: #{@api_url.inspect}") unless host
+
+      @host = host
+      @tls = scheme == "https"
+      @port = uri.port || (@tls ? 443 : 80)
+      @base_path = uri.path.rstrip('/')
+    end
+
+    # Asks the API for a device and user code.
+    def start_device_flow(client_id : String, scope : String) : DeviceCode
+      response = raw_exec("POST", DEVICE_CODE_PATH, form: {
+        "client_id" => client_id,
+        "scope"     => scope,
+      })
+      if error = Error.from_response(response)
+        raise error
+      end
+
+      DeviceCode.from_json(response.body)
+    end
+
+    # Polls the token endpoint once. Raises `OAuthError` while the user has not
+    # approved the code yet, so the caller decides how long to keep asking.
+    def poll_token(device_code : String, client_id : String) : Tokens
+      token_request({
+        "grant_type"  => DEVICE_CODE_GRANT,
+        "device_code" => device_code,
+        "client_id"   => client_id,
+      })
+    end
+
+    # Refreshes the access token with the session's refresh token.
+    #
+    # A refusal keeps the session: nothing was rotated, the access token may
+    # still have life in it, and `auth logout` can still revoke the tokens. Only
+    # a delivery that may have spent the refresh token clears it.
+    def refresh! : Nil
+      token = @session.refresh_token!
+      form = {
+        "grant_type"    => "refresh_token",
+        "refresh_token" => token,
+      }
+      if client_id = @session.client_id
+        form["client_id"] = client_id
+      end
+
+      tokens = begin
+        token_request(form)
+      rescue ex : NetworkError
+        @session.clear
+        raise MissingCredentialError.new("the session could not be refreshed: run 'drarctl auth login'", cause: ex)
+      rescue ex : OAuthError
+        raise MissingCredentialError.new("the API refused the refresh token: run 'drarctl auth login'", cause: ex)
+      rescue ex : Drar::Error
+        @session.clear
+        raise MissingCredentialError.new("the session expired: run 'drarctl auth login'", cause: ex)
+      end
+
+      # Outside the rescues: a file that cannot be written says so, instead of
+      # passing for an expired session.
+      @session.store(tokens.access_token, tokens.refresh_token, tokens.expires_in)
+    end
+
+    # Revokes the session's refresh token, and forgets the tokens either way.
+    #
+    # Logout is the one command that must not fail: it already did what the user
+    # asked by forgetting the tokens, so a refused, unreachable or unreadable
+    # session is only traced. A session file that cannot be unlocked is still
+    # removed, which is the point of logging out.
+    def logout! : Nil
+      token = begin
+        @session.refresh_token || @session.access_token
+      rescue ex : Drar::Error
+        Log.debug { "the session could not be read: #{ex.message}" }
+        nil
+      end
+
+      if token
+        begin
+          response = raw_exec("POST", REVOKE_PATH, form: {"token" => token})
+          if error = Error.from_response(response)
+            Log.debug { "revoke refused: #{error.message}" }
+          end
+        rescue ex : Drar::Error
+          Log.debug { "revoke failed: #{ex.message}" }
+        end
+      end
+    ensure
+      @session.clear
+    end
+
+    # `GET /api/oauth/me`.
+    def me : JSON::Any
+      JSON.parse(auth_request("GET", ME_PATH).body)
+    end
+
+    def requests(page : Int32 = 1, per_page : Int32 = 25) : Page
+      list(REQUESTS_PATH, page, per_page)
+    end
+
+    def request(id : String | Int32) : JSON::Any
+      JSON.parse(auth_request("GET", "#{REQUESTS_PATH}/#{URI.encode_path_segment(id.to_s)}").body)
+    end
+
+    def fulfillment_requests(page : Int32 = 1, per_page : Int32 = 25) : Page
+      list(FULFILLMENT_REQUESTS_PATH, page, per_page)
+    end
+
+    def fulfillment_request(id : String | Int32) : JSON::Any
+      JSON.parse(auth_request("GET", "#{FULFILLMENT_REQUESTS_PATH}/#{URI.encode_path_segment(id.to_s)}").body)
+    end
+
+    def fulfillment_reports(page : Int32 = 1, per_page : Int32 = 25) : Page
+      list(FULFILLMENT_REPORTS_PATH, page, per_page)
+    end
+
+    def fulfillment_report(id : String | Int32) : JSON::Any
+      JSON.parse(auth_request("GET", "#{FULFILLMENT_REPORTS_PATH}/#{URI.encode_path_segment(id.to_s)}").body)
+    end
+
+    # Sends an authenticated request, refreshing once when the token expired or
+    # the API refuses it.
+    def auth_request(
+      method : String,
+      endpoint : String,
+      params : Hash(String, String)? = nil,
+      form : Hash(String, String)? = nil,
+      json : String? = nil,
+    ) : HTTP::Client::Response
+      refresh_if_expired
+      token = @session.access_token!
+
+      begin
+        exec(method, endpoint, params: params, form: form, json: json, authorization: "Bearer #{token}")
+      rescue ex : UnauthorizedError
+        raise ex unless refresh_on_unauthorized?
+
+        refresh!
+        exec(
+          method,
+          endpoint,
+          params: params,
+          form: form,
+          json: json,
+          authorization: "Bearer #{@session.access_token!}",
+        )
+      end
+    end
+
+    # Whether a `401` can be about expiry: only for a token we already believe is
+    # expired, or one whose expiry we never learned. A token that is still good
+    # was refused for another reason — a missing scope or role — and refreshing
+    # would spend the refresh token on nothing.
+    private def refresh_on_unauthorized? : Bool
+      return false unless @session.refreshable?
+
+      expiry = @session.expires_at
+      expiry.nil? || @session.expired?
+    end
+
+    private def refresh_if_expired : Nil
+      refresh! if @session.expired? && @session.refreshable?
+    end
+
+    private def list(path : String, page : Int32, per_page : Int32) : Page
+      response = auth_request(
+        "GET",
+        path,
+        params: {"page" => page.to_s, "per_page" => per_page.to_s},
+      )
+      Page.parse(response.body, page, per_page)
+    end
+
+    private def token_request(form : Hash(String, String)) : Tokens
+      response = raw_exec("POST", TOKEN_PATH, form: form)
+
+      begin
+        json = JSON.parse(response.body)
+      rescue JSON::ParseException
+        raise(Error.from_response(response) || Error.new("the token endpoint answered with no JSON"))
+      end
+
+      if code = nested_string(json["error"]?, "code") || json["error"]?.try(&.as_s?)
+        description = json["error_description"]?.try(&.as_s?) || nested_string(json["error"]?, "message")
+        raise OAuthError.new(code, description)
+      end
+      if error = Error.from_response(response)
+        raise error
+      end
+
+      Tokens.from_json(json)
+    end
+
+    private def exec(
+      method : String,
+      endpoint : String,
+      params : Hash(String, String)? = nil,
+      form : Hash(String, String)? = nil,
+      json : String? = nil,
+      authorization : String? = nil,
+    ) : HTTP::Client::Response
+      response = raw_exec(method, endpoint, params: params, form: form, json: json, authorization: authorization)
+      error = Error.from_response(response)
+      raise error if error
+
+      response
+    end
+
+    private def raw_exec(
+      method : String,
+      endpoint : String,
+      params : Hash(String, String)? = nil,
+      form : Hash(String, String)? = nil,
+      json : String? = nil,
+      authorization : String? = nil,
+    ) : HTTP::Client::Response
+      headers = HTTP::Headers.new
+      headers["Accept"] = "application/json"
+      headers["User-Agent"] = @user_agent
+      headers["Connection"] = "Keep-Alive"
+      headers["Authorization"] = authorization if authorization
+
+      body = nil
+      if form
+        headers["Content-Type"] = "application/x-www-form-urlencoded"
+        body = URI::Params.encode(form)
+      elsif json
+        headers["Content-Type"] = "application/json"
+        body = json
+      end
+
+      path = request_path(endpoint, params)
+      response = begin
+        http.exec(method.upcase, path, headers: headers, body: body)
+      rescue ex : IO::Error | OpenSSL::SSL::Error
+        raise NetworkError.new("could not reach #{@host}: #{ex.message}", cause: ex)
+      end
+      trace method, path, headers, body, response
+
+      response
+    end
+
+    private def nested_string(value : JSON::Any?, key : String) : String?
+      value.try(&.as_h?).try(&.[key]?).try(&.as_s?)
+    end
+
+    private def request_path(endpoint : String, params : Hash(String, String)?) : String
+      path = "#{@base_path}#{endpoint}"
+      return path if params.nil? || params.empty?
+
+      "#{path}?#{URI::Params.encode(params)}"
+    end
+
+    private def trace(
+      method : String,
+      path : String,
+      headers : HTTP::Headers,
+      body : String?,
+      response : HTTP::Client::Response,
+    ) : Nil
+      Log.trace do
+        "Request method=#{method.upcase} url=#{request_url(path)} " \
+        "headers=#{one_line(headers.to_s)} " \
+        "body=#{one_line(body || "")}"
+      end
+      Log.trace do
+        "Response status=#{response.status_code} #{response.status_message} " \
+        "headers=#{one_line(response.headers.to_s)} " \
+        "body=#{one_line(response.body)}"
+      end
+    end
+
+    private def one_line(value : String) : String
+      value.gsub('\n', "\\n").gsub('\r', "\\r")
+    end
+
+    private def request_url(path : String) : String
+      scheme = @tls ? "https" : "http"
+      default_port = @tls ? 443 : 80
+      port = @port == default_port ? "" : ":#{@port}"
+
+      "#{scheme}://#{@host}#{port}#{path}"
+    end
+
+    private def http : HTTP::Client
+      @http ||= begin
+        client = HTTP::Client.new(@host, @port, tls: @tls)
+        client.connect_timeout = CONNECT_TIMEOUT
+        client.read_timeout = READ_TIMEOUT
+        client
+      end
+    end
+  end
+end

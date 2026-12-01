@@ -1,0 +1,72 @@
+require "option_parser"
+
+require "./flag"
+
+module Drar
+  module CLI
+    # The flags one command declared, as one run passed them, under the long
+    # name without the dashes: `--per-page` is `"per-page"`.
+    #
+    # The bag belongs to the run — `Options#flags` — so a flag one run passed
+    # does not reach the next.
+    class Flags
+      @declared : Set(String) = Set(String).new
+      @values : Hash(String, String) = Hash(String, String).new
+      @variables : Hash(String, String) = Hash(String, String).new
+
+      def initialize(@env : Hash(String, String) = ENV.to_h)
+      end
+
+      # Declares *flag* on *parser*.
+      def on(parser : OptionParser, flag : Flag) : Nil
+        @declared << flag.name
+        flag.env.try { |variable| @variables[flag.name] = variable }
+
+        parser.on(flag.spelling, flag.description) { |value| self[flag.name] = value }
+      end
+
+      # Declares the flag *spelling* writes, under *description*, for a flag
+      # only one command has any use for.
+      def on(parser : OptionParser, spelling : String, description : String) : Nil
+        on parser, Flag.new(spelling, description)
+      end
+
+      # Records what *name* was passed as.
+      def []=(name : String, value : String) : String
+        @declared << name
+        @values[name] = value
+      end
+
+      # What *name* was passed as: `nil` when it was not passed, and `""` when
+      # it was passed with nothing in it.
+      #
+      # A flag that was not passed reads the variable it named, if it named one.
+      def [](name : String) : String?
+        raise KeyError.new("no flag is declared as #{name.inspect}") unless @declared.includes?(name)
+        return @values[name] if @values.has_key?(name)
+
+        @variables[name]?.try { |variable| @env[variable]?.presence }
+      end
+
+      def [](flag : Flag) : String?
+        self[flag.name]
+      end
+
+      def set?(name : String) : Bool
+        !self[name].nil?
+      end
+
+      def given?(name : String) : Bool
+        !self[name].presence.nil?
+      end
+
+      # *name* split on its commas, the blank entries dropped.
+      def list(name : String) : Array(String)
+        value = self[name]
+        return [] of String unless value
+
+        value.split(",").map(&.strip).reject(&.empty?)
+      end
+    end
+  end
+end

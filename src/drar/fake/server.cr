@@ -1,0 +1,295 @@
+require "http/server"
+require "json"
+require "socket"
+require "uri"
+
+require "../client"
+
+module Drar
+  module Fake
+    # One call the fake server answered.
+    struct Call
+      getter method : String
+      getter path : String
+      getter query : String?
+      getter headers : HTTP::Headers
+      getter body : String?
+
+      def initialize(@method : String, @path : String, @query : String? = nil, @headers : HTTP::Headers = HTTP::Headers.new, @body : String? = nil)
+      end
+
+      # The form body, parsed.
+      def form : URI::Params
+        URI::Params.parse(@body || "")
+      end
+    end
+
+    # A stand-in for the DrukArmy API, served from the test process.
+    #
+    # It binds an ephemeral port on the loopback interface, answers the OAuth
+    # device flow and the read endpoints, and keeps its state in memory. Tests
+    # need no network and no real credentials.
+    class Server
+      DEVICE_CODE = "fake-device-code"
+      USER_CODE   = "ABCD-EFGH"
+      CLIENT_ID   = "fake-client-id"
+
+      getter access_token : String
+      property refresh_token : String
+      getter calls : Array(Call) = Array(Call).new
+
+      # How many polls answer `authorization_pending` before the flow is
+      # approved. Zero means the first poll succeeds.
+      property pending_polls : Int32 = 0
+
+      # How many polls answer `slow_down`, after which one poll succeeds.
+      property slow_down_polls : Int32 = 0
+
+      # Whether the next poll is denied by the user.
+      property? deny : Bool = false
+
+      # Whether the sign-in code has expired.
+      property? expired : Bool = false
+
+      # The interval the device-code response asks the client to wait.
+      property interval : Int32 = 0
+
+      getter request_records : Array(JSON::Any)
+      getter fulfillment_request_records : Array(JSON::Any)
+      getter fulfillment_report_records : Array(JSON::Any)
+
+      @server : HTTP::Server
+      @address : Socket::IPAddress?
+
+      def initialize
+        @access_token = "fake-access-token"
+        @refresh_token = "fake-refresh-token"
+        @request_records = [
+          JSON.parse(%({"id": 1, "type": "print", "state": "confirmed", "quantity": 10, "product": {"name_uk": "Tourniquet"}, "created_at": "2026-11-30T10:00:00Z"})),
+          JSON.parse(%({"id": 2, "type": "print", "state": "reserved", "quantity": 5, "product": {"name_uk": "Patch"}, "created_at": "2026-11-30T11:00:00Z"})),
+        ]
+        @fulfillment_request_records = [
+          JSON.parse(%({"id": 10, "state": "approved", "request": {"id": 1}, "reserved": 4, "printed": 2, "shipped": 1, "created_at": "2026-11-30T10:00:00Z"})),
+        ]
+        @fulfillment_report_records = [
+          JSON.parse(%({"id": 20, "request": {"id": 1}, "quantity_sent": 2, "ttn": "20450000000000", "shipping_method": "np", "created_at": "2026-11-30T12:00:00Z"})),
+        ]
+        @server = HTTP::Server.new { |context| handle(context) }
+      end
+
+      # Serves for the duration of the block, closing after it.
+      def self.run(&)
+        server = new
+        server.start
+
+        begin
+          yield server
+        ensure
+          server.close
+        end
+      end
+
+      def start : Socket::IPAddress
+        @address ||= begin
+          bound = @server.bind_tcp("127.0.0.1", 0)
+          spawn { @server.listen unless @server.closed? }
+          bound
+        end
+      end
+
+      def address : Socket::IPAddress
+        start
+      end
+
+      def close : Nil
+        @server.close unless @server.closed?
+      end
+
+      # The base URL a client can be pointed at.
+      def api_url : String
+        "http://#{address.address}:#{address.port}"
+      end
+
+      # A client pointed at this server, holding the current access token.
+      def client(session : Session? = nil) : Client
+        tokens = session || Session.new(access_token: access_token)
+        Client.new(api_url, tokens)
+      end
+
+      # Makes the current access token stale and returns the new one, so a
+      # client with a refresh token has to refresh.
+      def rotate_access_token! : String
+        @access_token = "#{@access_token}-next"
+      end
+
+      private def handle(context : HTTP::Server::Context) : Nil
+        request = context.request
+        body = request.body.try(&.gets_to_end)
+        calls << Call.new(request.method, request.path, request.query, request.headers, body)
+        context.response.content_type = "application/json"
+
+        route context, request, body
+      end
+
+      private def route(context : HTTP::Server::Context, request : HTTP::Request, body : String?) : Nil
+        path = request.path
+
+        case {request.method, path}
+        when {"POST", Client::DEVICE_CODE_PATH}
+          device_code context
+        when {"POST", Client::TOKEN_PATH}
+          token context, body
+        when {"POST", Client::REVOKE_PATH}
+          context.response.print({success: true}.to_json)
+        else
+          authorized context, request do
+            read context, request
+          end
+        end
+      end
+
+      private def authorized(context : HTTP::Server::Context, request : HTTP::Request, &) : Nil
+        unless request.headers["Authorization"]? == "Bearer #{access_token}"
+          return error context, HTTP::Status::UNAUTHORIZED, "unauthorized"
+        end
+
+        yield
+      end
+
+      private def read(context : HTTP::Server::Context, request : HTTP::Request) : Nil
+        path = request.path
+
+        case
+        when path == Client::ME_PATH
+          context.response.print({
+            "user_id"       => 1,
+            "connection_id" => 2,
+            "client_id"     => CLIENT_ID,
+            "scope"         => "user read:requests",
+            "expires_at"    => "2026-11-30T23:00:00Z",
+          }.to_json)
+        when path == Client::REQUESTS_PATH
+          list context, request, request_records
+        when path.starts_with?("#{Client::REQUESTS_PATH}/")
+          find context, path, Client::REQUESTS_PATH, request_records
+        when path == Client::FULFILLMENT_REQUESTS_PATH
+          list context, request, fulfillment_request_records
+        when path.starts_with?("#{Client::FULFILLMENT_REQUESTS_PATH}/")
+          find context, path, Client::FULFILLMENT_REQUESTS_PATH, fulfillment_request_records
+        when path == Client::FULFILLMENT_REPORTS_PATH
+          list context, request, fulfillment_report_records
+        when path.starts_with?("#{Client::FULFILLMENT_REPORTS_PATH}/")
+          find context, path, Client::FULFILLMENT_REPORTS_PATH, fulfillment_report_records
+        else
+          error context, HTTP::Status::NOT_FOUND, "unknown endpoint"
+        end
+      end
+
+      private def list(context : HTTP::Server::Context, request : HTTP::Request, records : Array(JSON::Any)) : Nil
+        params = URI::Params.parse(request.query || "")
+        page = params["page"]?.try(&.to_i?) || 1
+        per_page = params["per_page"]?.try(&.to_i?) || 25
+        total_pages = records.empty? ? 0 : ((records.size + per_page - 1) // per_page)
+        slice = records[(page - 1) * per_page, per_page]? || [] of JSON::Any
+
+        context.response.print({
+          "total_pages" => total_pages,
+          "total_count" => records.size,
+          "results"     => slice,
+        }.to_json)
+      end
+
+      private def find(
+        context : HTTP::Server::Context,
+        path : String,
+        prefix : String,
+        records : Array(JSON::Any),
+      ) : Nil
+        id = path.lchop("#{prefix}/")
+        record = records.find { |entry| entry["id"]?.try(&.as_i?).to_s == id }
+        return error context, HTTP::Status::NOT_FOUND, "unknown record" unless record
+
+        context.response.print(record.to_json)
+      end
+
+      private def device_code(context : HTTP::Server::Context) : Nil
+        context.response.print({
+          "device_code"               => DEVICE_CODE,
+          "user_code"                 => USER_CODE,
+          "verification_uri"          => "https://app.drukarmy.org.ua/profile/devices",
+          "verification_uri_complete" => "https://app.drukarmy.org.ua/profile/devices?user_code=#{USER_CODE}",
+          "expires_in"                => 900,
+          "interval"                  => interval,
+          "message"                   => "Open the link and confirm the code",
+        }.to_json)
+      end
+
+      private def token(context : HTTP::Server::Context, body : String?) : Nil
+        form = URI::Params.parse(body || "")
+        grant = form["grant_type"]?
+
+        return refresh(context, form) if grant == "refresh_token"
+        return device(context, form) if grant == Client::DEVICE_CODE_GRANT
+
+        oauth_error context, "invalid_grant", "unknown grant type"
+      end
+
+      private def device(context : HTTP::Server::Context, form : URI::Params) : Nil
+        unless form["device_code"]? == DEVICE_CODE && form["client_id"]? == CLIENT_ID
+          return oauth_error context, "invalid_grant", "unknown device code"
+        end
+
+        return oauth_error context, "expired_token", "the code expired" if expired?
+        return oauth_error context, "access_denied", "the user denied the request" if deny?
+
+        if pending_polls > 0
+          self.pending_polls = pending_polls - 1
+          return oauth_error context, "authorization_pending", "waiting"
+        end
+
+        if slow_down_polls > 0
+          self.slow_down_polls = slow_down_polls - 1
+          return oauth_error context, "slow_down", "slow down"
+        end
+
+        print_tokens context
+      end
+
+      private def refresh(context : HTTP::Server::Context, form : URI::Params) : Nil
+        unless form["refresh_token"]? == refresh_token && form["client_id"]? == CLIENT_ID
+          return oauth_error context, "invalid_grant", "unknown refresh token"
+        end
+
+        self.refresh_token = "#{refresh_token}-next"
+        rotate_access_token!
+        print_tokens context
+      end
+
+      private def print_tokens(context : HTTP::Server::Context) : Nil
+        context.response.print({
+          "access_token"  => access_token,
+          "refresh_token" => refresh_token,
+          "token_type"    => "Bearer",
+          "expires_in"    => 900,
+          "scope"         => "user read:requests",
+        }.to_json)
+      end
+
+      private def oauth_error(context : HTTP::Server::Context, code : String, description : String) : Nil
+        context.response.status = HTTP::Status::BAD_REQUEST
+        context.response.print({
+          "success" => false,
+          "error"   => {"code" => code, "message" => description},
+        }.to_json)
+      end
+
+      private def error(context : HTTP::Server::Context, status : HTTP::Status, message : String) : Nil
+        context.response.status = status
+        context.response.print({
+          "success" => false,
+          "error"   => {"code" => message, "message" => message},
+        }.to_json)
+      end
+    end
+  end
+end

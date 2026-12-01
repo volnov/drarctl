@@ -1,0 +1,78 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+
+- A `drarctl` command line client: a command registry, one file per resource
+  action, global flags, help at three widths, `text`/`json`/`markdown`
+  formatters and shell-style exit codes.
+- `drarctl auth login` signs in with the OAuth 2.0 Device Authorization Grant,
+  prints the `user_code` and verification link, polls with `interval`/`slow_down`
+  and prints `auth me` on success. `auth me` and `auth logout` inspect and end
+  the session.
+- `requests list|get`, `fulfillment-requests list|get` and
+  `fulfillment-reports list|get` read the account's records one page at a time.
+- `Drar::Client` and `Drar::Session` are usable as a library: stdlib
+  `HTTP::Client`, tokens in memory or in a `Drar::SessionFile`,
+  refresh-once-on-401.
+- A `drarctl>` shell that dispatches each line through the same registry and
+  shares one session.
+- The session is kept in `$TMPDIR/drarctl-<uid>/session.json` (a `0600` file in
+  a `0700` folder), so `auth login` outlives the process. `DRAR_SESSION_FILE`
+  moves it, `auth logout` removes it, and `DRAR_ACCESS_TOKEN` still beats it.
+- `DRAR_PASSPHRASE`, or the passphrase `auth login` asks for on a terminal,
+  encrypts the session file with AES-256-GCM under a PBKDF2 key.
+- `drarctl info` prints the current session's API URL, client id, access token,
+  refresh token, expiry and expiry state without making a request. It works in
+  one-shot mode and in the shell (`drarctl> info`).
+- `Drar::Fake::Server`, an in-process stand-in for the API used by the tests.
+- Public test entrypoints `require "drarctl/fake"` and
+  `require "drarctl/cli/test_helper"`, plus `examples/fake_server.cr` and a
+  README testing guide.
+- `rake fmt`, `rake lint`, `rake test:all` and `rake build`, plus a GitHub
+  Actions workflow.
+
+### Changed
+
+- OAuth token errors are read from both the flat RFC shape and the nested
+  `{"error": {"code": ..., "message": ...}}` envelope, so
+  `authorization_pending`, `slow_down`, `access_denied` and expired codes all
+  work against the real API.
+- `auth login` stops at the device code's lifetime, maps `invalid_grant` to the
+  expired-code message, and no longer polls forever.
+- Network failures answer a readable message and exit `1`; a malformed
+  `--api-url` is a usage error (`2`). `auth logout` never fails over a network.
+- An uncertain refresh clears the session instead of replaying a possibly spent
+  refresh token.
+- A `401` on an access token that has not expired no longer triggers a refresh:
+  the refusal is reported and the session is left alone, because that kind of
+  `401` is a missing scope or role, not an expiry.
+- A refresh token the API refuses is kept instead of being thrown away with the
+  session, so a permission error cannot sign you out. Only an uncertain delivery
+  clears the session.
+- `Client#refresh!` reports a missing refresh token, and a session file it
+  cannot write, as themselves instead of folding both into "the session
+  expired".
+- `auth logout` forgets the session even when the file cannot be unlocked: it
+  removes the file instead of failing.
+- `--verbose` prints one request line (method, URL, headers, body) and one
+  response line (status, headers, body) per HTTP call, including live
+  credentials for debugging.
+- Requests identify themselves as `drarctl/v<version> (<os>/<arch>)`, for
+  example `drarctl/v0.1.0 (linux/amd64)`.
+- `Page.parse` accepts `results`, `data`, bare arrays, `data.records`/`items`,
+  string totals and both envelopes. `Fields` survives non-hash paths, keeps
+  arrays of objects, and reads `bigint` values without overflow.
+- `Session#store` keeps the previous refresh token when a response omits it.
+- The read action is `get` for all three resources:
+  `requests get`, `fulfillment-requests get`, `fulfillment-reports get`.
+- List output no longer prints a `page X of Y` footer; each list shows only the
+  requested page and looks like a flat result.
+
+[Unreleased]: https://github.com/volnov/drarctl

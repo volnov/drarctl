@@ -1,0 +1,329 @@
+require "file_utils"
+require "json"
+require "minitest/autorun"
+require "random/secure"
+
+require "../cli"
+require "./test_helper"
+
+# :nodoc:
+class CLISessionFileTest < Minitest::Test
+  include Drar::CLI::TestHelper
+
+  private def login_args : Array(String)
+    ["auth", "login", "--client-id=#{Drar::Fake::Server::CLIENT_ID}"]
+  end
+
+  private def with_session_directory(&)
+    directory = File.join(Dir.tempdir, "drarctl-cli-session-test-#{Process.pid}-#{Random::Secure.hex(8)}")
+    Dir.mkdir_p(directory)
+
+    begin
+      yield directory
+    ensure
+      FileUtils.rm_rf(directory)
+    end
+  end
+
+  # Runs the real dispatcher with no session given, so it opens the file the
+  # environment names, the way the binary does.
+  private def run_persisted_cli(args : Array(String), env : Hash(String, String)) : {Int32, String, String}
+    output = IO::Memory.new
+    error = IO::Memory.new
+    code = Drar::CLI.run(args, output, error, env, Drar::CLI::COMMANDS, IO::Memory.new)
+
+    {code, output.to_s, error.to_s}
+  end
+
+  private def store_encrypted(path : String, passphrase : String) : Nil
+    file = Drar::SessionFile.new(path, passphrase)
+    Drar::Session.new(file: file).store("secret-access-token", "secret-refresh-token", 60, "client-42")
+  end
+
+  private def store_session(
+    path : String,
+    access_token : String,
+    refresh_token : String,
+    expires_at : Time,
+    client_id : String,
+  ) : Nil
+    Drar::SessionFile.new(path).write(JSON.build do |json|
+      json.object do
+        json.field "access_token", access_token
+        json.field "refresh_token", refresh_token
+        json.field "expires_at", expires_at.to_utc.to_rfc3339
+        json.field "client_id", client_id
+      end
+    end)
+  end
+
+  def test_a_login_file_signs_the_next_run_in
+    with_session_directory do |directory|
+      with_server do |server|
+        path = File.join(directory, "session.json")
+        env = signed_out_env(server).merge({"DRAR_SESSION_FILE" => path})
+
+        code, _output, _error = run_persisted_cli(login_args, env)
+        assert_equal 0, code
+        assert File.exists?(path)
+
+        code, output, error = run_persisted_cli(["auth", "me"], env)
+        assert_equal 0, code
+        assert_empty error
+        assert_includes output, "user_id        1"
+        assert_includes output, "client_id      #{Drar::Fake::Server::CLIENT_ID}"
+
+        code, output, error = run_persisted_cli(["info"], env)
+        assert_equal 0, code
+        assert_empty error
+        assert_includes output, "signed_in      yes"
+        assert_includes output, "access_token   #{server.access_token}"
+        assert_includes output, "refresh_token  #{server.refresh_token}"
+        assert_includes output, "client_id      #{Drar::Fake::Server::CLIENT_ID}"
+        expires = output.lines.find(&.starts_with?("expires_at")).not_nil!
+        assert_match /\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/, expires
+      end
+    end
+  end
+
+  def test_login_writes_the_file_and_logout_removes_it
+    with_session_directory do |directory|
+      with_server do |server|
+        path = File.join(directory, "session.json")
+        env = signed_out_env(server).merge({"DRAR_SESSION_FILE" => path})
+
+        code, _output, _error = run_persisted_cli(login_args, env)
+        assert_equal 0, code
+        assert File.exists?(path)
+
+        code, output, error = run_persisted_cli(["auth", "logout"], env)
+
+        assert_equal 0, code
+        assert_equal "Signed out.\n", output
+        assert_empty error
+        refute File.exists?(path)
+      end
+    end
+  end
+
+  def test_an_environment_token_beats_the_file_and_leaves_it_unchanged
+    with_session_directory do |directory|
+      with_server do |server|
+        path = File.join(directory, "session.json")
+        Drar::SessionFile.new(path).write(
+          %({"access_token":"file-access-token","refresh_token":"file-refresh-token"}),
+        )
+        before = File.read(path)
+        env = api_env(server).merge({"DRAR_SESSION_FILE" => path})
+
+        code, output, error = run_persisted_cli(["auth", "me"], env)
+
+        assert_equal 0, code
+        assert_empty error
+        assert_includes output, "user_id        1"
+        assert_equal "Bearer #{server.access_token}", server.calls.last.headers["Authorization"]?
+        assert_equal before, File.read(path)
+      end
+    end
+  end
+
+  def test_a_login_passphrase_encrypts_the_file_and_a_later_run_decrypts_it
+    with_session_directory do |directory|
+      with_server do |server|
+        path = File.join(directory, "session.json")
+        env = signed_out_env(server).merge({
+          "DRAR_SESSION_FILE" => path,
+          "DRAR_PASSPHRASE"   => "correct horse",
+        })
+
+        code, _output, _error = run_persisted_cli(login_args, env)
+        assert_equal 0, code
+
+        text = File.read(path)
+        assert_equal 1, JSON.parse(text)["drarctl_session"].as_i
+        refute_includes text, server.access_token
+        refute_includes text, server.refresh_token
+
+        code, output, error = run_persisted_cli(["auth", "me"], env)
+        assert_equal 0, code
+        assert_empty error
+        assert_includes output, "user_id        1"
+      end
+    end
+  end
+
+  def test_an_encrypted_file_without_a_passphrase_fails_with_the_file_error
+    with_session_directory do |directory|
+      with_server do |server|
+        path = File.join(directory, "session.json")
+        store_encrypted(path, "correct horse")
+        env = signed_out_env(server).merge({"DRAR_SESSION_FILE" => path})
+
+        code, output, error = run_persisted_cli(["auth", "me"], env)
+
+        assert_equal 1, code
+        assert_empty output
+        assert_includes error, path
+        assert_match "encrypted", error
+        assert_includes error, "DRAR_PASSPHRASE"
+        assert_empty server.calls
+      end
+    end
+  end
+
+  def test_commands_that_need_no_token_ignore_the_encrypted_file
+    with_session_directory do |directory|
+      path = File.join(directory, "session.json")
+      store_encrypted(path, "correct horse")
+      env = {"DRAR_SESSION_FILE" => path}
+
+      code, output, error = run_persisted_cli(["version"], env)
+
+      assert_equal 0, code
+      assert_empty error
+      assert_includes output, "drarctl version"
+
+      code, output, error = run_persisted_cli(["--help"], env)
+
+      assert_equal 0, code
+      assert_empty error
+      assert_includes output, "USAGE"
+    end
+  end
+
+  def test_logout_forgets_an_encrypted_file_it_cannot_unlock
+    with_session_directory do |directory|
+      with_server do |server|
+        path = File.join(directory, "session.json")
+        store_encrypted(path, "correct horse")
+        env = signed_out_env(server).merge({"DRAR_SESSION_FILE" => path})
+
+        code, output, error = run_persisted_cli(["auth", "logout"], env)
+
+        assert_equal 0, code
+        assert_equal "Signed out.\n", output
+        assert_empty error
+        refute File.exists?(path)
+      end
+    end
+  end
+
+  def test_a_corrupt_file_fails_without_a_crash
+    with_session_directory do |directory|
+      with_server do |server|
+        path = File.join(directory, "session.json")
+        File.write(path, "{not json")
+        env = signed_out_env(server).merge({"DRAR_SESSION_FILE" => path})
+
+        code, output, error = run_persisted_cli(["requests", "list"], env)
+
+        assert_equal 1, code
+        assert_empty output
+        assert_includes error, path
+        assert_match "not readable", error
+        refute_includes error, "Unhandled"
+        refute_includes error, "Exception"
+        assert_empty server.calls
+      end
+    end
+  end
+
+  def test_a_refresh_is_written_back_to_the_file
+    with_session_directory do |directory|
+      with_server do |server|
+        path = File.join(directory, "session.json")
+        env = signed_out_env(server).merge({"DRAR_SESSION_FILE" => path})
+        store_session(
+          path,
+          server.access_token,
+          server.refresh_token,
+          Time.utc - 60.seconds,
+          Drar::Fake::Server::CLIENT_ID,
+        )
+        expired = server.access_token
+
+        code, output, error = run_persisted_cli(["requests", "list"], env)
+
+        assert_equal 0, code
+        assert_empty error
+        assert_includes output, "Tourniquet"
+        assert_equal 1, server.calls.count { |call| call.path == Drar::Client::TOKEN_PATH }
+
+        stored = JSON.parse(File.read(path))
+        assert_equal server.access_token, stored["access_token"].as_s
+        refute_equal expired, stored["access_token"].as_s
+        assert_equal server.refresh_token, stored["refresh_token"].as_s
+      end
+    end
+  end
+
+  def test_a_refused_request_on_a_valid_token_is_not_refreshed
+    with_session_directory do |directory|
+      with_server do |server|
+        path = File.join(directory, "session.json")
+        env = signed_out_env(server).merge({"DRAR_SESSION_FILE" => path})
+
+        code, _output, _error = run_persisted_cli(login_args, env)
+        assert_equal 0, code
+        stale = server.access_token
+        token_calls = server.calls.count { |call| call.path == Drar::Client::TOKEN_PATH }
+        server.rotate_access_token!
+
+        code, output, error = run_persisted_cli(["requests", "list"], env)
+
+        assert_equal 4, code
+        assert_empty output
+        assert_match "refused the credentials", error
+        assert_equal token_calls, server.calls.count { |call| call.path == Drar::Client::TOKEN_PATH }
+
+        stored = JSON.parse(File.read(path))
+        assert_equal stale, stored["access_token"].as_s
+        refute_equal server.access_token, stored["access_token"].as_s
+      end
+    end
+  end
+
+  def test_a_refused_refresh_keeps_the_session_file
+    with_session_directory do |directory|
+      with_server do |server|
+        path = File.join(directory, "session.json")
+        env = signed_out_env(server).merge({"DRAR_SESSION_FILE" => path})
+        store_session(
+          path,
+          "access-before-refresh",
+          "not-the-refresh-token",
+          Time.utc - 60.seconds,
+          Drar::Fake::Server::CLIENT_ID,
+        )
+
+        code, output, error = run_persisted_cli(["requests", "list"], env)
+
+        assert_equal 4, code
+        assert_empty output
+        assert_match "API refused the refresh token", error
+        assert File.exists?(path)
+
+        stored = JSON.parse(File.read(path))
+        assert_equal "access-before-refresh", stored["access_token"].as_s
+        assert_equal "not-the-refresh-token", stored["refresh_token"].as_s
+      end
+    end
+  end
+
+  def test_a_missing_file_is_not_signed_in
+    with_session_directory do |directory|
+      with_server do |server|
+        path = File.join(directory, "absent.json")
+        env = signed_out_env(server).merge({"DRAR_SESSION_FILE" => path})
+
+        code, output, error = run_persisted_cli(["auth", "me"], env)
+
+        assert_equal 4, code
+        assert_empty output
+        assert_match "not signed in", error
+        assert_empty server.calls
+        refute File.exists?(path)
+      end
+    end
+  end
+end

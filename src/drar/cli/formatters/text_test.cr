@@ -1,0 +1,87 @@
+require "minitest/autorun"
+
+require "../formatters"
+
+# :nodoc:
+class CLITextFormatterTest < Minitest::Test
+  def records : Array(Drar::CLI::Record)
+    [
+      Drar::CLI::Record{"id" => "1", "name" => "Foo", "tags" => ["api", "sms"]},
+      Drar::CLI::Record{"id" => "22", "name" => "Bar", "tags" => ["api"]},
+    ]
+  end
+
+  def formatted(records : Array(Drar::CLI::Record)) : String
+    io = IO::Memory.new
+    Drar::CLI::TextFormatter.new.list io, records
+
+    io.to_s
+  end
+
+  def test_a_list_is_one_line_per_record_with_the_columns_lined_up
+    expected = <<-TEXT
+      1   Foo  api, sms
+      22  Bar  api
+      TEXT
+
+    assert_equal "#{expected}\n", formatted(records)
+  end
+
+  def test_a_nil_field_renders_empty
+    one = [Drar::CLI::Record{"id" => "5f7b1f", "name" => nil, "house" => "1"}]
+
+    assert_equal "5f7b1f    1\n", formatted(one)
+  end
+
+  def test_a_list_field_is_joined_with_commas
+    one = [Drar::CLI::Record{"tags" => ["api", "sms"]}]
+
+    assert_equal "api, sms\n", formatted(one)
+  end
+
+  def test_a_record_missing_a_column_leaves_the_cell_empty
+    one = [Drar::CLI::Record{"id" => "1", "name" => "Foo"}]
+    two = Drar::CLI::Record{"id" => "22", "house" => "1"}
+
+    assert_equal "1   Foo\n22       1\n", formatted([one.first, two])
+  end
+
+  def test_no_records_says_so
+    assert_equal "#{Drar::CLI::TextFormatter::EMPTY}\n", formatted([] of Drar::CLI::Record)
+    assert_equal "No records.\n", formatted([] of Drar::CLI::Record)
+  end
+
+  def test_one_record_is_a_key_value_table
+    io = IO::Memory.new
+    Drar::CLI::TextFormatter.new.single io, records.first
+
+    expected = <<-TEXT
+      id    1
+      name  Foo
+      tags  api, sms
+      TEXT
+
+    assert_equal "#{expected}\n", io.to_s
+  end
+
+  def test_a_single_record_pads_its_names_to_the_longest
+    io = IO::Memory.new
+    Drar::CLI::TextFormatter.new.single io, Drar::CLI::Record{"id" => "1", "created_at" => "now"}
+
+    assert_equal "id          1\ncreated_at  now\n", io.to_s
+  end
+
+  def test_a_single_record_with_a_nil_field_renders_empty
+    io = IO::Memory.new
+    Drar::CLI::TextFormatter.new.single io, Drar::CLI::Record{"id" => "1", "name" => nil}
+
+    assert_equal "id    1\nname  \n", io.to_s
+  end
+
+  def test_an_empty_single_record_writes_nothing
+    io = IO::Memory.new
+    Drar::CLI::TextFormatter.new.single io, Drar::CLI::Record.new
+
+    assert_empty io.to_s
+  end
+end

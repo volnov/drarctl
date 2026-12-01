@@ -1,1 +1,311 @@
 # Druk Army Terminal Client
+
+`drarctl` is a command-line client for the "Druk Army" API.
+It signs in with the OAuth 2.0 Device Authorization Grant.
+
+## Build
+
+```shell
+git clone git@github.com:volnov/drarctl.git
+cd drarctl
+shards install
+crystal build src/cli.cr -o bin/drarctl
+bin/drarctl --help
+```
+
+## Register the OAuth client
+
+An administrator registers the client once with `POST /api/admin/oauth/clients`
+(for example `name: "drarctl"`, scopes `user read:requests`). The CLI only
+needs its public `client_id`; there is no client secret.
+
+## Sign in
+
+```shell
+drarctl auth login --client-id=<uuid>
+```
+
+`drarctl` posts `POST /api/oauth/device/code`, prints the `user_code` and the
+verification link on stderr, and polls `POST /api/oauth/token` until the user
+approves the code in the DrukArmy cabinet. On success it saves the tokens to the
+session file and prints the `auth me` record.
+
+The sign-in survives the process: the next run reads it back. With no command on
+a terminal, `drarctl` opens the `drarctl>` shell (with no tty it prints the
+program help instead):
+
+```shell
+drarctl
+# opens the drarctl> shell
+drarctl> auth login --client-id=<uuid>
+drarctl> info
+drarctl> requests list
+drarctl> exit
+```
+
+`drarctl <command>` runs that command once and exits. `exit`, `quit` or _Ctrl-D_ close the shell.
+
+`DRAR_ACCESS_TOKEN` may seed the session for scripted runs. It beats the stored
+session, is never written to the file, and cannot be refreshed.
+
+## The session file
+
+Tokens are kept in `$TMPDIR/drarctl-<uid>/session.json`: a `0600` file in a
+`0700` folder only you can enter. The sign-in therefore survives the process but
+not a reboot. `DRAR_SESSION_FILE` moves the file elsewhere and `auth logout`
+removes it.
+
+The file is plain JSON unless `DRAR_PASSPHRASE` is set, or `auth login` on a
+terminal is given a passphrase. Then it is encrypted with AES-256-GCM under a
+PBKDF2 key, and every run that needs a token asks for the passphrase — or reads
+it from `DRAR_PASSPHRASE` when there is no terminal. A file that cannot be
+unlocked says so; it never silently signs you out.
+
+## Commands
+
+```shell
+drarctl auth login [--client-id=<uuid>] [--scope="user read:requests"]
+drarctl auth me
+drarctl auth logout
+
+drarctl info
+
+drarctl requests list [--page=N] [--per-page=N]
+drarctl requests get <id>
+
+drarctl fulfillment-requests list [--page=N] [--per-page=N]
+drarctl fulfillment-requests get <id>
+
+drarctl fulfillment-reports list [--page=N] [--per-page=N]
+drarctl fulfillment-reports get <id>
+```
+
+`info` prints the current session without making a request: the API URL,
+client id, access token, refresh token, expiry and whether the access token is
+expired. Tokens are shown in full, so run it only in a trusted terminal. It
+reads the session file, so an encrypted one asks for its passphrase.
+
+Lists print the useful columns. `get` renders one record as a key/value table.
+The tool is read-only apart from signing in and out.
+
+An access token is refreshed with `grant_type=refresh_token` when it has
+expired, or when a `401` arrives for a token whose expiry was never learned; a
+successful refresh is written back to the session file. A `401` for a token that
+is still valid is reported as a refusal instead of spending the refresh token —
+that kind of `401` means a missing scope or role, not an expiry. If the API
+refuses the refresh, the session stays so `auth logout` can still revoke it;
+only a delivery that may have spent the refresh token (a network failure) clears
+it, because replaying a spent refresh token is theft and revokes the connection.
+
+## Flags and environment
+
+| Flag               | Environment      | Default                       | Meaning                                       |
+| ------------------ | ---------------- | ----------------------------- | --------------------------------------------- |
+| `--api-url=URL`    | `DRAR_API_URL`   | `https://api.drukarmy.org.ua` | API base URL                                  |
+| `--client-id=UUID` | `DRAR_CLIENT_ID` | none                          | Public OAuth client id                        |
+| `--scope=SCOPES`   | `DRAR_SCOPE`     | `user read:requests`          | Scopes `auth login` asks for                  |
+| `--format=FORMAT`  | `DRAR_FORMAT`    | `text`                        | `text`, `json` or `markdown`                  |
+| `--verbose`        | —                | off                           | Trace each request and response to stderr     |
+| `-h`, `--help`     | —                | —                             | Help for the program, a resource or an action |
+| `--version`        | —                | —                             | Print the version and what it was built from  |
+
+A flag beats its environment variable. Without a tty nothing is prompted: a missing `client_id` is a usage error.
+
+## Formatters
+
+- `text` — aligned columns, one record per line; `get` is a key/value table.
+- `json` — the API's own field names, an array for a list and an object for one
+  record. Values are flattened to strings and nested objects become compact
+  JSON, so this is for reading rather than for `jq` on nested structures.
+- `markdown` — a table with a header row.
+
+`--verbose` writes to stderr, so a pipe on stdout carries only the payload.
+
+### Debugging requests
+
+`--verbose` traces every HTTP call on stderr as two lines:
+
+```text
+Request method=GET url=https://api.drukarmy.org.ua/api/requests?page=1&per_page=25 headers=HTTP::Headers{...} body=
+Response status=200 OK headers=HTTP::Headers{...} body={...}
+```
+
+The request line carries the method, URL, headers and body, credentials
+included. The response line carries the status, headers and body. The User-Agent
+(`drarctl/v<version> (<os>/<arch>)`, for example
+`drarctl/v0.1.0 (linux/amd64)`) is visible in the request headers. The payload
+stays on stdout, so a verbose run still composes with `jq` or a file redirect.
+
+`--verbose` prints live credentials, so use it only on a trusted machine.
+
+```shell
+drarctl requests list --verbose
+```
+
+## Exit codes
+
+`drarctl` follows the usual shell convention:
+
+| Code  | Meaning                                                          |
+| ----- | ---------------------------------------------------------------- |
+| `0`   | The command did what it said                                     |
+| `1`   | The API refused, or the command failed on its own terms          |
+| `2`   | An unknown command, a bad flag, or the wrong number of arguments |
+| `4`   | The credentials were missing, or the API refused them            |
+| `255` | Anything unhandled                                               |
+
+`drarctl help exit-codes` prints the same table.
+
+## Use as a library
+
+```crystal
+require "drarctl"
+
+session = Drar::Session.from_env
+client = Drar::Client.new(Drar::DEFAULT_API_URL, session)
+
+page = client.requests(page: 1, per_page: 25)
+page.records.each { |record| puts record["id"] }
+page.total_count
+```
+
+The OAuth device flow is available too:
+
+```crystal
+device = client.start_device_flow(client_id, "user read:requests")
+# show device.user_code and device.complete_link to the user
+tokens = client.poll_token(device.device_code, client_id)
+session.store(tokens.access_token, tokens.refresh_token, tokens.expires_in, client_id)
+```
+
+Keep the `client_id` with the session: a refresh has to name the client it
+was granted to.
+
+`Drar::Session.open(env)` is what the CLI uses: it seeds the session from
+`DRAR_ACCESS_TOKEN` or the stored `Drar::SessionFile`, and writes a change back.
+`Drar::Session.from_env` stays memory-only, which is what the tests build.
+
+## Testing
+
+The shard ships a fake API and an in-process CLI harness, so tests need no
+network, no credentials, no subprocess and no WebMock.
+
+### The fake API
+
+`require "drarctl/fake"` gives `Drar::Fake::Server`: it binds an ephemeral
+loopback port, answers the OAuth device flow and the read endpoints, and keeps
+every call it answered.
+
+```crystal
+require "minitest/autorun"
+require "drarctl/fake"
+
+class RequestsTest < Minitest::Test
+  def test_reads_one_page
+    Drar::Fake::Server.run do |server|
+      client = server.client
+
+      page = client.requests(page: 1, per_page: 1)
+
+      assert_equal 2, page.total_count
+      assert_equal 2, page.total_pages
+      assert_equal 1, page.records.size
+      assert_equal 1, page.records.first["id"].as_i
+      assert_equal "/api/requests", server.calls.last.path
+    end
+  end
+end
+```
+
+`Server.run` starts the server and closes it after the block. A suite that
+wants a fresh server per test case does the same by hand:
+
+```crystal
+def setup
+  @server = Drar::Fake::Server.new
+  @server.start
+end
+
+def teardown
+  @server.close
+end
+```
+
+The fake exposes what a test needs to make a scenario:
+
+- `server.api_url` points a client or the CLI at the server.
+- `server.calls` records the method, path, query and body of every call.
+- `server.access_token` and `server.refresh_token` are the tokens it accepts.
+- `server.rotate_access_token!` makes a held access token stale, so a client
+  with a refresh token exercises refresh-once-on-401.
+- `server.pending_polls = 1` and `server.slow_down_polls = 1` shape the device
+  flow; `server.deny = true` and `server.expired = true` make it fail the way
+  the real API can.
+
+### The CLI in process
+
+This repository's own tests use `Drar::CLI::TestHelper`, which consumers can
+require as `drarctl/cli/test_helper`. It runs `Drar::CLI.run` over memory IOs
+and returns the exit code, stdout and stderr:
+
+```crystal
+require "minitest/autorun"
+require "drarctl/cli/test_helper"
+
+class RequestsCommandTest < Minitest::Test
+  include Drar::CLI::TestHelper
+
+  def test_lists_the_accounts_requests
+    with_server do |server|
+      code, output, error = run_cli(["requests", "list"], api_env(server))
+
+      assert_equal 0, code
+      assert_includes output, "Tourniquet"
+      assert_empty error
+    end
+  end
+
+  def test_login_prints_the_code_and_the_account
+    with_server do |server|
+      args = ["auth", "login", "--client-id=#{Drar::Fake::Server::CLIENT_ID}"]
+
+      code, output, error = run_cli(args, signed_out_env(server))
+
+      assert_equal 0, code
+      assert_includes error, Drar::Fake::Server::USER_CODE
+      assert_includes output, "user_id"
+    end
+  end
+end
+```
+
+`api_env(server)` points the run at the fake and signs it in with the server's
+access token. `signed_out_env(server)` points at the fake with no token, for
+`auth login`. For a command of your own, pass a `commands` array as the third
+argument and a `session` as a named argument, exactly as the shipped suites do.
+
+A runnable version of the fake-server example is in
+[`examples/fake_server.cr`](examples/fake_server.cr):
+
+```shell
+crystal run examples/fake_server.cr
+```
+
+## Development
+
+Tests run in process against `Drar::Fake::Server`, an HTTP stub bound to an
+ephemeral loopback port: no subprocess, no real network, no WebMock.
+
+See [DEVELOPMENT.md](DEVELOPMENT.md) for Crystal conventions, and
+[CONTRIBUTION.md](CONTRIBUTION.md) for the checks to run, the test layout,
+examples of client and command tests, the fake-server controls, and the review
+workflow.
+
+## Releasing
+
+See [RELEASE.md](RELEASE.md) for the release checklist: verification, version
+bumps, signed commit and tag, GitHub release, and the post-release build check.
+
+## License
+
+LGPL-2.1-only.

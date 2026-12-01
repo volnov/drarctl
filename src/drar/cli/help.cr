@@ -1,0 +1,140 @@
+module Drar
+  module CLI
+    # The help output at three widths: the whole program, one resource, or one
+    # action.
+    class Help
+      TOPICS = [
+        {
+          name:    "exit-codes",
+          summary: "What the codes drarctl exits with mean",
+          body:    <<-TEXT,
+            drarctl follows the usual shell convention: 0 is success, anything else is not.
+
+              0    The command did what it said
+              1    The API refused, or the command failed on its own terms
+              2    An unknown command, a bad flag, or the wrong number of arguments
+              4    The credentials were missing, or the API refused them
+              255  Anything unhandled
+
+            A script that only cares whether the command worked tests for 0. One that
+            retries tells 4 apart, since a token is what it needs, not another request.
+            TEXT
+        },
+      ]
+
+      def initialize(
+        @commands : Array(Command),
+        @env : Hash(String, String) = ENV.to_h,
+        @resources : Array(Resource) = RESOURCES,
+      )
+      end
+
+      # Writes the program help.
+      def program(io : IO) : Nil
+        io.puts DESCRIPTION
+        io.puts
+        io.puts "USAGE"
+        io.puts "  drarctl <command> <subcommand> [flags]"
+
+        listed = listed_resources
+        unless listed.empty?
+          io.puts
+          io.puts "COMMANDS"
+          lines io, listed.map { |resource| {"#{resource.name}:", resource.summary} }
+        end
+
+        io.puts
+        io.puts "OTHER COMMANDS"
+        lines io, [
+          {"#{INFO_WORD}:", "Show the current session's API URL, tokens and expiry"},
+          {"#{VERSION_WORD}:", "Print the version, and what it was built from"},
+        ]
+
+        io.puts
+        io.puts "HELP TOPICS"
+        lines io, TOPICS.map { |topic| {"#{topic[:name]}:", topic[:summary]} }
+
+        io.puts
+        io.puts "GENERAL OPTIONS"
+        io.puts Options.new(@env).parser
+
+        io.puts
+        io.puts "LEARN MORE"
+        io.puts "  Use `drarctl help <topic>` to read one of the topics above."
+      end
+
+      # Writes the topic *name*.
+      def topic(io : IO, name : String) : Nil
+        found = TOPICS.find { |candidate| candidate[:name] == name }
+        return unless found
+
+        io.puts found[:summary]
+        io.puts
+        io.puts found[:body]
+      end
+
+      def topic?(name : String) : Bool
+        TOPICS.any? { |topic| topic[:name] == name }
+      end
+
+      # Writes the actions registered under *name*.
+      def resource(io : IO, name : String) : Nil
+        summary = declared(name)
+        io.puts summary if summary
+        io.puts
+        io.puts "USAGE"
+        io.puts "  drarctl #{name} <command> [flags]"
+
+        listed = actions(name)
+        unless listed.empty?
+          io.puts
+          io.puts "COMMANDS"
+          entries = [] of Tuple(String, String)
+          listed.each { |command| entries << {"#{command.action}:", command.summary} }
+          lines io, entries
+        end
+
+        io.puts
+        io.puts "INHERITED FLAGS"
+        io.puts Options.new(@env).parser
+
+        io.puts
+        io.puts "LEARN MORE"
+        io.puts "  Use `drarctl <command> <subcommand> --help` for more information about a command."
+      end
+
+      # Writes *command*'s summary and the flags it takes.
+      def action(io : IO, command : Command) : Nil
+        banner = "Usage: drarctl #{command.resource} #{command.action}#{arguments(command.arity)} [flags]\n\n#{command.summary}\n\nFlags:"
+        io.puts Options.new(@env).parser(command, banner)
+      end
+
+      # What the usage line says about the arguments.
+      def arguments(arity : Command::Arity) : String
+        case arity
+        in .none? then ""
+        in .one?  then " <argument>"
+        in .list? then " <argument>..."
+        end
+      end
+
+      private def listed_resources : Array(Resource)
+        @resources.select { |resource| @commands.any? { |command| command.resource == resource.name } }
+      end
+
+      private def declared(name : String) : String?
+        @resources.find { |resource| resource.name == name }.try &.summary
+      end
+
+      private def actions(resource : String) : Array(Command)
+        @commands.select { |command| command.resource == resource }
+      end
+
+      private def lines(io : IO, entries : Array(Tuple(String, String))) : Nil
+        width = 0
+        entries.each { |name, _summary| width = Math.max(width, name.size) }
+        entries.each { |name, summary| io.puts "  #{name.ljust(width)}   #{summary}" }
+      end
+    end
+  end
+end

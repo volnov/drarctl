@@ -1,0 +1,5 @@
+# The `fulfillment-requests` resource and its actions.
+
+require "./fulfillment_requests/resource"
+require "./fulfillment_requests/list"
+require "./fulfillment_requests/get"

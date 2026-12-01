@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+jobs:
+  format:
+    name: Format
+    runs-on: ubuntu-latest
+    container: crystallang/crystal:latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: crystal tool format --check src
+
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download source
+        uses: actions/checkout@v7
+
+      - name: Run Ameba Linter
+        uses: crystal-ameba/github-action@v1
+
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    container: crystallang/crystal:latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: shards install
+      - name: Run the suites
+        run: crystal run --error-trace $(find src -name '*_test.cr' -not -path '*/lib/*') -- --verbose
+
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    container: crystallang/crystal:latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: shards install
+      - run: crystal build src/cli.cr -o bin/drarctl
+      - run: ./bin/drarctl version
