@@ -300,7 +300,7 @@ module Drar
       output.puts
       output.puts "Show the current session's API URL, tokens and expiry."
       output.puts
-      output.puts "Tokens are printed in full. They come from the stored session file."
+      output.puts "Tokens are printed in full. They come from the stored session or DRAR_ACCESS_TOKEN."
     end
 
     # Points the library logger at *error*, silenced or tracing everything.

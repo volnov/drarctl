@@ -55,6 +55,7 @@ module Drar
       property interval : Int32 = 0
 
       getter request_records : Array(JSON::Any)
+      getter printer_records : Array(JSON::Any)
       getter fulfillment_request_records : Array(JSON::Any)
       getter fulfillment_report_records : Array(JSON::Any)
 
@@ -67,6 +68,10 @@ module Drar
         @request_records = [
           JSON.parse(%({"id": 1, "type": "print", "state": "confirmed", "quantity": 10, "product": {"name_uk": "Tourniquet"}, "created_at": "2026-11-30T10:00:00Z"})),
           JSON.parse(%({"id": 2, "type": "print", "state": "reserved", "quantity": 5, "product": {"name_uk": "Patch"}, "created_at": "2026-11-30T11:00:00Z"})),
+        ]
+        @printer_records = [
+          JSON.parse(%({"id": 7, "name": "Prusa MK4", "custom_name": "Workshop", "x_size": 250, "y_size": 210, "z_size": 220, "printer_type": 0, "status": "working", "moderation_state": "not_required", "image_url": null, "printer_model_id": 3, "printer_model": {"id": 3, "name": "MK4"}, "printer_manufacturer": {"id": 1, "name": "Prusa"}, "filament_size": {"id": 1, "name": "1.75"}})),
+          JSON.parse(%({"id": 9, "name": "Elegoo Mars", "custom_name": "", "x_size": 120, "y_size": 68, "z_size": 150, "printer_type": 1, "status": "maintenance", "moderation_state": "pending", "image_url": null, "printer_model_id": null, "printer_model": {}, "printer_manufacturer": {}, "filament_size": {}})),
         ]
         @fulfillment_request_records = [
           JSON.parse(%({"id": 10, "state": "approved", "request": {"id": 1}, "reserved": 4, "printed": 2, "shipped": 1, "created_at": "2026-11-30T10:00:00Z"})),
@@ -170,6 +175,9 @@ module Drar
           }.to_json)
         when path == Client::REQUESTS_PATH
           list context, request, request_records
+        when path == Client::USER_PRINTERS_PATH
+          # The API answers with every printer in one bare array.
+          context.response.print(printer_records.to_json)
         when path.starts_with?("#{Client::REQUESTS_PATH}/")
           find context, path, Client::REQUESTS_PATH, request_records
         when path == Client::FULFILLMENT_REQUESTS_PATH

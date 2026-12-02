@@ -18,6 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the session.
 - `requests list|get`, `fulfillment-requests list|get` and
   `fulfillment-reports list|get` read the account's records one page at a time.
+- `printers list` reads the printers registered on the account from
+  `GET /api/user_printers`, which answers with the whole list at once.
 - `Drar::Client` and `Drar::Session` are usable as a library: stdlib
   `HTTP::Client`, tokens in memory or in a `Drar::SessionFile`,
   refresh-once-on-401.
@@ -28,6 +30,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   moves it, `auth logout` removes it, and `DRAR_ACCESS_TOKEN` still beats it.
 - `DRAR_PASSPHRASE`, or the passphrase `auth login` asks for on a terminal,
   encrypts the session file with AES-256-GCM under a PBKDF2 key.
+- A session file that is a symlink or another user's is refused, a mode widened
+  past `0600` is tightened on read, and `auth logout` warns when it cannot
+  remove the file.
+- `auth login` refuses to replace an encrypted session file with a plain one
+  when no passphrase is available.
 - `drarctl info` prints the current session's API URL, client id, access token,
   refresh token, expiry and expiry state without making a request. It works in
   one-shot mode and in the shell (`drarctl> info`).
@@ -54,8 +61,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the refusal is reported and the session is left alone, because that kind of
   `401` is a missing scope or role, not an expiry.
 - A refresh token the API refuses is kept instead of being thrown away with the
-  session, so a permission error cannot sign you out. Only an uncertain delivery
-  clears the session.
+  session, so a permission error cannot sign you out. Only a failure that may
+  have spent the token (a network or server error) clears the session.
 - `Client#refresh!` reports a missing refresh token, and a session file it
   cannot write, as themselves instead of folding both into "the session
   expired".
@@ -70,8 +77,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   string totals and both envelopes. `Fields` survives non-hash paths, keeps
   arrays of objects, and reads `bigint` values without overflow.
 - `Session#store` keeps the previous refresh token when a response omits it.
+- `expires_at`, and any other `*_at` field the API sends as epoch seconds, is
+  printed in RFC 3339 instead of as a bare number.
 - The read action is `get` for all three resources:
   `requests get`, `fulfillment-requests get`, `fulfillment-reports get`.
+- `auth login` asks for `user read:requests read:printers` by default, because
+  `printers list` needs `read:printers`. An older session keeps the scope it was
+  granted; sign in again with `--scope` to widen it.
 - List output no longer prints a `page X of Y` footer; each list shows only the
   requested page and looks like a flat result.
 

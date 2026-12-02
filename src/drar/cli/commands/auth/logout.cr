@@ -10,8 +10,12 @@ module Drar
       getter summary : String = "Sign out and forget the tokens"
 
       def run(options : Options, output : IO) : Int32
-        options.client.logout!
+        removed = options.client.logout!
         output.puts "Signed out."
+
+        unless removed
+          options.error.puts "drarctl: the tokens were forgotten, but the session file is still on disk."
+        end
 
         EXIT_SUCCESS
       end

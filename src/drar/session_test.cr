@@ -1,3 +1,4 @@
+require "c/unistd"
 require "file_utils"
 require "json"
 require "minitest/autorun"
@@ -278,6 +279,118 @@ class SessionTest < Minitest::Test
       assert_equal "access-42", session.access_token
       assert_equal "refresh-42", session.refresh_token
       assert_equal "client-42", session.client_id
+    end
+  end
+
+  def test_a_failed_file_read_is_not_remembered_as_empty
+    with_session_directory do |directory|
+      path = File.join(directory, "session.json")
+      File.write(path, "{not json")
+      session = Drar::Session.open({"DRAR_SESSION_FILE" => path})
+
+      2.times do
+        error = assert_raises(Drar::Error) { session.access_token }
+        assert_includes error.message.to_s, path
+      end
+    end
+  end
+
+  def test_a_session_given_a_file_reads_it_on_first_use
+    with_session_directory do |directory|
+      path = File.join(directory, "session.json")
+      Drar::Session.new(file: Drar::SessionFile.new(path))
+        .store("access-42", "refresh-42", 60, "client-42")
+
+      session = Drar::Session.new(file: Drar::SessionFile.new(path))
+
+      assert_equal "access-42", session.access_token
+      assert_equal "refresh-42", session.refresh_token
+      assert_equal "client-42", session.client_id
+      assert session.expires_at
+    end
+  end
+
+  def test_clear_raises_when_the_file_cannot_be_removed
+    skip "root can remove a file from a read-only directory" if LibC.getuid == 0
+
+    with_session_directory do |directory|
+      path = File.join(directory, "session.json")
+      Drar::SessionFile.new(path).write(%({"access_token":"access-42"}))
+      session = Drar::Session.new(file: Drar::SessionFile.new(path))
+      File.chmod(directory, 0o500)
+
+      begin
+        error = assert_raises(Drar::Error) { session.clear }
+
+        assert_match "cannot be removed", error.message.to_s
+        assert File.exists?(path)
+      ensure
+        File.chmod(directory, 0o700)
+      end
+    end
+  end
+
+  def test_forget_reports_whether_the_file_was_removed
+    skip "root can remove a file from a read-only directory" if LibC.getuid == 0
+
+    with_session_directory do |directory|
+      path = File.join(directory, "session.json")
+      Drar::SessionFile.new(path).write(%({"access_token":"access-42"}))
+      session = Drar::Session.new(file: Drar::SessionFile.new(path))
+      File.chmod(directory, 0o500)
+
+      begin
+        refute session.forget
+        assert_nil session.access_token
+        assert File.exists?(path)
+      ensure
+        File.chmod(directory, 0o700)
+      end
+    end
+
+    with_session_directory do |directory|
+      path = File.join(directory, "session.json")
+      Drar::SessionFile.new(path).write(%({"access_token":"access-42"}))
+      session = Drar::Session.new(file: Drar::SessionFile.new(path))
+
+      assert session.forget
+      refute File.exists?(path)
+    end
+  end
+
+  def test_a_field_validation_failure_is_not_cached
+    with_session_directory do |directory|
+      path = File.join(directory, "session.json")
+      File.write(path, %({"access_token":"access-42","expires_at":"yesterday"}))
+      session = Drar::Session.open({"DRAR_SESSION_FILE" => path})
+
+      2.times do
+        error = assert_raises(Drar::Error) { session.access_token }
+
+        assert_match "expires_at is not a timestamp", error.message.to_s
+      end
+    end
+  end
+
+  def test_blank_tokens_in_the_file_are_signed_out
+    with_session_directory do |directory|
+      path = File.join(directory, "session.json")
+      File.write(path, %({"access_token":"","refresh_token":""}))
+      session = Drar::Session.open({"DRAR_SESSION_FILE" => path})
+
+      assert_nil session.access_token
+      assert_raises(Drar::MissingCredentialError) { session.access_token! }
+      refute session.refreshable?
+    end
+  end
+
+  def test_an_explicit_token_wins_over_the_file
+    with_session_directory do |directory|
+      path = File.join(directory, "session.json")
+      Drar::SessionFile.new(path).write(%({"access_token":"file-token","refresh_token":"file-refresh"}))
+      session = Drar::Session.new(access_token: "explicit", file: Drar::SessionFile.new(path))
+
+      assert_equal "explicit", session.access_token
     end
   end
 end

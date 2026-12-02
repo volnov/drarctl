@@ -187,6 +187,7 @@ module Drar
     REVOKE_PATH               = "/api/oauth/revoke"
     ME_PATH                   = "/api/oauth/me"
     REQUESTS_PATH             = "/api/requests"
+    USER_PRINTERS_PATH        = "/api/user_printers"
     FULFILLMENT_REQUESTS_PATH = "/api/fulfillment_requests"
     FULFILLMENT_REPORTS_PATH  = "/api/fulfillment_reports"
 
@@ -283,7 +284,20 @@ module Drar
     # asked by forgetting the tokens, so a refused, unreachable or unreadable
     # session is only traced. A session file that cannot be unlocked is still
     # removed, which is the point of logging out.
-    def logout! : Nil
+    # Returns whether the tokens are gone from disk as well as from memory.
+    def logout! : Bool
+      begin
+        revoke
+      ensure
+        removed = @session.forget
+      end
+
+      removed
+    end
+
+    # Tells the API the token is no longer wanted. Everything here is traced
+    # rather than raised: logout must not fail over the network or a file.
+    private def revoke : Nil
       token = begin
         @session.refresh_token || @session.access_token
       rescue ex : Drar::Error
@@ -291,23 +305,30 @@ module Drar
         nil
       end
 
-      if token
-        begin
-          response = raw_exec("POST", REVOKE_PATH, form: {"token" => token})
-          if error = Error.from_response(response)
-            Log.debug { "revoke refused: #{error.message}" }
-          end
-        rescue ex : Drar::Error
-          Log.debug { "revoke failed: #{ex.message}" }
+      return unless token
+
+      begin
+        response = raw_exec("POST", REVOKE_PATH, form: {"token" => token})
+        if error = Error.from_response(response)
+          Log.debug { "revoke refused: #{error.message}" }
         end
+      rescue ex : Drar::Error
+        Log.debug { "revoke failed: #{ex.message}" }
       end
-    ensure
-      @session.clear
     end
 
     # `GET /api/oauth/me`.
     def me : JSON::Any
       JSON.parse(auth_request("GET", ME_PATH).body)
+    end
+
+    # `GET /api/user_printers`: the printers registered on the account.
+    #
+    # The endpoint answers with a bare array and does not page; the account's
+    # printers all come back in one read.
+    def printers : Array(JSON::Any)
+      body = auth_request("GET", USER_PRINTERS_PATH).body
+      JSON.parse(body).as_a? || raise Error.new("the API returned no printer list")
     end
 
     def requests(page : Int32 = 1, per_page : Int32 = 25) : Page

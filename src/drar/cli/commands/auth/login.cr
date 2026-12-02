@@ -15,6 +15,12 @@ module Drar
       def run(options : Options, output : IO) : Int32
         formatter = options.formatter
         client_id = resolve_client_id(options)
+        # Asked before the flow starts, so a mistyped passphrase costs a retype
+        # rather than another trip through the cabinet.
+        options.session.file.try do |file|
+          file.ask_passphrase
+          file.refuse_downgrade
+        end
         device = options.client.start_device_flow(client_id, options.scope)
 
         options.error.puts device.message if device.message
@@ -27,7 +33,6 @@ module Drar
         tokens = await(options, client_id, device, interval)
         # A fresh sign-in is a fresh session: do not keep a refresh token from
         # whatever account was signed in before.
-        options.session.file.try &.ask_passphrase
         options.session.clear
         options.session.store(tokens.access_token, tokens.refresh_token, tokens.expires_in, client_id)
 

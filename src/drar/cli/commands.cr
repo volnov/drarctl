@@ -5,5 +5,6 @@
 
 require "./commands/auth"
 require "./commands/requests"
+require "./commands/printers"
 require "./commands/fulfillment_requests"
 require "./commands/fulfillment_reports"

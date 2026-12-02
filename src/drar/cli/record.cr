@@ -82,7 +82,7 @@ module Drar
         return unless name && name.ends_with?("_at")
 
         seconds = value.raw.as?(Int64)
-        return unless seconds
+        return unless seconds && 0 <= seconds < 253_402_300_800
 
         Time.unix(seconds).to_utc.to_rfc3339
       end

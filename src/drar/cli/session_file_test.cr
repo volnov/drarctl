@@ -1,3 +1,4 @@
+require "c/unistd"
 require "file_utils"
 require "json"
 require "minitest/autorun"
@@ -228,6 +229,28 @@ class CLISessionFileTest < Minitest::Test
     end
   end
 
+  def test_a_corrupt_file_does_not_block_signing_in
+    with_session_directory do |directory|
+      with_server do |server|
+        path = File.join(directory, "session.json")
+        File.write(path, "{not json")
+        env = signed_out_env(server).merge({"DRAR_SESSION_FILE" => path})
+
+        code, output, _error = run_persisted_cli(login_args, env)
+
+        assert_equal 0, code
+        assert_includes output, "user_id"
+        assert_equal server.access_token, JSON.parse(File.read(path))["access_token"].as_s
+
+        code, output, error = run_persisted_cli(["auth", "me"], env)
+
+        assert_equal 0, code
+        assert_includes output, "user_id"
+        assert_empty error
+      end
+    end
+  end
+
   def test_a_refresh_is_written_back_to_the_file
     with_session_directory do |directory|
       with_server do |server|
@@ -323,6 +346,111 @@ class CLISessionFileTest < Minitest::Test
         assert_match "not signed in", error
         assert_empty server.calls
         refute File.exists?(path)
+      end
+    end
+  end
+
+  def test_a_session_file_whose_root_is_not_an_object_fails_cleanly
+    with_session_directory do |directory|
+      with_server do |server|
+        path = File.join(directory, "session.json")
+        env = signed_out_env(server).merge({"DRAR_SESSION_FILE" => path})
+
+        ["[1,2,3]", %("text"), "null"].each do |payload|
+          File.write(path, payload)
+
+          code, output, error = run_persisted_cli(["auth", "me"], env)
+
+          assert_equal 1, code, "for #{payload}"
+          assert_empty output
+          assert_includes error, path
+          assert_match "not readable", error
+          refute_includes error, "Unhandled"
+          refute_includes error, "Exception"
+        end
+      end
+    end
+  end
+
+  def test_a_non_string_access_token_is_unreadable
+    with_session_directory do |directory|
+      with_server do |server|
+        path = File.join(directory, "session.json")
+        File.write(path, %({"access_token": 42}))
+        env = signed_out_env(server).merge({"DRAR_SESSION_FILE" => path})
+
+        code, output, error = run_persisted_cli(["requests", "list"], env)
+
+        assert_equal 1, code
+        assert_empty output
+        assert_includes error, path
+        assert_match "access_token is not a string", error
+      end
+    end
+  end
+
+  def test_an_invalid_expires_at_is_unreadable
+    with_session_directory do |directory|
+      with_server do |server|
+        path = File.join(directory, "session.json")
+        File.write(path, %({"access_token":"access-42","expires_at":"yesterday"}))
+        env = signed_out_env(server).merge({"DRAR_SESSION_FILE" => path})
+
+        code, output, error = run_persisted_cli(["requests", "list"], env)
+
+        assert_equal 1, code
+        assert_empty output
+        assert_includes error, path
+        assert_match "expires_at is not a timestamp", error
+      end
+    end
+  end
+
+  def test_logout_succeeds_when_the_file_cannot_be_removed
+    skip "root can remove a file from a read-only directory" if LibC.getuid == 0
+
+    with_session_directory do |directory|
+      with_server do |server|
+        path = File.join(directory, "session.json")
+        store_session(
+          path,
+          server.access_token,
+          server.refresh_token,
+          Time.utc + 1.minute,
+          Drar::Fake::Server::CLIENT_ID,
+        )
+        env = signed_out_env(server).merge({"DRAR_SESSION_FILE" => path})
+        File.chmod(directory, 0o500)
+
+        begin
+          code, output, error = run_persisted_cli(["auth", "logout"], env)
+
+          assert_equal 0, code
+          assert_equal "Signed out.\n", output
+          assert_equal "drarctl: the tokens were forgotten, but the session file is still on disk.\n", error
+          assert File.exists?(path)
+        ensure
+          File.chmod(directory, 0o700)
+        end
+      end
+    end
+  end
+
+  def test_login_refuses_to_downgrade_an_encrypted_file
+    with_session_directory do |directory|
+      with_server do |server|
+        path = File.join(directory, "session.json")
+        store_encrypted(path, "correct horse")
+        before = File.read(path)
+        env = signed_out_env(server).merge({"DRAR_SESSION_FILE" => path})
+
+        code, output, error = run_persisted_cli(login_args, env)
+
+        assert_equal 1, code
+        assert_empty output
+        assert_match "is encrypted", error
+        assert_equal before, File.read(path)
+        assert File.read(path).starts_with?(%({"drarctl_session"))
       end
     end
   end

@@ -54,4 +54,16 @@ class CLIRecordTest < Minitest::Test
     assert_equal 1, unwrapped["id"].as_i
     assert_equal "Foo", unwrapped["name"].as_s
   end
+
+  def test_an_epoch_expires_at_is_rendered_as_rfc3339
+    record = Drar::CLI::Fields.record(JSON.parse(%({"expires_at":1796226934})))
+
+    assert_equal "2026-12-02T15:55:34Z", record["expires_at"]
+  end
+
+  def test_an_out_of_range_epoch_expires_at_stays_a_plain_string
+    record = Drar::CLI::Fields.record(JSON.parse(%({"expires_at":9223372036854775807})))
+
+    assert_equal "9223372036854775807", record["expires_at"]
+  end
 end

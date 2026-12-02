@@ -20,6 +20,17 @@ class SessionFileTest < Minitest::Test
     end
   end
 
+  private def write_encrypted_session(path : String, passphrase : String = "correct horse") : Nil
+    Drar::Session.new(file: Drar::SessionFile.new(path, passphrase))
+      .store("secret-access-token", "secret-refresh-token", 60, "client-42")
+  end
+
+  private def rewrite_envelope(path : String, &) : Nil
+    envelope = JSON.parse(File.read(path)).as_h
+    yield envelope
+    File.write(path, envelope.to_json)
+  end
+
   def test_the_default_path_is_under_the_temporary_directory
     expected = File.join(Dir.tempdir, "drarctl-#{LibC.getuid}", "session.json")
 
@@ -74,6 +85,34 @@ class SessionFileTest < Minitest::Test
         .store("access-42", "refresh-42", 60, "client-42")
 
       assert_equal File::Permissions.new(0o700), File.info(File.dirname(path)).permissions
+      assert_equal File::Permissions.new(0o600), File.info(path).permissions
+    end
+  end
+
+  def test_an_existing_directory_keeps_its_mode
+    with_session_directory do |directory|
+      shared = File.join(directory, "shared")
+      Dir.mkdir_p(shared)
+      File.chmod(shared, 0o755)
+      path = File.join(shared, "session.json")
+
+      Drar::Session.new(file: Drar::SessionFile.new(path))
+        .store("access-42", "refresh-42", 60, "client-42")
+
+      assert_equal File::Permissions.new(0o755), File.info(shared).permissions
+      assert_equal File::Permissions.new(0o600), File.info(path).permissions
+    end
+  end
+
+  def test_a_world_readable_file_is_tightened_when_read
+    with_session_directory do |directory|
+      path = File.join(directory, "session.json")
+      File.write(path, %({"access_token":"access-42"}))
+      File.chmod(path, 0o644)
+
+      json = Drar::SessionFile.new(path).read.not_nil!
+
+      assert_equal "access-42", json["access_token"].as_s
       assert_equal File::Permissions.new(0o600), File.info(path).permissions
     end
   end
@@ -137,6 +176,10 @@ class SessionFileTest < Minitest::Test
 
       assert_includes error.message.to_s, path
       assert_match "passphrase is wrong", error.message.to_s
+
+      readable = Drar::SessionFile.new(path, "correct horse").read.not_nil!
+      assert_equal "access-42", readable["access_token"].as_s
+      assert_equal "refresh-42", readable["refresh_token"].as_s
     end
   end
 
@@ -166,6 +209,35 @@ class SessionFileTest < Minitest::Test
     end
   end
 
+  def test_a_file_whose_root_is_not_an_object_is_not_readable
+    with_session_directory do |directory|
+      path = File.join(directory, "session.json")
+
+      ["[1,2,3]", %("text"), "null"].each do |payload|
+        File.write(path, payload)
+
+        error = assert_raises(Drar::Error) { Drar::SessionFile.new(path).read }
+
+        assert_includes error.message.to_s, path, "for #{payload}"
+        assert_match "not readable", error.message.to_s
+      end
+    end
+  end
+
+  def test_a_symlinked_session_file_is_refused
+    with_session_directory do |directory|
+      target = File.join(directory, "target.json")
+      path = File.join(directory, "session.json")
+      File.write(target, %({"access_token":"access-42"}))
+      File.symlink(target, path)
+
+      error = assert_raises(Drar::Error) { Drar::SessionFile.new(path).read }
+
+      assert_includes error.message.to_s, path
+      assert_match "is not yours", error.message.to_s
+    end
+  end
+
   def test_ask_passphrase_without_a_terminal_keeps_the_file_plain
     with_session_directory do |directory|
       path = File.join(directory, "session.json")
@@ -176,6 +248,75 @@ class SessionFileTest < Minitest::Test
 
       assert_nil file.passphrase
       assert_nil JSON.parse(File.read(path))["drarctl_session"]?
+    end
+  end
+
+  def test_an_envelope_with_another_cipher_is_refused
+    with_session_directory do |directory|
+      path = File.join(directory, "session.json")
+      write_encrypted_session(path)
+      rewrite_envelope(path) { |envelope| envelope["cipher"] = JSON::Any.new("chacha20-poly1305") }
+
+      error = assert_raises(Drar::Error) { Drar::SessionFile.new(path, "correct horse").read }
+
+      assert_match "written by another drarctl", error.message.to_s
+      refute_includes error.message.to_s, "passphrase is wrong"
+    end
+  end
+
+  def test_an_envelope_with_another_kdf_is_refused
+    with_session_directory do |directory|
+      path = File.join(directory, "session.json")
+      write_encrypted_session(path)
+      rewrite_envelope(path) { |envelope| envelope["kdf"] = JSON::Any.new("scrypt") }
+
+      error = assert_raises(Drar::Error) { Drar::SessionFile.new(path, "correct horse").read }
+
+      assert_match "written by another drarctl", error.message.to_s
+      refute_includes error.message.to_s, "passphrase is wrong"
+    end
+  end
+
+  def test_an_envelope_from_another_version_is_refused
+    with_session_directory do |directory|
+      path = File.join(directory, "session.json")
+      write_encrypted_session(path)
+      rewrite_envelope(path) { |envelope| envelope["drarctl_session"] = JSON::Any.new(99_i64) }
+
+      error = assert_raises(Drar::Error) { Drar::SessionFile.new(path, "correct horse").read }
+
+      assert_match "written by another drarctl", error.message.to_s
+      refute_includes error.message.to_s, "passphrase is wrong"
+    end
+  end
+
+  def test_an_envelope_version_beyond_int32_is_refused
+    with_session_directory do |directory|
+      path = File.join(directory, "session.json")
+      write_encrypted_session(path)
+      rewrite_envelope(path) { |envelope| envelope["drarctl_session"] = JSON::Any.new(4_000_000_000_i64) }
+
+      error = assert_raises(Drar::Error) { Drar::SessionFile.new(path, "correct horse").read }
+
+      assert_match "written by another drarctl", error.message.to_s
+      refute_includes error.message.to_s, "passphrase is wrong"
+    end
+  end
+
+  def test_an_envelope_claiming_enormous_iterations_does_not_hang
+    with_session_directory do |directory|
+      path = File.join(directory, "session.json")
+      write_encrypted_session(path)
+      rewrite_envelope(path) do |envelope|
+        envelope["iterations"] = JSON::Any.new(4_000_000_000_i64)
+      end
+
+      started = Time.instant
+      error = assert_raises(Drar::Error) { Drar::SessionFile.new(path, "correct horse").read }
+      elapsed = Time.instant - started
+
+      assert_match "passphrase is wrong", error.message.to_s
+      assert elapsed < 10.seconds
     end
   end
 end

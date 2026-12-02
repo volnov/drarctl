@@ -16,8 +16,8 @@ bin/drarctl --help
 ## Register the OAuth client
 
 An administrator registers the client once with `POST /api/admin/oauth/clients`
-(for example `name: "drarctl"`, scopes `user read:requests`). The CLI only
-needs its public `client_id`; there is no client secret.
+(for example `name: "drarctl"`, scopes `user read:requests read:printers`). The
+CLI only needs its public `client_id`; there is no client secret.
 
 ## Sign in
 
@@ -51,24 +51,33 @@ session, is never written to the file, and cannot be refreshed.
 ## The session file
 
 Tokens are kept in `$TMPDIR/drarctl-<uid>/session.json`: a `0600` file in a
-`0700` folder only you can enter. The sign-in therefore survives the process but
-not a reboot. `DRAR_SESSION_FILE` moves the file elsewhere and `auth logout`
-removes it.
+`0700` folder that drarctl creates. The sign-in therefore survives the process
+but not a reboot. `DRAR_SESSION_FILE` moves the file elsewhere; its parent must
+be a directory you own and is left with the mode it already had. `auth logout`
+removes the file, and warns when it cannot.
 
-The file is plain JSON unless `DRAR_PASSPHRASE` is set, or `auth login` on a
-terminal is given a passphrase. Then it is encrypted with AES-256-GCM under a
-PBKDF2 key, and every run that needs a token asks for the passphrase — or reads
-it from `DRAR_PASSPHRASE` when there is no terminal. A file that cannot be
-unlocked says so; it never silently signs you out.
+A file that is a symlink, belongs to another user, or is readable by others is
+not trusted: the first two are refused, and a widened mode is tightened back to
+`0600` on the next read.
+
+The file is written as plain JSON unless `DRAR_PASSPHRASE` is set, or `auth
+login` on a terminal is given a passphrase. With one, the next write seals the
+tokens with AES-256-GCM under a PBKDF2 key, and every run that needs a token
+asks for the passphrase — or reads `DRAR_PASSPHRASE` when there is no terminal.
+Signing in again never downgrades an encrypted file to plain JSON without a
+passphrase. A file that cannot be unlocked, or that holds something other than
+a session, says so; it never silently signs you out.
 
 ## Commands
 
 ```shell
-drarctl auth login [--client-id=<uuid>] [--scope="user read:requests"]
+drarctl auth login [--client-id=<uuid>] [--scope="user read:requests read:printers"]
 drarctl auth me
 drarctl auth logout
 
 drarctl info
+
+drarctl printers list
 
 drarctl requests list [--page=N] [--per-page=N]
 drarctl requests get <id>
@@ -86,7 +95,8 @@ expired. Tokens are shown in full, so run it only in a trusted terminal. It
 reads the session file, so an encrypted one asks for its passphrase.
 
 Lists print the useful columns. `get` renders one record as a key/value table.
-The tool is read-only apart from signing in and out.
+The tool is read-only apart from signing in and out, and the session file a
+refresh writes back.
 
 An access token is refreshed with `grant_type=refresh_token` when it has
 expired, or when a `401` arrives for a token whose expiry was never learned; a
@@ -94,20 +104,25 @@ successful refresh is written back to the session file. A `401` for a token that
 is still valid is reported as a refusal instead of spending the refresh token —
 that kind of `401` means a missing scope or role, not an expiry. If the API
 refuses the refresh, the session stays so `auth logout` can still revoke it;
-only a delivery that may have spent the refresh token (a network failure) clears
-it, because replaying a spent refresh token is theft and revokes the connection.
+only a failure that may have spent the refresh token (a network failure or a
+server error) clears it, because replaying a spent refresh token is theft and
+revokes the connection.
 
 ## Flags and environment
 
-| Flag               | Environment      | Default                       | Meaning                                       |
-| ------------------ | ---------------- | ----------------------------- | --------------------------------------------- |
-| `--api-url=URL`    | `DRAR_API_URL`   | `https://api.drukarmy.org.ua` | API base URL                                  |
-| `--client-id=UUID` | `DRAR_CLIENT_ID` | none                          | Public OAuth client id                        |
-| `--scope=SCOPES`   | `DRAR_SCOPE`     | `user read:requests`          | Scopes `auth login` asks for                  |
-| `--format=FORMAT`  | `DRAR_FORMAT`    | `text`                        | `text`, `json` or `markdown`                  |
-| `--verbose`        | —                | off                           | Trace each request and response to stderr     |
-| `-h`, `--help`     | —                | —                             | Help for the program, a resource or an action |
-| `--version`        | —                | —                             | Print the version and what it was built from  |
+| Flag               | Environment      | Default                            | Meaning                                       |
+| ------------------ | ---------------- | ---------------------------------- | --------------------------------------------- |
+| `--api-url=URL`    | `DRAR_API_URL`   | `https://api.drukarmy.org.ua`      | API base URL                                  |
+| `--client-id=UUID` | `DRAR_CLIENT_ID` | none                               | Public OAuth client id                        |
+| `--scope=SCOPES`   | `DRAR_SCOPE`     | `user read:requests read:printers` | Scopes `auth login` asks for                  |
+| `--format=FORMAT`  | `DRAR_FORMAT`    | `text`                             | `text`, `json` or `markdown`                  |
+| `--verbose`        | —                | off                                | Trace each request and response to stderr     |
+| `-h`, `--help`     | —                | —                                  | Help for the program, a resource or an action |
+| `--version`        | —                | —                                  | Print the version and what it was built from  |
+
+Two more variables are not flags: `DRAR_SESSION_FILE` moves the session file,
+and `DRAR_PASSPHRASE` is the passphrase that encrypts it. See
+[the session file](#the-session-file).
 
 A flag beats its environment variable. Without a tty nothing is prompted: a missing `client_id` is a usage error.
 
@@ -172,7 +187,7 @@ page.total_count
 The OAuth device flow is available too:
 
 ```crystal
-device = client.start_device_flow(client_id, "user read:requests")
+device = client.start_device_flow(client_id, "user read:requests read:printers")
 # show device.user_code and device.complete_link to the user
 tokens = client.poll_token(device.device_code, client_id)
 session.store(tokens.access_token, tokens.refresh_token, tokens.expires_in, client_id)
@@ -236,8 +251,8 @@ The fake exposes what a test needs to make a scenario:
 - `server.api_url` points a client or the CLI at the server.
 - `server.calls` records the method, path, query and body of every call.
 - `server.access_token` and `server.refresh_token` are the tokens it accepts.
-- `server.rotate_access_token!` makes a held access token stale, so a client
-  with a refresh token exercises refresh-once-on-401.
+- `server.rotate_access_token!` makes a held access token stale, so a session
+  that does not know its expiry exercises the refresh path on the next `401`.
 - `server.pending_polls = 1` and `server.slow_down_polls = 1` shape the device
   flow; `server.deny = true` and `server.expired = true` make it fail the way
   the real API can.

@@ -30,11 +30,14 @@ module Drar
     CIPHER = "aes-256-gcm"
     KDF    = "pbkdf2-hmac-sha256"
 
-    # How hard PBKDF2 works, and how long the salt, IV and key are.
-    ITERATIONS = 210_000
-    SALT_SIZE  =      16
-    IV_SIZE    =      12
-    KEY_SIZE   =      32
+    # How hard PBKDF2 works, how long the salt, IV and key are, and the range a
+    # stored file may claim so a hostile one cannot make the KDF expensive.
+    ITERATIONS     =   210_000
+    MIN_ITERATIONS =     1_000
+    MAX_ITERATIONS = 1_000_000
+    SALT_SIZE      =        16
+    IV_SIZE        =        12
+    KEY_SIZE       =        32
 
     # The version of the envelope an encrypted file starts with.
     VERSION = 1
@@ -72,9 +75,13 @@ module Drar
       return unless text
 
       json = parse(text)
-      return json unless encrypted?(json)
+      json = JSON.parse(decrypt(json)) if encrypted?(json)
 
-      JSON.parse(decrypt(json))
+      # A session is an object of named fields; anything else is a file this
+      # program did not write.
+      return json if json.as_h?
+
+      raise Error.new("the session file #{@path} is not readable: the root is not an object")
     rescue ex : JSON::ParseException | Base64::Error | ArgumentError
       raise Error.new("the session file #{@path} is not readable: #{ex.message}")
     end
@@ -95,16 +102,62 @@ module Drar
       raise Error.new("the session file #{@path} cannot be removed: #{ex.message}")
     end
 
+    # Whether the file on disk is an encrypted envelope.
+    #
+    # A file this build cannot parse is not one: the command that reads it
+    # reports the problem, and `auth login` is free to replace it.
+    def encrypted? : Bool
+      text = contents
+      return false unless text
+
+      encrypted?(parse(text))
+    rescue Error | JSON::ParseException
+      false
+    end
+
     # Asks for the passphrase to encrypt with, when the environment has none
     # and there is a terminal to type on. An empty answer keeps it plain.
     def ask_passphrase : Nil
       return if @passphrase
 
-      @passphrase = ask("Passphrase to encrypt the session file (empty for none): ")
+      answer = ask("Passphrase to encrypt the session file (empty for none): ")
+      return unless answer
+
+      again = ask("Again: ")
+      unless answer == again
+        raise Error.new("the passphrases do not match: run 'drarctl auth login' again")
+      end
+
+      @passphrase = answer
+    end
+
+    # Refuses to replace an encrypted file with a plain one just because no
+    # passphrase was offered: signing in again must not quietly drop encryption.
+    def refuse_downgrade : Nil
+      return if @passphrase || !encrypted?
+
+      raise Error.new("the session file #{@path} is encrypted: set #{ENV_PASSPHRASE} to sign in again")
     end
 
     private def contents : String?
-      return unless File.exists?(@path)
+      info = File.info?(@path, follow_symlinks: false)
+      return unless info
+
+      # A token file is read only when it is a regular file of ours: a symlink
+      # or another user's file in a shared temporary directory is not one.
+      unless info.file? && info.owner_id == LibC.getuid.to_s
+        raise Error.new("the session file #{@path} is not yours: remove it")
+      end
+
+      # The file holds bearer tokens. A mode wider than 0600 is somebody else's
+      # change; tighten it rather than keep reading it, and carry on.
+      unless (info.permissions.value & 0o077) == 0
+        begin
+          File.chmod(@path, 0o600)
+        rescue ex : File::Error
+          Log.debug { "the session file could not be tightened to 0600: #{ex.message}" }
+        end
+      end
 
       File.read(@path)
     rescue ex : File::Error
@@ -151,34 +204,73 @@ module Drar
     end
 
     private def decrypt(envelope : JSON::Any) : String
+      verify_envelope(envelope)
+
       passphrase = @passphrase || ask("Session passphrase: ")
-      raise Error.new("the session file #{@path} is encrypted: set #{ENV_PASSPHRASE}") unless passphrase
+      unless passphrase
+        raise Error.new(
+          "the session file #{@path} is encrypted: set #{ENV_PASSPHRASE}, or run it on a terminal",
+        )
+      end
 
       salt = decode(envelope, "salt")
       iv = decode(envelope, "iv")
       tag = decode(envelope, "tag")
 
-      cipher = cipher(:decrypt, passphrase, salt, iv)
+      cipher = cipher(:decrypt, passphrase, salt, iv, iterations(envelope))
       cipher.gcm_tag = tag
 
       opened = IO::Memory.new
       opened.write(cipher.update(decode(envelope, "data")))
       opened.write(cipher.final)
-      opened.to_s
+      text = opened.to_s
+
+      # Keep what unlocked the file: a later write must seal it again with the
+      # same passphrase instead of falling back to plain JSON.
+      @passphrase = passphrase
+      text
     rescue OpenSSL::Cipher::Error
       raise Error.new("the session file #{@path} could not be decrypted: the passphrase is wrong")
     end
 
-    private def cipher(mode : Symbol, passphrase : String, salt : Bytes, iv : Bytes) : OpenSSL::Cipher
+    # Refuses an envelope this build cannot open, instead of reporting a wrong
+    # passphrase for it.
+    private def verify_envelope(envelope : JSON::Any) : Nil
+      # `Int64`, so an envelope carrying a number bigger than an `Int32` is a
+      # mismatch rather than an overflow.
+      version = envelope["drarctl_session"]?.try(&.as_i64?)
+      cipher = envelope["cipher"]?.try(&.as_s?)
+      kdf = envelope["kdf"]?.try(&.as_s?)
+
+      return if version == VERSION.to_i64 && cipher == CIPHER && kdf == KDF
+
+      raise Error.new("the session file #{@path} was written by another drarctl: remove it and sign in again")
+    end
+
+    # How hard the envelope says its key was derived, kept inside a range a
+    # corrupt or hostile file cannot push into a CPU burn.
+    private def iterations(envelope : JSON::Any) : Int32
+      stated = envelope["iterations"]?.try(&.as_i64?) || ITERATIONS.to_i64
+
+      stated.clamp(MIN_ITERATIONS.to_i64, MAX_ITERATIONS.to_i64).to_i32
+    end
+
+    private def cipher(
+      mode : Symbol,
+      passphrase : String,
+      salt : Bytes,
+      iv : Bytes,
+      iterations : Int32 = ITERATIONS,
+    ) : OpenSSL::Cipher
       cipher = OpenSSL::Cipher.new(CIPHER)
       mode == :encrypt ? cipher.encrypt : cipher.decrypt
-      cipher.key = key(passphrase, salt)
+      cipher.key = key(passphrase, salt, iterations)
       cipher.iv = iv
       cipher
     end
 
-    private def key(passphrase : String, salt : Bytes) : Bytes
-      OpenSSL::PKCS5.pbkdf2_hmac(passphrase, salt, ITERATIONS, OpenSSL::Algorithm::SHA256, KEY_SIZE)
+    private def key(passphrase : String, salt : Bytes, iterations : Int32 = ITERATIONS) : Bytes
+      OpenSSL::PKCS5.pbkdf2_hmac(passphrase, salt, iterations, OpenSSL::Algorithm::SHA256, KEY_SIZE)
     end
 
     private def decode(envelope : JSON::Any, name : String) : Bytes
@@ -189,12 +281,20 @@ module Drar
     end
 
     private def atomic_write(text : String) : Nil
-      temporary = "#{@path}.#{Process.pid}.tmp"
-      File.write(temporary, text, perm: 0o600)
-      File.chmod(temporary, 0o600)
-      File.rename(temporary, @path)
-    rescue ex : File::Error
-      raise Error.new("the session file #{@path} cannot be written: #{ex.message}")
+      temporary = "#{@path}.#{Process.pid}.#{Random::Secure.hex(4)}.tmp"
+
+      begin
+        File.open(temporary, "w", 0o600) do |handle|
+          handle.print(text)
+          handle.flush
+          handle.fsync
+        end
+        File.chmod(temporary, 0o600)
+        File.rename(temporary, @path)
+      rescue ex : File::Error
+        File.delete?(temporary)
+        raise Error.new("the session file #{@path} cannot be written: #{ex.message}")
+      end
     end
 
     private def ensure_directory : Nil
@@ -203,14 +303,23 @@ module Drar
       return verify_directory(directory, info) if info
 
       Dir.mkdir_p(directory, 0o700)
+      # `mkdir` applies the umask, and a directory this program created is worth
+      # 0700 whatever the shell's mask was.
+      File.chmod(directory, 0o700)
     rescue ex : File::Error
       raise Error.new("the session directory #{directory} cannot be created: #{ex.message}")
     end
 
+    # A directory that was already there is used as it is: it may be `$HOME` or
+    # a checkout, and a token file is not a reason to chmod somebody's tree.
+    # Only the file inside is forced to 0600.
     private def verify_directory(directory : String, info : File::Info?) : Nil
       return if info.try(&.type.directory?) && info.try(&.owner_id) == LibC.getuid.to_s
 
-      raise Error.new("the session directory #{directory} is not yours: remove it, or set #{ENV_PATH}")
+      raise Error.new(
+        "the session directory #{directory} is not a directory of yours: " \
+        "point #{ENV_PATH} at a file under a directory you own",
+      )
     end
 
     # One answer from the terminal, with the echo turned off when it can be.
