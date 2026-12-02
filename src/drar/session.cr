@@ -34,7 +34,7 @@ module Drar
       # A session given a file reads it on first use; one without a file has
       # nothing to read. An explicit token wins over the file. Set in the body:
       # a parameter default would be evaluated before `@file` is assigned.
-      @loaded = @file.nil? || !@access_token.nil?
+      @loaded = @file.nil? || !@access_token.try(&.presence).nil?
     end
 
     # Builds a session seeded with `DRAR_ACCESS_TOKEN`, when it holds

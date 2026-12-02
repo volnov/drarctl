@@ -162,6 +162,16 @@ class CLICommandsPrintersTest < Minitest::Test
     end
   end
 
+  def test_client_printers_refuses_a_body_that_is_not_json
+    with_json_stub("not json") do |url|
+      client = Drar::Client.new(url, Drar::Session.new(access_token: "some-token"))
+
+      error = assert_raises(Drar::Error) { client.printers }
+
+      assert_match "no printer list", error.message.to_s
+    end
+  end
+
   def test_list_takes_no_arguments
     code, output, error = run_cli(["printers", "list", "1"], no_env)
 

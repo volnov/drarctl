@@ -62,7 +62,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `401` is a missing scope or role, not an expiry.
 - A refresh token the API refuses is kept instead of being thrown away with the
   session, so a permission error cannot sign you out. Only a failure that may
-  have spent the token (a network or server error) clears the session.
+  have spent the token (a network or server error) clears the session; a `4xx`
+  refusal keeps it.
 - `Client#refresh!` reports a missing refresh token, and a session file it
   cannot write, as themselves instead of folding both into "the session
   expired".

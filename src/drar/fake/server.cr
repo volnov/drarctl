@@ -54,6 +54,11 @@ module Drar
       # The interval the device-code response asks the client to wait.
       property interval : Int32 = 0
 
+      # Makes the token endpoint answer *token_failure* with *token_failure_body*
+      # instead of a token, for the failure paths.
+      property token_failure : HTTP::Status? = nil
+      property token_failure_body : String = ""
+
       getter request_records : Array(JSON::Any)
       getter printer_records : Array(JSON::Any)
       getter fulfillment_request_records : Array(JSON::Any)
@@ -233,6 +238,12 @@ module Drar
       end
 
       private def token(context : HTTP::Server::Context, body : String?) : Nil
+        if status = token_failure
+          context.response.status = status
+          context.response.print(token_failure_body)
+          return
+        end
+
         form = URI::Params.parse(body || "")
         grant = form["grant_type"]?
 

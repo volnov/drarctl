@@ -63,7 +63,7 @@ not trusted: the first two are refused, and a widened mode is tightened back to
 The file is written as plain JSON unless `DRAR_PASSPHRASE` is set, or `auth
 login` on a terminal is given a passphrase. With one, the next write seals the
 tokens with AES-256-GCM under a PBKDF2 key, and every run that needs a token
-asks for the passphrase — or reads `DRAR_PASSPHRASE` when there is no terminal.
+asks for the passphrase — or uses `DRAR_PASSPHRASE` when it is set.
 Signing in again never downgrades an encrypted file to plain JSON without a
 passphrase. A file that cannot be unlocked, or that holds something other than
 a session, says so; it never silently signs you out.

@@ -264,12 +264,18 @@ module Drar
       tokens = begin
         token_request(form)
       rescue ex : NetworkError
-        @session.clear
+        @session.forget
         raise MissingCredentialError.new("the session could not be refreshed: run 'drarctl auth login'", cause: ex)
-      rescue ex : OAuthError
+      rescue ex : ServerError
+        @session.forget
+        raise MissingCredentialError.new("the API failed to refresh the session: run 'drarctl auth login'", cause: ex)
+      rescue ex : OAuthError | ClientError
+        # A refusal: nothing was rotated, and the access token may still have
+        # life in it, so the tokens stay for the rest of their lifetime and for
+        # `auth logout`.
         raise MissingCredentialError.new("the API refused the refresh token: run 'drarctl auth login'", cause: ex)
       rescue ex : Drar::Error
-        @session.clear
+        @session.forget
         raise MissingCredentialError.new("the session expired: run 'drarctl auth login'", cause: ex)
       end
 
@@ -328,7 +334,11 @@ module Drar
     # printers all come back in one read.
     def printers : Array(JSON::Any)
       body = auth_request("GET", USER_PRINTERS_PATH).body
-      JSON.parse(body).as_a? || raise Error.new("the API returned no printer list")
+      printers = JSON.parse(body).as_a?
+
+      printers || raise Error.new("the API returned no printer list")
+    rescue JSON::ParseException
+      raise Error.new("the API returned no printer list")
     end
 
     def requests(page : Int32 = 1, per_page : Int32 = 25) : Page
@@ -410,6 +420,13 @@ module Drar
 
     private def token_request(form : Hash(String, String)) : Tokens
       response = raw_exec("POST", TOKEN_PATH, form: form)
+
+      # A server failure is not a refusal: the request may have spent the
+      # refresh token, so it is classified as an uncertain delivery whatever
+      # the body says.
+      if response.status.server_error?
+        raise(Error.from_response(response) || Error.new("the token endpoint failed"))
+      end
 
       begin
         json = JSON.parse(response.body)

@@ -333,6 +333,97 @@ class CLISessionFileTest < Minitest::Test
     end
   end
 
+  def test_a_server_error_from_the_token_endpoint_clears_the_session
+    with_session_directory do |directory|
+      with_server do |server|
+        path = File.join(directory, "session.json")
+        store_session(
+          path,
+          server.access_token,
+          server.refresh_token,
+          Time.utc - 60.seconds,
+          Drar::Fake::Server::CLIENT_ID,
+        )
+        server.token_failure = HTTP::Status::INTERNAL_SERVER_ERROR
+        server.token_failure_body = %({"success":false,"error":{"code":"server_error","message":"boom"}})
+        env = signed_out_env(server).merge({"DRAR_SESSION_FILE" => path})
+
+        code, output, error = run_persisted_cli(["requests", "list"], env)
+
+        assert_equal 4, code
+        assert_empty output
+        assert_match "failed to refresh", error
+        refute File.exists?(path)
+      end
+    end
+  end
+
+  def test_a_client_error_from_the_token_endpoint_keeps_the_session
+    with_session_directory do |directory|
+      with_server do |server|
+        path = File.join(directory, "session.json")
+        store_session(
+          path,
+          "access-before-refresh",
+          server.refresh_token,
+          Time.utc - 60.seconds,
+          Drar::Fake::Server::CLIENT_ID,
+        )
+        before = JSON.parse(File.read(path))
+        server.token_failure = HTTP::Status::FORBIDDEN
+        server.token_failure_body = %({"message":"forbidden"})
+        env = signed_out_env(server).merge({"DRAR_SESSION_FILE" => path})
+
+        code, output, error = run_persisted_cli(["requests", "list"], env)
+
+        assert_equal 4, code
+        assert_empty output
+        assert_match "API refused the refresh token", error
+        assert File.exists?(path)
+
+        stored = JSON.parse(File.read(path))
+        assert_equal before["access_token"], stored["access_token"]
+        assert_equal before["refresh_token"], stored["refresh_token"]
+      end
+    end
+  end
+
+  def test_a_refresh_keeps_an_encrypted_session_encrypted
+    passphrase = "correct horse"
+
+    with_session_directory do |directory|
+      with_server do |server|
+        path = File.join(directory, "session.json")
+        Drar::SessionFile.new(path, passphrase).write(JSON.build do |json|
+          json.object do
+            json.field "access_token", server.access_token
+            json.field "refresh_token", server.refresh_token
+            json.field "expires_at", (Time.utc - 60.seconds).to_utc.to_rfc3339
+            json.field "client_id", Drar::Fake::Server::CLIENT_ID
+          end
+        end)
+        env = signed_out_env(server).merge({
+          "DRAR_SESSION_FILE" => path,
+          "DRAR_PASSPHRASE"   => passphrase,
+        })
+
+        code, output, error = run_persisted_cli(["requests", "list"], env)
+
+        assert_equal 0, code
+        assert_includes output, "Tourniquet"
+        assert_empty error
+        assert File.read(path).starts_with?(%({"drarctl_session))
+
+        code, output, error = run_persisted_cli(["info"], env)
+
+        assert_equal 0, code
+        assert_empty error
+        access = output.lines.find(&.starts_with?("access_token")).not_nil!
+        assert_equal "access_token   #{server.access_token}", access.strip
+      end
+    end
+  end
+
   def test_a_missing_file_is_not_signed_in
     with_session_directory do |directory|
       with_server do |server|

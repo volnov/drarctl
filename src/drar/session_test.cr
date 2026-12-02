@@ -393,4 +393,14 @@ class SessionTest < Minitest::Test
       assert_equal "explicit", session.access_token
     end
   end
+
+  def test_a_blank_explicit_token_does_not_suppress_the_file
+    with_session_directory do |directory|
+      path = File.join(directory, "session.json")
+      Drar::SessionFile.new(path).write(%({"access_token":"file-token","refresh_token":"file-refresh"}))
+      session = Drar::Session.new(access_token: "", file: Drar::SessionFile.new(path))
+
+      assert_equal "file-token", session.access_token
+    end
+  end
 end
