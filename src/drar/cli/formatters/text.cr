@@ -16,7 +16,9 @@ module Drar
           return
         end
 
-        grid = rows(columns(records), records)
+        column_names = columns(records)
+        grid = rows(column_names, records)
+        grid.insert(0, column_names.map(&.upcase))
         width = widths(grid)
 
         grid.each do |row|

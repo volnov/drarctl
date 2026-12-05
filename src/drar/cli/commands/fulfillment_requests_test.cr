@@ -17,7 +17,8 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
       code, output, error = run_cli(["fulfillment-requests", "list"], api_env(server))
 
       expected = <<-TEXT
-        10  approved  1  4  2  1  2026-11-30T10:00:00Z
+        ID  STATE     REQUEST  RESERVED  PRINTED  SHIPPED  CREATED_AT
+        10  approved  1        4         2        1        2026-11-30T10:00:00Z
         TEXT
 
       assert_equal 0, code

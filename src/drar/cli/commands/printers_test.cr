@@ -40,8 +40,9 @@ class CLICommandsPrintersTest < Minitest::Test
       code, output, error = run_cli(["printers", "list"], api_env(server))
 
       expected = <<-TEXT
-        7  Workshop     MK4  FDM  working      not_required
-        9  Elegoo Mars       SLA  maintenance  pending
+        ID  NAME         MODEL  TYPE  STATUS       MODERATION
+        7   Workshop     MK4    FDM   working      not_required
+        9   Elegoo Mars         SLA   maintenance  pending
         TEXT
 
       assert_equal 0, code

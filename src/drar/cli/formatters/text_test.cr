@@ -20,8 +20,9 @@ class CLITextFormatterTest < Minitest::Test
 
   def test_a_list_is_one_line_per_record_with_the_columns_lined_up
     expected = <<-TEXT
-      1   Foo  api, sms
-      22  Bar  api
+      ID  NAME  TAGS
+      1   Foo   api, sms
+      22  Bar   api
       TEXT
 
     assert_equal "#{expected}\n", formatted(records)
@@ -30,20 +31,26 @@ class CLITextFormatterTest < Minitest::Test
   def test_a_nil_field_renders_empty
     one = [Drar::CLI::Record{"id" => "5f7b1f", "name" => nil, "house" => "1"}]
 
-    assert_equal "5f7b1f    1\n", formatted(one)
+    assert_equal "ID      NAME  HOUSE\n5f7b1f        1\n", formatted(one)
   end
 
   def test_a_list_field_is_joined_with_commas
     one = [Drar::CLI::Record{"tags" => ["api", "sms"]}]
-
-    assert_equal "api, sms\n", formatted(one)
+    output = formatted(one)
+    assert_equal "TAGS\napi, sms\n", output
   end
 
   def test_a_record_missing_a_column_leaves_the_cell_empty
     one = [Drar::CLI::Record{"id" => "1", "name" => "Foo"}]
     two = Drar::CLI::Record{"id" => "22", "house" => "1"}
 
-    assert_equal "1   Foo\n22       1\n", formatted([one.first, two])
+    expected = <<-TEXT
+      ID  NAME  HOUSE
+      1   Foo
+      22        1
+      TEXT
+    output = formatted([one.first, two])
+    assert_equal "#{expected}\n", output
   end
 
   def test_no_records_says_so

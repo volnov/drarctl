@@ -17,8 +17,9 @@ class CLICommandsRequestsTest < Minitest::Test
       code, output, error = run_cli(["requests", "list"], api_env(server))
 
       expected = <<-TEXT
-        1  print  confirmed  10  Tourniquet  2026-11-30T10:00:00Z
-        2  print  reserved   5   Patch       2026-11-30T11:00:00Z
+        ID  TYPE   STATE      QUANTITY  PRODUCT     CREATED_AT
+        1   print  confirmed  10        Tourniquet  2026-11-30T10:00:00Z
+        2   print  reserved   5         Patch       2026-11-30T11:00:00Z
         TEXT
 
       assert_equal 0, code
@@ -78,7 +79,8 @@ class CLICommandsRequestsTest < Minitest::Test
       )
 
       expected = <<-TEXT
-        2  print  reserved  5  Patch  2026-11-30T11:00:00Z
+        ID  TYPE   STATE     QUANTITY  PRODUCT  CREATED_AT
+        2   print  reserved  5         Patch    2026-11-30T11:00:00Z
         TEXT
 
       assert_equal 0, code

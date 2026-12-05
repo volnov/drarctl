@@ -17,7 +17,8 @@ class CLICommandsFulfillmentReportsTest < Minitest::Test
       code, output, error = run_cli(["fulfillment-reports", "list"], api_env(server))
 
       expected = <<-TEXT
-        20  1  2  20450000000000  np  2026-11-30T12:00:00Z
+        ID  REQUEST  QUANTITY_SENT  TTN             SHIPPING_METHOD  CREATED_AT
+        20  1        2              20450000000000  np               2026-11-30T12:00:00Z
         TEXT
 
       assert_equal 0, code
