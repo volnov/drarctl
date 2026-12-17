@@ -24,10 +24,12 @@ module Drar
             "id"         => Fields.value(json, "id"),
             "state"      => Fields.value(json, "state"),
             "request"    => Fields.value(json, "request", "id"),
+            "product"    => Fields.value(json, "request", "product", "name_uk"),
             "reserved"   => Fields.value(json, "reserved"),
             "printed"    => Fields.value(json, "printed"),
             "shipped"    => Fields.value(json, "shipped"),
             "created_at" => Fields.value(json, "created_at"),
+            "updated_at" => Fields.value(json, "updated_at"),
           }
         end
 

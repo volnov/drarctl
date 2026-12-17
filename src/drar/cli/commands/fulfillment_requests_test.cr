@@ -17,8 +17,8 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
       code, output, error = run_cli(["fulfillment-requests", "list"], api_env(server))
 
       expected = <<-TEXT
-        ID  STATE     REQUEST  RESERVED  PRINTED  SHIPPED  CREATED_AT
-        10  approved  1        4         2        1        2026-11-30T10:00:00Z
+        ID  STATE     REQUEST  PRODUCT     RESERVED  PRINTED  SHIPPED  CREATED_AT            UPDATED_AT
+        10  approved  1        Tourniquet  4         2        1        2026-11-30T10:00:00Z  2026-11-30T10:00:00Z
         TEXT
 
       assert_equal 0, code
@@ -72,7 +72,9 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
       assert_equal "10", parsed[0]["id"].as_s
       assert_equal "approved", parsed[0]["state"].as_s
       assert_equal "1", parsed[0]["request"].as_s
+      assert_equal "Tourniquet", parsed[0]["product"].as_s
       assert_equal "4", parsed[0]["reserved"].as_s
+      assert_equal "2026-11-30T10:00:00Z", parsed[0]["updated_at"].as_s
       refute_includes output, "page "
     end
   end
@@ -85,8 +87,8 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
       )
 
       assert_equal 0, code
-      assert_includes output, "| id  | state    | request | reserved | printed | shipped |"
-      assert_includes output, "| 10  | approved | 1       | 4        | 2       | 1       |"
+      assert_includes output, "| id  | state    | request | product    | reserved | printed | shipped | created_at           | updated_at           |"
+      assert_includes output, "| 10  | approved | 1       | Tourniquet | 4        | 2       | 1       | 2026-11-30T10:00:00Z | 2026-11-30T10:00:00Z |"
     end
   end
 
@@ -99,6 +101,19 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
       assert_equal 0, code
       assert_equal "No records.\n", output
       assert_empty error
+    end
+  end
+
+  def test_list_with_missing_product_and_updated_at_renders_blank
+    with_server do |server|
+      server.fulfillment_request_records.clear
+      server.fulfillment_request_records << JSON.parse(%({"id": 11, "state": "approved", "request": {"id": 2}, "reserved": 4, "printed": 2, "shipped": 1, "created_at": "2026-11-30T10:00:00Z"}))
+
+      code, output, error = run_cli(["fulfillment-requests", "list"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_includes output, "11  approved  2                 4         2        1        2026-11-30T10:00:00Z"
     end
   end
 
@@ -126,11 +141,12 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
       expected = <<-TEXT
         id          10
         state       approved
-        request     {"id":1}
+        request     {"id":1,"product":{"name_uk":"Tourniquet"}}
         reserved    4
         printed     2
         shipped     1
         created_at  2026-11-30T10:00:00Z
+        updated_at  2026-11-30T10:00:00Z
         TEXT
 
       assert_equal 0, code
@@ -151,7 +167,7 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
       assert_equal 0, code
       assert_equal "10", parsed["id"].as_s
       assert_equal "approved", parsed["state"].as_s
-      assert_equal %({"id":1}), parsed["request"].as_s
+      assert_equal %({"id":1,"product":{"name_uk":"Tourniquet"}}), parsed["request"].as_s
       assert_equal "4", parsed["reserved"].as_s
     end
   end
