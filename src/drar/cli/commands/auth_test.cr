@@ -166,6 +166,61 @@ class CLICommandsAuthTest < Minitest::Test
     end
   end
 
+  def test_login_reports_an_invalid_scope_from_the_token_endpoint
+    with_server do |server|
+      server.token_failure = HTTP::Status::BAD_REQUEST
+      server.token_failure_body = %({"success":false,"error":{"code":"invalid_scope","message":"Invalid scope value in the request"}})
+
+      code, output, error = run_cli(login_args, signed_out_env(server))
+
+      assert_equal 1, code
+      assert_empty output
+      assert_includes error, "Invalid scope value in the request"
+      assert_includes error, Drar::DEFAULT_SCOPE
+      refute_includes error, "the sign-in was denied"
+      assert_equal 2, server.calls.size
+      assert_equal Drar::Client::DEVICE_CODE_PATH, server.calls.first.path
+      assert_equal Drar::Client::TOKEN_PATH, server.calls.last.path
+      refute_includes server.calls.map(&.path), Drar::Client::ME_PATH
+    end
+  end
+
+  def test_login_reports_a_custom_scope_rejected_with_invalid_scope
+    with_server do |server|
+      scope = "user read:requests"
+      server.token_failure = HTTP::Status::BAD_REQUEST
+      server.token_failure_body = %({"success":false,"error":{"code":"invalid_scope","message":"Invalid scope value in the request"}})
+
+      code, output, error = run_cli(login_args + ["--scope=#{scope}"], signed_out_env(server))
+
+      assert_equal 1, code
+      assert_empty output
+      assert_includes error, scope
+      refute_includes error, "read:printers"
+      device_call = server.calls.find { |call| call.path == Drar::Client::DEVICE_CODE_PATH }.not_nil!
+      assert_equal scope, device_call.form["scope"]
+    end
+  end
+
+  def test_login_reports_an_invalid_scope_from_a_flat_oauth_error
+    with_server do |server|
+      server.token_failure = HTTP::Status::BAD_REQUEST
+      server.token_failure_body = %({"error":"invalid_scope","error_description":"Invalid scope value in the request"})
+
+      code, output, error = run_cli(login_args, signed_out_env(server))
+
+      assert_equal 1, code
+      assert_empty output
+      assert_includes error, "Invalid scope value in the request"
+      assert_includes error, Drar::DEFAULT_SCOPE
+      refute_includes error, "the sign-in was denied"
+      assert_equal 2, server.calls.size
+      assert_equal Drar::Client::DEVICE_CODE_PATH, server.calls.first.path
+      assert_equal Drar::Client::TOKEN_PATH, server.calls.last.path
+      refute_includes server.calls.map(&.path), Drar::Client::ME_PATH
+    end
+  end
+
   def test_me_shows_the_signed_in_account
     with_server do |server|
       code, output, error = run_cli(["auth", "me"], api_env(server))

@@ -67,6 +67,9 @@ module Drar
             when "expired_token", "invalid_grant"
               # Authly reports a spent device code as `invalid_grant`.
               raise Drar::Error.new("the code expired or was refused: run 'drarctl auth login' again")
+            when "invalid_scope"
+              reason = ex.description.presence || ex.code
+              raise Drar::Error.new("the API rejected the requested scope #{options.scope.inspect}: #{reason}")
             else
               raise ex
             end
