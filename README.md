@@ -117,8 +117,13 @@ revokes the connection.
 | `--scope=SCOPES`   | `DRAR_SCOPE`     | `user read:requests read:printers` | Scopes `auth login` asks for                  |
 | `--format=FORMAT`  | `DRAR_FORMAT`    | `text`                             | `text`, `json` or `markdown`                  |
 | `--verbose`        | —                | off                                | Trace each request and response to stderr     |
+| `--insecure`       | —                | off                                | Skip TLS certificate verification             |
 | `-h`, `--help`     | —                | —                                  | Help for the program, a resource or an action |
 | `--version`        | —                | —                                  | Print the version and what it was built from  |
+
+`--insecure` disables certificate verification for HTTPS, for a local API with a
+self-signed certificate. Use it only in development; it exposes credentials and
+tokens to anyone who can intercept the connection.
 
 Two more variables are not flags: `DRAR_SESSION_FILE` moves the session file,
 and `DRAR_PASSPHRASE` is the passphrase that encrypts it. See

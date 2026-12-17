@@ -3,6 +3,7 @@ require "minitest/autorun"
 
 require "../drar"
 require "./fake"
+require "./fake/tls_server"
 
 Log.setup(:none)
 
@@ -262,6 +263,43 @@ class ClientTest < Minitest::Test
       assert_equal Drar::Fake::Server::CLIENT_ID, me["client_id"].as_s
       assert_equal "user read:requests", me["scope"].as_s
       assert_equal "2026-11-30T23:00:00Z", me["expires_at"].as_s
+    end
+  end
+
+  def test_an_insecure_client_reaches_a_self_signed_https_server
+    Drar::Fake::TLSServer.run do |server|
+      session = Drar::Session.new(access_token: "access-token")
+      client = Drar::Client.new(server.api_url, session, insecure: true)
+
+      me = client.me
+
+      assert_equal 1, me["user_id"].as_i
+      assert_equal Drar::Fake::Server::CLIENT_ID, me["client_id"].as_s
+      assert_equal Drar::Client::ME_PATH, server.calls.last.path
+    end
+  end
+
+  def test_a_client_verifies_the_certificate_of_an_https_server_by_default
+    Drar::Fake::TLSServer.run do |server|
+      session = Drar::Session.new(access_token: "access-token")
+      client = Drar::Client.new(server.api_url, session)
+
+      error = assert_raises(Drar::NetworkError) { client.me }
+
+      assert_match "certificate", error.message.to_s
+      assert_empty server.calls
+    end
+  end
+
+  def test_an_insecure_client_still_uses_plain_http_for_an_http_url
+    Drar::Fake::Server.run do |server|
+      session = Drar::Session.new(access_token: server.access_token)
+      client = Drar::Client.new(server.api_url, session, insecure: true)
+
+      me = client.me
+
+      assert_equal 1, me["user_id"].as_i
+      assert_equal Drar::Client::ME_PATH, server.calls.last.path
     end
   end
 

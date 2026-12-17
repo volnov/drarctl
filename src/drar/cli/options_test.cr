@@ -172,6 +172,18 @@ class CLIOptionsTest < Minitest::Test
     assert options(["requests", "list", "--verbose"]).verbose?
   end
 
+  def test_insecure_is_off_unless_it_is_asked_for
+    refute options(["requests", "list"]).insecure?
+    assert options(["requests", "list", "--insecure"]).insecure?
+  end
+
+  def test_insecure_is_a_global_flag_wherever_it_appears
+    assert options(["--insecure", "requests", "list"]).insecure?
+    assert options(["requests", "--insecure", "list"]).insecure?
+    assert options(["requests", "list", "--insecure"]).insecure?
+    assert options(["requests", "get", "42", "--insecure"]).insecure?
+  end
+
   def test_help_is_off_unless_it_is_asked_for
     refute options(["requests", "list"]).help?
     assert options(["requests", "list", "-h"]).help?

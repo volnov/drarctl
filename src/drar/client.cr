@@ -207,10 +207,13 @@ module Drar
     @http : HTTP::Client?
 
     # Builds a client for *api_url*, with *session* holding the tokens.
+    # With *insecure*, an HTTPS connection does not verify the certificate.
     def initialize(
       @api_url : String,
       @session : Session = Session.new,
       @user_agent : String = Drar.user_agent,
+      *,
+      @insecure : Bool = false,
     )
       uri = URI.parse(@api_url)
       scheme = uri.scheme || "https"
@@ -538,11 +541,19 @@ module Drar
 
     private def http : HTTP::Client
       @http ||= begin
-        client = HTTP::Client.new(@host, @port, tls: @tls)
+        client = HTTP::Client.new(@host, @port, tls: tls_context)
         client.connect_timeout = CONNECT_TIMEOUT
         client.read_timeout = READ_TIMEOUT
         client
       end
+    end
+
+    private def tls_context : OpenSSL::SSL::Context::Client | Bool
+      return @tls unless @tls && @insecure
+
+      context = OpenSSL::SSL::Context::Client.new
+      context.verify_mode = OpenSSL::SSL::VerifyMode::NONE
+      context
     end
   end
 end

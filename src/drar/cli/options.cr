@@ -37,6 +37,9 @@ module Drar
       # Whether `--verbose` asked the client to trace what it does.
       getter? verbose : Bool
 
+      # Whether `--insecure` asked the client to skip TLS certificate checks.
+      getter? insecure : Bool
+
       # Whether `-h` or `--help` was passed.
       getter? help : Bool
 
@@ -66,6 +69,7 @@ module Drar
         @help = false
         @version = false
         @verbose = false
+        @insecure = false
         @api_url = @env[ENV_API_URL]?.presence || DEFAULT_API_URL
         @client_id = @env[ENV_CLIENT_ID]?.presence
         @scope = @env[ENV_SCOPE]?.presence || DEFAULT_SCOPE
@@ -125,6 +129,9 @@ module Drar
           parser.on("--verbose", "Trace each request and response, including credentials, to stderr") do
             @verbose = true
           end
+          parser.on("--insecure", "Skip TLS certificate verification (local development only)") do
+            @insecure = true
+          end
           parser.on("-h", "--help", "Show help for the program, a resource, or one action") do
             @help = true
           end
@@ -150,7 +157,7 @@ module Drar
       # The client for this invocation, built on first use and kept.
       def client : Client
         @client ||= begin
-          Client.new(api_url, session)
+          Client.new(api_url, session, insecure: @insecure)
         rescue ex : URI::Error | ArgumentError
           raise UsageError.new("--api-url is not a usable URL: #{api_url.inspect} (#{ex.message})")
         end

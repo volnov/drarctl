@@ -2,6 +2,7 @@ require "minitest/autorun"
 
 require "./cli"
 require "./cli/test_helper"
+require "./fake/tls_server"
 
 # :nodoc:
 class CLITest < Minitest::Test
@@ -116,6 +117,72 @@ class CLITest < Minitest::Test
     assert_includes output, "--verbose"
     assert_includes output, "-h, --help"
     assert_includes output, "--version"
+  end
+
+  def test_the_program_help_lists_the_insecure_flag
+    code, output, error = run_cli(["--help"], no_env)
+
+    assert_equal 0, code
+    assert_empty error
+    assert_includes output, "--insecure"
+  end
+
+  def test_the_action_help_lists_the_insecure_flag
+    code, output, error = run_cli(["requests", "list", "--help"], no_env)
+
+    assert_equal 0, code
+    assert_empty error
+    assert_includes output, "--insecure"
+  end
+
+  def test_the_insecure_flag_leaves_an_http_request_working
+    with_server do |server|
+      code, output, error = run_cli(["requests", "list", "--insecure"], api_env(server))
+
+      assert_equal 0, code
+      assert_includes output, "Tourniquet"
+      assert_empty error
+    end
+  end
+
+  def test_a_global_insecure_flag_before_the_resource_still_runs_the_command
+    with_server do |server|
+      code, output, error = run_cli(["--insecure", "requests", "list"], api_env(server))
+
+      assert_equal 0, code
+      assert_includes output, "Tourniquet"
+      assert_empty error
+    end
+  end
+
+  def test_the_insecure_flag_reaches_an_https_api
+    Drar::Fake::TLSServer.run do |server|
+      env = {
+        "DRAR_API_URL"      => server.api_url,
+        "DRAR_ACCESS_TOKEN" => "access-token",
+      }
+
+      code, output, error = run_cli(["--insecure", "auth", "me"], env)
+
+      assert_equal 0, code
+      assert_includes output, "user_id        1"
+      assert_empty error
+    end
+  end
+
+  def test_an_https_api_is_refused_without_the_insecure_flag
+    Drar::Fake::TLSServer.run do |server|
+      env = {
+        "DRAR_API_URL"      => server.api_url,
+        "DRAR_ACCESS_TOKEN" => "access-token",
+      }
+
+      code, output, error = run_cli(["auth", "me"], env)
+
+      assert_equal 1, code
+      assert_empty output
+      assert_match "could not reach", error
+    end
   end
 
   def test_the_help_flag_and_the_help_word_agree
