@@ -73,17 +73,27 @@ module Drar
       return unless hash
 
       messages = [] of String
-      hash.each_value do |entries|
+      hash.each do |field, entries|
         list = entries.as_a?
         next unless list
 
         list.each do |entry|
-          message = error_message(entry)
+          message = field_error_message(field, entry)
           messages << message if message
         end
       end
 
       messages.join("; ").presence
+    end
+
+    private def self.field_error_message(field : String, entry : JSON::Any) : String?
+      if hash = entry.as_h?
+        if hash["code"]?.try(&.as_s?) == "invalid"
+          return "#{field} is not valid"
+        end
+      end
+
+      error_message(entry)
     end
 
     private def self.messages(errors : JSON::Any?) : String?

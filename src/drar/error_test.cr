@@ -40,4 +40,54 @@ class ErrorTest < Minitest::Test
   def test_a_response_that_carries_no_error_builds_none
     assert_nil Drar::Error.from_response(response(200, %({"success":true})))
   end
+
+  def test_an_invalid_field_error_names_the_field_and_status
+    error = Drar::Error.from_response(response(422, <<-JSON)).not_nil!
+      {"success":false,"error":{"fields":{"client_id":[{"code":"invalid","message":"недійсний"}]}}}
+      JSON
+
+    assert_instance_of Drar::ClientError, error
+    assert_match "422 Unprocessable Entity", error.message.to_s
+    assert_match "client_id is not valid", error.message.to_s
+  end
+
+  def test_an_invalid_field_error_explains_the_field
+    body = <<-JSON
+      {"success":false,"error":{"fields":{"client_id":[{"code":"invalid","message":"недійсний"}]}}}
+      JSON
+
+    assert_equal "client_id is not valid", Drar::Error.explanation(body)
+  end
+
+  def test_several_invalid_fields_are_joined_in_body_order
+    body = <<-JSON
+      {"success":false,"error":{"fields":{"client_id":[{"code":"invalid","message":"недійсний"}],"scope":[{"code":"invalid","message":"недійсний"}]}}}
+      JSON
+
+    assert_equal "client_id is not valid; scope is not valid", Drar::Error.explanation(body)
+  end
+
+  def test_an_invalid_field_error_without_a_message_still_names_the_field
+    body = <<-JSON
+      {"success":false,"error":{"fields":{"client_id":[{"code":"invalid"}]}}}
+      JSON
+
+    assert_equal "client_id is not valid", Drar::Error.explanation(body)
+  end
+
+  def test_a_field_error_with_another_code_keeps_its_message
+    body = <<-JSON
+      {"success":false,"error":{"fields":{"name":[{"code":"required","message":"must not be blank"}]}}}
+      JSON
+
+    assert_equal "must not be blank", Drar::Error.explanation(body)
+  end
+
+  def test_a_field_error_with_only_a_message_keeps_its_message
+    body = <<-JSON
+      {"success":false,"error":{"fields":{"quantity":[{"message":"must be positive"}]}}}
+      JSON
+
+    assert_equal "must be positive", Drar::Error.explanation(body)
+  end
 end
