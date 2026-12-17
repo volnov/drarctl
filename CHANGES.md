@@ -47,6 +47,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `auth login` reports the requested scope when the token endpoint answers
+  `invalid_scope`.
+- `auth login` makes a scheme-less verification URI clickable by treating it as
+  HTTPS.
+- Validation errors whose field entry has the `invalid` code name the field,
+  for example `422 Unprocessable Entity: client_id is not valid`.
 - OAuth token errors are read from both the flat RFC shape and the nested
   `{"error": {"code": ..., "message": ...}}` envelope, so
   `authorization_pending`, `slow_down`, `access_denied` and expired codes all
@@ -72,6 +78,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `--verbose` prints one request line (method, URL, headers, body) and one
   response line (status, headers, body) per HTTP call, including live
   credentials for debugging.
+- `--insecure` skips TLS certificate verification for a local API with a
+  self-signed certificate.
+- `fulfillment-requests list` shows `PRODUCT` and `UPDATED_AT` columns.
 - Requests identify themselves as `drarctl/v<version> (<os>/<arch>)`, for
   example `drarctl/v0.1.0 (linux/amd64)`.
 - `Page.parse` accepts `results`, `data`, bare arrays, `data.records`/`items`,
