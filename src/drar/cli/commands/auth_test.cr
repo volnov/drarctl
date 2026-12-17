@@ -27,6 +27,18 @@ class CLICommandsAuthTest < Minitest::Test
     end
   end
 
+  def test_login_prints_https_links_for_a_schemeless_verification_uri
+    with_server do |server|
+      server.schemeless_verification_uri = true
+
+      code, _output, error = run_cli(login_args, signed_out_env(server))
+
+      assert_equal 0, code
+      assert_includes error, "Open https://app.drukarmy.org.ua/profile/devices"
+      assert_includes error, "Or open https://app.drukarmy.org.ua/profile/devices?user_code=#{Drar::Fake::Server::USER_CODE}"
+    end
+  end
+
   def test_login_stores_the_tokens_on_the_session
     with_server do |server|
       session = Drar::Session.new

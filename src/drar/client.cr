@@ -45,12 +45,18 @@ module Drar
       new(
         device_code: device_code,
         user_code: user_code,
-        verification_uri: verification_uri,
-        verification_uri_complete: json["verification_uri_complete"]?.try(&.as_s?),
+        verification_uri: normalize_uri(verification_uri),
+        verification_uri_complete: json["verification_uri_complete"]?.try(&.as_s?).try { |uri| normalize_uri(uri) },
         expires_in: integer(json["expires_in"]?) || 900,
         interval: integer(json["interval"]?) || 5,
         message: json["message"]?.try(&.as_s?),
       )
+    end
+
+    private def self.normalize_uri(uri : String) : String
+      return uri if uri.starts_with?("http://") || uri.starts_with?("https://")
+
+      "https://#{uri}"
     end
 
     # What to show the user when the API sent no complete link of its own.

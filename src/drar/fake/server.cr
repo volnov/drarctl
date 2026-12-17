@@ -54,6 +54,17 @@ module Drar
       # The interval the device-code response asks the client to wait.
       property interval : Int32 = 0
 
+      # Whether the device-code response should carry scheme-less verification
+      # URIs, so callers can exercise HTTPS normalization.
+      property? schemeless_verification_uri : Bool = false
+      property? schemeless : Bool = false
+      property? verification_uri_schemeless : Bool = false
+      property? scheme_less : Bool = false
+
+      # Optional overrides for the device-code verification URIs.
+      property verification_uri : String? = nil
+      property verification_uri_complete : String? = nil
+
       # Makes the token endpoint answer *token_failure* with *token_failure_body*
       # instead of a token, for the failure paths.
       property token_failure : HTTP::Status? = nil
@@ -226,11 +237,19 @@ module Drar
       end
 
       private def device_code(context : HTTP::Server::Context) : Nil
+        is_schemeless = schemeless_verification_uri? || schemeless? || verification_uri_schemeless? || scheme_less?
+
+        default_uri = "https://app.drukarmy.org.ua/profile/devices"
+        default_complete = "https://app.drukarmy.org.ua/profile/devices?user_code=#{USER_CODE}"
+
+        verification_uri = self.verification_uri || (is_schemeless ? default_uri.sub("https://", "") : default_uri)
+        verification_uri_complete = self.verification_uri_complete || (is_schemeless ? default_complete.sub("https://", "") : default_complete)
+
         context.response.print({
           "device_code"               => DEVICE_CODE,
           "user_code"                 => USER_CODE,
-          "verification_uri"          => "https://app.drukarmy.org.ua/profile/devices",
-          "verification_uri_complete" => "https://app.drukarmy.org.ua/profile/devices?user_code=#{USER_CODE}",
+          "verification_uri"          => verification_uri,
+          "verification_uri_complete" => verification_uri_complete,
           "expires_in"                => 900,
           "interval"                  => interval,
           "message"                   => "Open the link and confirm the code",

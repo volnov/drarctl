@@ -529,6 +529,45 @@ class ClientTest < Minitest::Test
     assert_equal 5, device.interval
   end
 
+  def test_device_code_normalizes_a_schemeless_verification_uri
+    device = Drar::DeviceCode.from_json(
+      %({"device_code":"d","user_code":"ABCD-EFGH","verification_uri":"web.localhost/device?client_id=abc"}),
+    )
+
+    assert_equal "https://web.localhost/device?client_id=abc", device.verification_uri
+  end
+
+  def test_device_code_builds_a_complete_link_with_https_for_a_schemeless_uri
+    device = Drar::DeviceCode.from_json(
+      %({"device_code":"d","user_code":"ABCD-EFGH","verification_uri":"web.localhost/device?client_id=abc"}),
+    )
+
+    assert_nil device.verification_uri_complete
+    assert device.complete_link.starts_with?("https://")
+    assert_equal "https://web.localhost/device?client_id=abc&user_code=ABCD-EFGH", device.complete_link
+  end
+
+  def test_device_code_uses_a_normalized_https_complete_uri
+    device = Drar::DeviceCode.from_json(
+      %({"device_code":"d","user_code":"ABCD-EFGH","verification_uri":"https://example.test/device","verification_uri_complete":"web.localhost/complete?client_id=abc"}),
+    )
+
+    assert_equal "https://web.localhost/complete?client_id=abc", device.verification_uri_complete
+    assert_equal "https://web.localhost/complete?client_id=abc", device.complete_link
+  end
+
+  def test_device_code_leaves_an_already_schemed_uri_unchanged
+    http_device = Drar::DeviceCode.from_json(
+      %({"device_code":"d","user_code":"ABCD-EFGH","verification_uri":"http://app.example.com/device"}),
+    )
+    https_device = Drar::DeviceCode.from_json(
+      %({"device_code":"d","user_code":"ABCD-EFGH","verification_uri":"https://app.example.com/device"}),
+    )
+
+    assert_equal "http://app.example.com/device", http_device.verification_uri
+    assert_equal "https://app.example.com/device", https_device.verification_uri
+  end
+
   def test_tokens_read_a_string_expiry
     tokens = Drar::Tokens.from_json(JSON.parse(%({"access_token":"a","expires_in":"60"})))
 
