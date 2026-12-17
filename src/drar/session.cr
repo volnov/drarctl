@@ -6,9 +6,9 @@ require "./session_file"
 module Drar
   # The tokens of one `drarctl` process.
   #
-  # It may be hung on a `SessionFile`: the first token read then loads the file,
-  # and every change writes it back, so a sign-in outlives the run. A session
-  # without a file lives in memory only, which is what tests build.
+  # It may be hung on a `SessionFile`: reads see the file as it is now,
+  # and every change writes it back. A session without a file lives in
+  # memory only.
   #
   # `DRAR_ACCESS_TOKEN` seeds a session for scripted runs. It beats the file and
   # is never written to it: an environment token stays in the environment.
@@ -31,10 +31,12 @@ module Drar
       @client_id : String? = nil,
       @file : SessionFile? = nil,
     )
-      # A session given a file reads it on first use; one without a file has
+      # A session given a file reads it on every use; one without a file has
       # nothing to read. An explicit token wins over the file. Set in the body:
       # a parameter default would be evaluated before `@file` is assigned.
-      @loaded = @file.nil? || !@access_token.try(&.presence).nil?
+      @file_backed = !@file.nil? && @access_token.try(&.presence).nil?
+      @loaded = !@file_backed
+      @stamp = nil
     end
 
     # Builds a session seeded with `DRAR_ACCESS_TOKEN`, when it holds
@@ -57,10 +59,12 @@ module Drar
       session
     end
 
-    # Hangs this session on *file*, to read on first use when *read* is set.
+    # Hangs this session on *file*, to follow it when *read* is set.
     def attach(file : SessionFile, read : Bool = true) : Nil
       @file = file
+      @file_backed = read
       @loaded = !read
+      @stamp = nil
     end
 
     # Stores a token response. *expires_in* is in seconds.
@@ -131,11 +135,15 @@ module Drar
     # refresh token survive. `forget` is the tolerant variant, for logout.
     def clear : Nil
       @loaded = true
-      @access_token = nil
-      @refresh_token = nil
-      @expires_at = nil
-      @client_id = nil
-      @file.try &.delete
+      reset_tokens
+      @stamp = nil
+      begin
+        @file.try &.delete
+      rescue ex : Drar::Error
+        # Stay signed out until the file changes.
+        @stamp = @file.try { |file| file_stamp(file) } if @file_backed
+        raise ex
+      end
     end
 
     # Forgets every token, and tries to remove the file.
@@ -154,25 +162,32 @@ module Drar
     @access_token : String?
     @refresh_token : String?
     @expires_at : Time?
+    @file_backed : Bool
+    @stamp : File::Info?
 
-    # Reads the file the first time a token is wanted, and only then: a signed
-    # out run should not need a passphrase.
+    # Reads a file-backed session when its file changes.
+    # Explicit tokens never read the file.
+    # An unchanged encrypted file is not decrypted again.
     #
-    # Nothing is marked loaded until every field has been read and converted, so
-    # a failed read reports the same problem every time instead of quietly
-    # looking signed out.
+    # A failed read reports the same problem every time.
     private def load_file : Nil
-      return if @loaded
+      return unless @file_backed
 
       file = @file
       unless file
+        @file_backed = false
         @loaded = true
         return
       end
 
+      stamp = file_stamp(file)
+      return if @loaded && same_stamp?(@stamp, stamp)
+
       json = file.read
       unless json
+        reset_tokens
         @loaded = true
+        @stamp = nil
         return
       end
 
@@ -185,7 +200,31 @@ module Drar
       @refresh_token = refresh_token
       @expires_at = expires_at
       @client_id = client_id
-      @loaded = true
+      @stamp = stamp
+      # A missing stamp cannot prove the next access sees the same file.
+      @loaded = !stamp.nil?
+    end
+
+    private def same_stamp?(cached : File::Info?, current : File::Info?) : Bool
+      return true if cached.nil? && current.nil?
+      return false unless cached && current
+
+      cached.same_file?(current) &&
+        cached.size == current.size &&
+        cached.modification_time == current.modification_time
+    end
+
+    private def file_stamp(file : SessionFile) : File::Info?
+      File.info?(file.path, follow_symlinks: false)
+    rescue File::Error
+      nil
+    end
+
+    private def reset_tokens : Nil
+      @access_token = nil
+      @refresh_token = nil
+      @expires_at = nil
+      @client_id = nil
     end
 
     # One string field, or a complaint when the file holds something else. A
@@ -213,6 +252,10 @@ module Drar
           json.field "client_id", @client_id
         end
       end)
+      if @file_backed
+        @stamp = file_stamp(file)
+        @loaded = !@stamp.nil?
+      end
     end
 
     # `expires_at` as the API would have written it: RFC 3339, or epoch seconds

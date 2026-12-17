@@ -9,6 +9,14 @@ require "./session"
 require "./session_file"
 
 # :nodoc:
+class SelfDeletingSessionFile < Drar::SessionFile
+  def write(payload : String) : Nil
+    super
+    File.delete(path)
+  end
+end
+
+# :nodoc:
 class SessionTest < Minitest::Test
   def test_a_new_session_holds_nothing
     session = Drar::Session.new
@@ -401,6 +409,119 @@ class SessionTest < Minitest::Test
       session = Drar::Session.new(access_token: "", file: Drar::SessionFile.new(path))
 
       assert_equal "file-token", session.access_token
+    end
+  end
+
+  def test_a_session_forgets_the_tokens_when_its_file_disappears
+    with_session_directory do |directory|
+      path = File.join(directory, "session.json")
+      env = {"DRAR_SESSION_FILE" => path}
+      Drar::Session.open(env).store("access-42", "refresh-42", 60, "client-42")
+      session = Drar::Session.open(env)
+      assert_equal "access-42", session.access_token
+
+      File.delete(path)
+
+      assert_nil session.access_token
+      assert_nil session.refresh_token
+      assert_nil session.expires_at
+      assert_nil session.client_id
+      refute session.refreshable?
+    end
+  end
+
+  def test_a_failed_forget_still_follows_the_file_after_a_store
+    skip "root can remove a file from a read-only directory" if LibC.getuid == 0
+
+    with_session_directory do |directory|
+      path = File.join(directory, "session.json")
+      env = {"DRAR_SESSION_FILE" => path}
+      Drar::Session.open(env).store("access-1", "refresh-1", 60, "client-1")
+      session = Drar::Session.open(env)
+      assert_equal "access-1", session.access_token
+      File.chmod(directory, 0o500)
+
+      begin
+        refute session.forget
+        assert_nil session.access_token
+        assert File.exists?(path)
+      ensure
+        File.chmod(directory, 0o700)
+      end
+
+      session.store("access-2", "refresh-2", 60, "client-2")
+      Drar::SessionFile.new(path).write(
+        %({"access_token":"external-access","refresh_token":"external-refresh"}),
+      )
+
+      assert_equal "external-access", session.access_token
+      assert_equal "external-refresh", session.refresh_token
+    end
+  end
+
+  def test_a_failed_forget_follows_an_external_replacement
+    skip "root can remove a file from a read-only directory" if LibC.getuid == 0
+
+    with_session_directory do |directory|
+      path = File.join(directory, "session.json")
+      env = {"DRAR_SESSION_FILE" => path}
+      Drar::Session.open(env).store("access-1", "refresh-1", 60, "client-1")
+      session = Drar::Session.open(env)
+      assert_equal "access-1", session.access_token
+      File.chmod(directory, 0o500)
+
+      begin
+        refute session.forget
+        assert_nil session.access_token
+      ensure
+        File.chmod(directory, 0o700)
+      end
+
+      Drar::SessionFile.new(path).write(
+        %({"access_token":"external-access","refresh_token":"external-refresh"}),
+      )
+
+      assert_equal "external-access", session.access_token
+      assert_equal "external-refresh", session.refresh_token
+    end
+  end
+
+  def test_a_failed_forget_follows_an_external_deletion
+    skip "root can remove a file from a read-only directory" if LibC.getuid == 0
+
+    with_session_directory do |directory|
+      path = File.join(directory, "session.json")
+      env = {"DRAR_SESSION_FILE" => path}
+      Drar::Session.open(env).store("access-1", "refresh-1", 60, "client-1")
+      session = Drar::Session.open(env)
+      assert_equal "access-1", session.access_token
+      File.chmod(directory, 0o500)
+
+      begin
+        refute session.forget
+        assert_nil session.access_token
+      ensure
+        File.chmod(directory, 0o700)
+      end
+
+      File.delete(path)
+
+      assert_nil session.access_token
+      assert_nil session.refresh_token
+    end
+  end
+
+  def test_a_session_does_not_keep_tokens_when_its_file_disappears_after_save
+    with_session_directory do |directory|
+      path = File.join(directory, "session.json")
+      session = Drar::Session.new(file: SelfDeletingSessionFile.new(path))
+
+      session.store("access-42", "refresh-42", 60, "client-42")
+
+      refute File.exists?(path)
+      assert_nil session.access_token
+      assert_nil session.refresh_token
+      refute session.refreshable?
     end
   end
 end

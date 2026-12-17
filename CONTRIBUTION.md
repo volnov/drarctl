@@ -194,3 +194,5 @@ When behavior changes, update:
 - `CHANGES.md` under `## [Unreleased]`
 - `RELEASE.md` only when the release procedure itself changes
 - the relevant help text in `src/drar/cli/help.cr` and the command summaries
+
+Keep `README.md` and `CHANGES.md` entries short and critical. Use one small sentence per change. Skip details not needed to use or upgrade the tool. Keep code comments short, critical and in small sentences.

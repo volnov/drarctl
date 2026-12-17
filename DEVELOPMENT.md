@@ -37,3 +37,5 @@ Update the user-facing docs when behavior changes:
 - `CHANGES.md` under `## [Unreleased]`
 - `RELEASE.md` only when the release procedure changes
 - the help text in `src/drar/cli/help.cr` and the command summaries
+
+Keep `README.md` and `CHANGES.md` short and critical. Use small sentences, one per change. Skip non-essential details. Keep code comments short, critical and in small sentences.

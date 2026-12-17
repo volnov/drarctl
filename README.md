@@ -35,8 +35,9 @@ asks for; the default is
 `user read:requests read:printers manage:printers`. No other command takes
 `--scope`.
 
-The sign-in survives the process: the next run reads it back. With no command on
-a terminal, `drarctl` opens the `drarctl>` shell (with no tty it prints the
+The sign-in survives the process: the next run reads it back. An open
+`drarctl>` shell also picks up changes from another terminal. With no command
+on a terminal, `drarctl` opens the `drarctl>` shell (with no tty it prints the
 program help instead):
 
 ```shell

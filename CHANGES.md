@@ -64,6 +64,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   HTTPS.
 - Validation errors whose field entry has the `invalid` code name the field,
   for example `422 Unprocessable Entity: client_id is not valid`.
+- A long-lived `drarctl>` shell now picks up session file changes made by
+  another run.
 - OAuth token errors are read from both the flat RFC shape and the nested
   `{"error": {"code": ..., "message": ...}}` envelope, so
   `authorization_pending`, `slow_down`, `access_denied` and expired codes all

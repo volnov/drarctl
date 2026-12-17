@@ -8,6 +8,23 @@ require "../cli"
 require "./test_helper"
 
 # :nodoc:
+class SessionFileHookedInput < IO::Memory
+  @reads : Int32 = 0
+
+  def initialize(text : String, @trigger_on : Int32, @action : Proc(Nil))
+    super(text.bytesize)
+    print text
+    rewind
+  end
+
+  def gets : String?
+    @reads += 1
+    @action.call if @reads == @trigger_on
+    super
+  end
+end
+
+# :nodoc:
 class CLISessionFileTest < Minitest::Test
   include Drar::CLI::TestHelper
 
@@ -542,6 +559,80 @@ class CLISessionFileTest < Minitest::Test
         assert_match "is encrypted", error
         assert_equal before, File.read(path)
         assert File.read(path).starts_with?(%({"drarctl_session"))
+      end
+    end
+  end
+
+  def test_the_shell_uses_a_session_file_replaced_between_commands
+    with_session_directory do |directory|
+      with_server do |server|
+        path = File.join(directory, "session.json")
+        store_session(
+          path,
+          server.access_token,
+          server.refresh_token,
+          Time.utc + 1.minute,
+          Drar::Fake::Server::CLIENT_ID,
+        )
+        old_token = server.access_token
+        env = signed_out_env(server).merge({"DRAR_SESSION_FILE" => path})
+        output = IO::Memory.new
+        error = IO::Memory.new
+        input = SessionFileHookedInput.new("auth me\nauth me\nexit\n", 2, -> {
+          new_token = server.rotate_access_token!
+          store_session(
+            path,
+            new_token,
+            server.refresh_token,
+            Time.utc + 1.minute,
+            Drar::Fake::Server::CLIENT_ID,
+          )
+        })
+        session = Drar::Session.open(env, input, error)
+
+        code = Drar::CLI.shell(output, error, env, Drar::CLI::COMMANDS, input, session)
+
+        assert_equal 0, code
+        refute_includes error.to_s, "(exit "
+        authorizations = server.calls
+          .select { |call| call.path == Drar::Client::ME_PATH }
+          .map { |call| call.headers["Authorization"]? }
+        assert_equal [
+          "Bearer #{old_token}",
+          "Bearer #{server.access_token}",
+        ], authorizations
+        assert_equal 2, output.to_s.scan("user_id").size
+      end
+    end
+  end
+
+  def test_the_shell_signs_out_when_the_session_file_is_deleted_between_commands
+    with_session_directory do |directory|
+      with_server do |server|
+        path = File.join(directory, "session.json")
+        store_session(
+          path,
+          server.access_token,
+          server.refresh_token,
+          Time.utc + 1.minute,
+          Drar::Fake::Server::CLIENT_ID,
+        )
+        env = signed_out_env(server).merge({"DRAR_SESSION_FILE" => path})
+        output = IO::Memory.new
+        error = IO::Memory.new
+        input = SessionFileHookedInput.new("auth me\ninfo\nauth me\nexit\n", 2, -> {
+          File.delete(path)
+        })
+        session = Drar::Session.open(env, input, error)
+
+        code = Drar::CLI.shell(output, error, env, Drar::CLI::COMMANDS, input, session)
+
+        assert_equal 0, code
+        assert_includes output.to_s, "signed_in      no"
+        assert_match "not signed in", error.to_s
+        assert_includes error.to_s, "(exit 4)"
+        assert_equal 1, server.calls.size
+        assert_equal 1, server.calls.count { |call| call.path == Drar::Client::ME_PATH }
       end
     end
   end
