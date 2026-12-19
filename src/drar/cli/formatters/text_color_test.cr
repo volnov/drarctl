@@ -1,0 +1,249 @@
+require "minitest/autorun"
+
+require "../formatters"
+
+# :nodoc:
+class CLITextFormatterColorTest < Minitest::Test
+  RESET  = "\e[0m"
+  BOLD   = "\e[1m"
+  UNDER  = "\e[4m"
+  KEY    = "\e[1;34m"
+  ACCENT = "\e[1;36m"
+  TIME   = "\e[2m"
+  BOOL   = "\e[33m"
+
+  def formatter(mode : String = "auto", env : Hash(String, String) = Hash(String, String).new) : Drar::CLI::TextFormatter
+    Drar::CLI::TextFormatter.new(mode, env)
+  end
+
+  def list_records : Array(Drar::CLI::Record)
+    [
+      Drar::CLI::Record{
+        "id"         => "1",
+        "type"       => "print",
+        "state"      => "confirmed",
+        "quantity"   => "10",
+        "product"    => "Tourniquet",
+        "created_at" => "2026-11-30T10:00:00Z",
+      },
+      Drar::CLI::Record{
+        "id"         => "2",
+        "type"       => "print",
+        "state"      => "reserved",
+        "quantity"   => "5",
+        "product"    => "Patch",
+        "created_at" => "2026-11-30T11:00:00Z",
+      },
+    ]
+  end
+
+  def list_output(
+    records : Array(Drar::CLI::Record) = list_records,
+    mode : String = "always",
+    env : Hash(String, String) = Hash(String, String).new,
+  ) : String
+    io = IO::Memory.new
+    formatter(mode, env).list io, records
+
+    io.to_s
+  end
+
+  def single_line(key : String, value : String, width : Int32 = 13) : String
+    "#{KEY}#{key}#{RESET}#{" " * (width - key.size + 2)}#{value}"
+  end
+
+  def test_auto_is_plain_when_the_output_is_not_a_terminal
+    refute formatter("auto").color?(IO::Memory.new)
+  end
+
+  def test_auto_honors_no_color
+    refute formatter("auto", {"NO_COLOR" => "1"}).color?(IO::Memory.new)
+    refute formatter("auto", {"NO_COLOR" => "1", "CLICOLOR_FORCE" => "1"}).color?(IO::Memory.new)
+    assert formatter("auto", {"NO_COLOR" => "", "CLICOLOR_FORCE" => "1"}).color?(IO::Memory.new)
+  end
+
+  def test_auto_honors_clicolor_force
+    assert formatter("auto", {"CLICOLOR_FORCE" => "1"}).color?(IO::Memory.new)
+    assert formatter("auto", {"CLICOLOR_FORCE" => "yes"}).color?(IO::Memory.new)
+    assert formatter("auto", {"CLICOLOR_FORCE" => "1", "CLICOLOR" => "0"}).color?(IO::Memory.new)
+    refute formatter("auto", {"CLICOLOR_FORCE" => "0"}).color?(IO::Memory.new)
+    refute formatter("auto", {"CLICOLOR_FORCE" => ""}).color?(IO::Memory.new)
+  end
+
+  def test_auto_honors_clicolor_zero
+    refute formatter("auto", {"CLICOLOR" => "0"}).color?(IO::Memory.new)
+  end
+
+  def test_always_forces_color_even_when_the_output_is_not_a_terminal
+    assert formatter("always").color?(IO::Memory.new)
+    assert formatter("always", {"NO_COLOR" => "1", "CLICOLOR" => "0"}).color?(IO::Memory.new)
+  end
+
+  def test_never_forces_plain_even_when_color_would_be_forced
+    refute formatter("never").color?(IO::Memory.new)
+    refute formatter("never", {"CLICOLOR_FORCE" => "1"}).color?(IO::Memory.new)
+  end
+
+  def test_boolean_initializer_maps_to_auto_and_always
+    assert_equal "always", Drar::CLI::TextFormatter.new(true, Hash(String, String).new).color_mode
+    assert_equal "auto", Drar::CLI::TextFormatter.new(false, Hash(String, String).new).color_mode
+    assert Drar::CLI::TextFormatter.new(true, Hash(String, String).new).color?(IO::Memory.new)
+    refute Drar::CLI::TextFormatter.new(false, Hash(String, String).new).color?(IO::Memory.new)
+  end
+
+  def test_visible_size_and_padding_ignore_ansi_sequences
+    text_formatter = formatter("always")
+
+    assert_equal 4, text_formatter.visible_size("#{ACCENT}1234#{RESET}")
+    assert_equal "#{ACCENT}1234#{RESET} ", text_formatter.ljust_visible("#{ACCENT}1234#{RESET}", 5)
+  end
+
+  def test_auto_with_clicolor_force_styles_a_list
+    output = list_output(mode: "auto", env: {"CLICOLOR_FORCE" => "1"})
+
+    assert_includes output, "#{BOLD}#{UNDER}ID#{RESET}"
+    assert_includes output, "#{ACCENT}1#{RESET}"
+    assert_includes output, "#{TIME}2026-11-30T10:00:00Z#{RESET}"
+  end
+
+  def test_auto_without_a_terminal_keeps_a_list_plain
+    output = list_output(mode: "auto")
+
+    refute_includes output, "\e["
+    assert_includes output, "ID  TYPE   STATE      QUANTITY  PRODUCT     CREATED_AT"
+  end
+
+  def test_a_styled_list_uses_ansi_headers_and_semantic_cells
+    expected = [
+      "#{BOLD}#{UNDER}ID#{RESET}  #{BOLD}#{UNDER}TYPE#{RESET}   #{BOLD}#{UNDER}STATE#{RESET}      #{BOLD}#{UNDER}QUANTITY#{RESET}  #{BOLD}#{UNDER}PRODUCT#{RESET}     #{BOLD}#{UNDER}CREATED_AT#{RESET}",
+      "#{ACCENT}1#{RESET}   print  confirmed  10        Tourniquet  #{TIME}2026-11-30T10:00:00Z#{RESET}",
+      "#{ACCENT}2#{RESET}   print  reserved   5         Patch       #{TIME}2026-11-30T11:00:00Z#{RESET}",
+    ].join("\n") + "\n"
+
+    assert_equal expected, list_output
+  end
+
+  def test_a_styled_list_styles_booleans_and_rfc3339_values
+    records = [
+      Drar::CLI::Record{
+        "id"       => "1",
+        "enabled"  => "true",
+        "archived" => "false",
+        "reported" => "2026-11-30T10:00:00Z",
+        "label"    => "still-true",
+      },
+    ]
+    expected = [
+      "#{BOLD}#{UNDER}ID#{RESET}  #{BOLD}#{UNDER}ENABLED#{RESET}  #{BOLD}#{UNDER}ARCHIVED#{RESET}  #{BOLD}#{UNDER}REPORTED#{RESET}              #{BOLD}#{UNDER}LABEL#{RESET}",
+      "#{ACCENT}1#{RESET}   #{BOOL}true#{RESET}     #{BOOL}false#{RESET}     #{TIME}2026-11-30T10:00:00Z#{RESET}  still-true",
+    ].join("\n") + "\n"
+
+    assert_equal expected, list_output(records)
+  end
+
+  def test_a_styled_single_record_styles_ids_dates_and_leaves_other_values_plain
+    record = Drar::CLI::Record{
+      "id"            => "1",
+      "connection_id" => "2",
+      "user_id"       => "3",
+      "client_id"     => "client-4",
+      "branch"        => "main",
+      "number"        => "42",
+      "created_at"    => "2026-11-30T10:00:00Z",
+      "updated_at"    => "2026-11-30T11:00:00Z",
+      "expires_at"    => "2026-11-30T12:00:00Z",
+      "date"          => "2026-11-30",
+      "time"          => "12:00",
+      "updated"       => "yesterday",
+      "created"       => "today",
+      "scope"         => "user read:requests",
+      "quantity"      => "10",
+    }
+    io = IO::Memory.new
+    formatter("always").single io, record
+
+    expected = [
+      single_line("id", "#{ACCENT}1#{RESET}"),
+      single_line("connection_id", "#{ACCENT}2#{RESET}"),
+      single_line("user_id", "#{ACCENT}3#{RESET}"),
+      single_line("client_id", "#{ACCENT}client-4#{RESET}"),
+      single_line("branch", "#{ACCENT}main#{RESET}"),
+      single_line("number", "#{ACCENT}42#{RESET}"),
+      single_line("created_at", "#{TIME}2026-11-30T10:00:00Z#{RESET}"),
+      single_line("updated_at", "#{TIME}2026-11-30T11:00:00Z#{RESET}"),
+      single_line("expires_at", "#{TIME}2026-11-30T12:00:00Z#{RESET}"),
+      single_line("date", "#{TIME}2026-11-30#{RESET}"),
+      single_line("time", "#{TIME}12:00#{RESET}"),
+      single_line("updated", "#{TIME}yesterday#{RESET}"),
+      single_line("created", "#{TIME}today#{RESET}"),
+      single_line("scope", "user read:requests"),
+      single_line("quantity", "10"),
+    ].join("\n") + "\n"
+
+    assert_equal expected, io.to_s
+  end
+
+  def test_names_that_only_contain_heuristic_words_stay_plain
+    record = Drar::CLI::Record{
+      "timeout"    => "30",
+      "updated_by" => "alice",
+      "grid"       => "A1",
+      "id"         => "1",
+    }
+    io = IO::Memory.new
+    formatter("always").single io, record
+
+    expected = [
+      single_line("timeout", "30", 10),
+      single_line("updated_by", "alice", 10),
+      single_line("grid", "A1", 10),
+      single_line("id", "#{ACCENT}1#{RESET}", 10),
+    ].join("\n") + "\n"
+
+    assert_equal expected, io.to_s
+  end
+
+  def test_a_styled_single_record_styles_booleans_and_rfc3339_values
+    record = Drar::CLI::Record{
+      "id"       => "1",
+      "enabled"  => "true",
+      "archived" => "false",
+      "reported" => "2026-11-30T10:00:00Z",
+      "when"     => "2026-11-30 10:00",
+      "note"     => "2026-11-30",
+      "flag"     => "TRUE",
+      "scope"    => "user read:requests",
+    }
+    io = IO::Memory.new
+    formatter("always").single io, record
+
+    expected = [
+      single_line("id", "#{ACCENT}1#{RESET}", 8),
+      single_line("enabled", "#{BOOL}true#{RESET}", 8),
+      single_line("archived", "#{BOOL}false#{RESET}", 8),
+      single_line("reported", "#{TIME}2026-11-30T10:00:00Z#{RESET}", 8),
+      single_line("when", "#{TIME}2026-11-30 10:00#{RESET}", 8),
+      single_line("note", "2026-11-30", 8),
+      single_line("flag", "TRUE", 8),
+      single_line("scope", "user read:requests", 8),
+    ].join("\n") + "\n"
+
+    assert_equal expected, io.to_s
+  end
+
+  def test_an_empty_single_value_is_left_unstyled
+    io = IO::Memory.new
+    formatter("always").single io, Drar::CLI::Record{"id" => nil, "created_at" => nil}
+
+    expected = [
+      single_line("id", "", 10),
+      single_line("created_at", "", 10),
+    ].join("\n") + "\n"
+
+    assert_equal expected, io.to_s
+  end
+
+  def test_no_records_stays_plain_in_color_mode
+    assert_equal "No records.\n", list_output([] of Drar::CLI::Record)
+  end
+end

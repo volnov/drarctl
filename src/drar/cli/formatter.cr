@@ -57,7 +57,21 @@ module Drar
       def widths(rows : Array(Array(String))) : Array(Int32)
         return [] of Int32 if rows.empty?
 
-        Array.new(rows.first.size) { |index| rows.max_of(&.[index].size) }
+        Array.new(rows.first.size) { |index| rows.max_of { |row| visible_size(row[index]) } }
+      end
+
+      # The number of visible characters in *value*, with ANSI SGR escape
+      # sequences (such as color and style codes) not counted.
+      def visible_size(value : String) : Int32
+        value.gsub(/\e\[[0-9;]*[mK]/, "").size
+      end
+
+      # Left-justifies *value* to *width* visible characters, padding with
+      # spaces. ANSI escape sequences in *value* are not counted.
+      def ljust_visible(value : String, width : Int32) : String
+        padding = width - visible_size(value)
+        padding = 0 if padding < 0
+        value + (" " * padding)
       end
     end
   end

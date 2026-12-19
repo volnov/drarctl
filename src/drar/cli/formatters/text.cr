@@ -10,6 +10,44 @@ module Drar
       # What a list with nothing in it says.
       EMPTY = "No records."
 
+      # ANSI SGR codes used for the gh-like styling.
+      RESET  = "\e[0m"
+      BOLD   = "\e[1m"
+      DIM    = "\e[2m"
+      UNDER  = "\e[4m"
+      BLUE   = "\e[1;34m"
+      KEY    = BLUE
+      ACCENT = "\e[1;36m"
+      STRING = ""
+      TIME   = DIM
+      BOOL   = "\e[33m"
+
+      property color_mode : String = "auto"
+      property env : Hash(String, String) = ENV.to_h
+
+      def initialize(color : (Bool | String) = false, env : Hash(String, String)? = nil)
+        @color_mode = case color
+                      when Bool then color ? "always" : "auto"
+                      else           color.to_s
+                      end
+        @env = env || ENV.to_h
+      end
+
+      # Whether *io* should carry color, given the mode and the environment.
+      def color?(io : IO) : Bool
+        case @color_mode
+        when "always" then true
+        when "never"  then false
+        else
+          no_color = @env["NO_COLOR"]?
+          return false if no_color && !no_color.empty?
+          force = @env["CLICOLOR_FORCE"]?
+          return true if force && !force.empty? && force != "0"
+          return false if @env["CLICOLOR"]? == "0"
+          io.is_a?(IO::FileDescriptor) && io.tty?
+        end
+      end
+
       def list(io : IO, records : Array(Record)) : Nil
         if records.empty?
           io.puts EMPTY
@@ -18,12 +56,23 @@ module Drar
 
         column_names = columns(records)
         grid = rows(column_names, records)
-        grid.insert(0, column_names.map(&.upcase))
-        width = widths(grid)
+        header = column_names.map(&.upcase)
+        width = widths([header] + grid)
+
+        color = color?(io)
+
+        # Header row.
+        styled_header = header.map_with_index do |value, index|
+          color ? ljust_visible("#{BOLD}#{UNDER}#{value}#{RESET}", width[index]) : value.ljust(width[index])
+        end
+        io.puts styled_header.join(GAP).rstrip
 
         grid.each do |row|
-          line = row.map_with_index { |value, index| value.ljust(width[index]) }.join(GAP)
-          io.puts line.rstrip
+          styled_row = row.map_with_index do |value, index|
+            cell_value = color ? style_cell(column_names[index], value) : value
+            ljust_visible(cell_value, width[index])
+          end
+          io.puts styled_row.join(GAP).rstrip
         end
       end
 
@@ -33,9 +82,58 @@ module Drar
         return if record.empty?
 
         width = record.keys.max_of(&.size)
+        color = color?(io)
+
         record.each do |name, value|
-          io.puts "#{name.ljust(width)}  #{cell(value)}"
+          key = color ? wrap(KEY, name) : name
+          val = color ? style_cell(name, cell(value)) : cell(value)
+          io.puts "#{ljust_visible(key, width)}  #{val}"
         end
+      end
+
+      private def style_cell(name : String, value : String) : String
+        return value if value.empty?
+
+        case value_kind(name, value)
+        when :id   then wrap(ACCENT, value)
+        when :time then wrap(TIME, value)
+        when :bool then wrap(BOOL, value)
+        else            wrap(STRING, value)
+        end
+      end
+
+      private def value_kind(name : String, value : String) : Symbol
+        return :id if identifier?(name)
+        return :time if timestamp?(name) || timestamp_value?(value)
+        return :bool if value == "true" || value == "false"
+
+        :string
+      end
+
+      private def wrap(code : String, value : String) : String
+        code.empty? ? value : "#{code}#{value}#{RESET}"
+      end
+
+      private def identifier?(name : String) : Bool
+        tokens = name_tokens(name)
+        tokens.includes?("id") || tokens.includes?("branch") ||
+          tokens.includes?("branches") || tokens.includes?("number")
+      end
+
+      private def timestamp?(name : String) : Bool
+        lower = name.downcase
+        lower.ends_with?("_at") || lower == "date" || lower == "time" ||
+          lower.ends_with?("_date") || lower.ends_with?("_time") ||
+          lower == "updated" || lower == "created" ||
+          lower.ends_with?("_updated") || lower.ends_with?("_created")
+      end
+
+      private def name_tokens(name : String) : Array(String)
+        name.downcase.split(/[^a-z0-9]+/).reject(&.empty?)
+      end
+
+      private def timestamp_value?(value : String) : Bool
+        !!(value =~ /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/)
       end
     end
   end

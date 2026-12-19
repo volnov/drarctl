@@ -11,9 +11,13 @@ class CLITextFormatterTest < Minitest::Test
     ]
   end
 
+  def formatter : Drar::CLI::TextFormatter
+    Drar::CLI::TextFormatter.new(false, Hash(String, String).new)
+  end
+
   def formatted(records : Array(Drar::CLI::Record)) : String
     io = IO::Memory.new
-    Drar::CLI::TextFormatter.new.list io, records
+    formatter.list io, records
 
     io.to_s
   end
@@ -60,7 +64,7 @@ class CLITextFormatterTest < Minitest::Test
 
   def test_one_record_is_a_key_value_table
     io = IO::Memory.new
-    Drar::CLI::TextFormatter.new.single io, records.first
+    formatter.single io, records.first
 
     expected = <<-TEXT
       id    1
@@ -73,21 +77,21 @@ class CLITextFormatterTest < Minitest::Test
 
   def test_a_single_record_pads_its_names_to_the_longest
     io = IO::Memory.new
-    Drar::CLI::TextFormatter.new.single io, Drar::CLI::Record{"id" => "1", "created_at" => "now"}
+    formatter.single io, Drar::CLI::Record{"id" => "1", "created_at" => "now"}
 
     assert_equal "id          1\ncreated_at  now\n", io.to_s
   end
 
   def test_a_single_record_with_a_nil_field_renders_empty
     io = IO::Memory.new
-    Drar::CLI::TextFormatter.new.single io, Drar::CLI::Record{"id" => "1", "name" => nil}
+    formatter.single io, Drar::CLI::Record{"id" => "1", "name" => nil}
 
     assert_equal "id    1\nname  \n", io.to_s
   end
 
   def test_an_empty_single_record_writes_nothing
     io = IO::Memory.new
-    Drar::CLI::TextFormatter.new.single io, Drar::CLI::Record.new
+    formatter.single io, Drar::CLI::Record.new
 
     assert_empty io.to_s
   end

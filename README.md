@@ -116,6 +116,8 @@ revokes the connection.
 | `--client-id=UUID` | `DRAR_CLIENT_ID` | none                               | Public OAuth client id                        |
 | `--scope=SCOPES`   | `DRAR_SCOPE`     | `user read:requests read:printers` | Scopes `auth login` asks for                  |
 | `--format=FORMAT`  | `DRAR_FORMAT`    | `text`                             | `text`, `json` or `markdown`                  |
+| `--color`          | —                | on a TTY                           | Colorize text output                          |
+| `--no-color`       | —                | —                                  | Do not colorize text output                   |
 | `--verbose`        | —                | off                                | Trace each request and response to stderr     |
 | `--insecure`       | —                | off                                | Skip TLS certificate verification             |
 | `-h`, `--help`     | —                | —                                  | Help for the program, a resource or an action |
@@ -140,6 +142,18 @@ A flag beats its environment variable. Without a tty nothing is prompted: a miss
 - `markdown` — a table with a header row.
 
 `--verbose` writes to stderr, so a pipe on stdout carries only the payload.
+
+`text` output may be colorized: list headers are styled and underlined, and
+values are colored by kind — identifiers are accent-colored, timestamps are
+dimmed, booleans are yellow, and strings stay plain. Single-record (`get`)
+output uses blue keys with the same value colors. Color is
+automatic on an interactive stdout TTY and disabled when piped or redirected;
+use `--color` to force it on or `--no-color` to force it off. These flags win
+over the environment, while the standard `NO_COLOR` / `CLICOLOR` /
+`CLICOLOR_FORCE` controls are honored in automatic mode: a non-empty
+`NO_COLOR` disables color, `CLICOLOR_FORCE` (non-empty and not `0`) forces it,
+`CLICOLOR=0` disables it, and otherwise color is on only for a TTY. `json` and
+`markdown` output stay plain.
 
 ### Debugging requests
 

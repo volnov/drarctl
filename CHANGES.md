@@ -96,5 +96,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   granted; sign in again with `--scope` to widen it.
 - List output no longer prints a `page X of Y` footer; each list shows only the
   requested page and looks like a flat result.
+- `text` output gained gh-style ANSI color: styled/underlined headers and
+  type-colored values (accent identifiers, dimmed timestamps, yellow booleans
+  and plain strings), with blue keys in the single-record `get` view. `--color` forces color on and `--no-color` forces it off; automatic
+  mode honors `NO_COLOR`, `CLICOLOR` and `CLICOLOR_FORCE`. Color is on by
+  default for an interactive stdout TTY and off when piped/redirected; `json`
+  and `markdown` stay plain, and column alignment uses visible text width.
 
 [Unreleased]: https://github.com/volnov/drarctl

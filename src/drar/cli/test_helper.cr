@@ -17,12 +17,14 @@ module Drar
         commands : Array(Command) = COMMANDS,
         input : IO = IO::Memory.new,
         session : Session? = nil,
+        output : IO = IO::Memory.new,
       ) : {Int32, String, String}
-        output = IO::Memory.new
         error = IO::Memory.new
         code = Drar::CLI.run(args, output, error, env, commands, input, session || Session.from_env(env))
+        output.flush
+        printed = output.is_a?(IO::Memory) ? output.to_s : ""
 
-        {code, output.to_s, error.to_s}
+        {code, printed, error.to_s}
       end
 
       # The environment that points a run at *server*, signed in with *token*.

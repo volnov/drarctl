@@ -15,7 +15,6 @@ module Drar
       ENV_CLIENT_ID = "DRAR_CLIENT_ID"
       ENV_SCOPE     = "DRAR_SCOPE"
       ENV_FORMAT    = "DRAR_FORMAT"
-
       # The base URL, from `--api-url` or `DRAR_API_URL`.
       getter api_url : String
 
@@ -34,6 +33,9 @@ module Drar
       # The output format, from `--format` or `DRAR_FORMAT`.
       getter format : String
 
+      # Whether color was forced on (`--color`) or off (`--no-color`); `nil`
+      # leaves it automatic from the environment and stdout terminal.
+      getter color : Bool?
       # Whether `--verbose` asked the client to trace what it does.
       getter? verbose : Bool
 
@@ -74,6 +76,7 @@ module Drar
         @client_id = @env[ENV_CLIENT_ID]?.presence
         @scope = @env[ENV_SCOPE]?.presence || DEFAULT_SCOPE
         @format = @env[ENV_FORMAT]?.presence || Formatter::DEFAULT
+        @color = nil
         @session = session || Session.from_env(@env)
       end
 
@@ -126,6 +129,12 @@ module Drar
           parser.on("--format=FORMAT", "Render the records as #{Formatter.names.join(", ")} (#{ENV_FORMAT})") do |value|
             @format = value
           end
+          parser.on("--color", "Colorize text output (default on a terminal)") do
+            @color = true
+          end
+          parser.on("--no-color", "Do not colorize text output") do
+            @color = false
+          end
           parser.on("--verbose", "Trace each request and response, including credentials, to stderr") do
             @verbose = true
           end
@@ -150,8 +159,23 @@ module Drar
       # Raises `UsageError` for a name no format answers to. Asked for where
       # records are rendered, so `drarctl help` works with a stale variable.
       def formatter : Formatter
-        Formatter.for?(@format) ||
-          raise UsageError.new("unknown format #{@format.inspect}: pick one of #{Formatter.names.join(", ")}")
+        result = Formatter.for?(@format) ||
+                 raise UsageError.new("unknown format #{@format.inspect}: pick one of #{Formatter.names.join(", ")}")
+
+        if result.is_a?(TextFormatter)
+          result.color_mode = color_mode
+          result.env = @env
+        end
+        result
+      end
+
+      # The color mode `#color` names, as `TextFormatter` reads it.
+      def color_mode : String
+        case @color
+        when true  then "always"
+        when false then "never"
+        else            "auto"
+        end
       end
 
       # The client for this invocation, built on first use and kept.
