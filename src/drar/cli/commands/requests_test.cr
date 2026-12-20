@@ -162,19 +162,156 @@ class CLICommandsRequestsTest < Minitest::Test
       code, output, error = run_cli(["requests", "get", "1"], api_env(server))
 
       expected = <<-TEXT
-        id                   1
-        type                 print
-        state                confirmed
-        quantity             10
-        product              {"name_uk":"Tourniquet"}
-        product_print_specs  Tourniquet x 4, Patch x 6
-        created_at           2026-11-30T10:00:00Z
+        id          1
+        type        print
+        state       confirmed
+        quantity    10
+        created_at  2026-11-30T10:00:00Z
+        product
+          name  Tourniquet
+        print_specs
+          - name: Tourniquet
+            quantity: 4
+            print_details:
+          - name: Patch
+            quantity: 6
+            print_details:
         TEXT
 
       assert_equal 0, code
       assert_equal "#{expected}\n", output
       assert_empty error
       assert_equal "#{Drar::Client::REQUESTS_PATH}/1", server.calls.last.path
+    end
+  end
+
+  def test_get_in_text_puts_country_inside_the_location_section
+    with_server do |server|
+      server.request_records << JSON.parse(%({"id": 9, "type": "print", "state": "confirmed", "quantity": 1, "product": {"name_uk": "Tourniquet"}, "location": {"locality": "місто Харків", "region": "Харківська область"}, "country": "ua", "created_at": "2026-11-30T10:00:00Z"}))
+
+      code, output, error = run_cli(["requests", "get", "9"], api_env(server))
+
+      expected = <<-TEXT
+        id          9
+        type        print
+        state       confirmed
+        quantity    1
+        created_at  2026-11-30T10:00:00Z
+        product
+          name  Tourniquet
+        location
+          locality  місто Харків
+          region    Харківська область
+          country   ua
+        TEXT
+
+      assert_equal 0, code
+      assert_equal "#{expected}\n", output
+      assert_empty error
+
+      code, output, error = run_cli(["requests", "get", "9", "--format=json"], api_env(server))
+      parsed = JSON.parse(output)
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "ua", parsed["country"].as_s
+
+      code, output, error = run_cli(["requests", "get", "9", "--format=markdown"], api_env(server))
+      lines = output.lines
+      headings = lines[0].split('|').map(&.strip).reject(&.empty?)
+      cells = lines[2].split('|').map(&.strip).reject(&.empty?)
+      country_index = headings.index("country")
+
+      assert_equal 0, code
+      assert_empty error
+      assert country_index
+      assert_equal "ua", cells[country_index.not_nil!]
+    end
+  end
+
+  def test_get_in_text_orders_description_and_availability_after_product
+    with_server do |server|
+      server.request_records << JSON.parse(%({"id": 10, "type": "print", "state": "confirmed", "priority": "high", "product": {"name_uk": "Tourniquet"}, "quantity": "10", "minimal_fulfillment_quantity": "10", "description_uk": "Опис", "description_en": "Description", "always_available": false, "deadline_date": "2026-12-25T22:00:00Z", "created_at": "2026-12-20T09:38:00Z"}))
+
+      code, output, error = run_cli(["requests", "get", "10"], api_env(server))
+
+      keys = output.lines
+        .reject(&.starts_with?("  "))
+        .reject(&.empty?)
+        .map(&.split(/\s+/, 2).first)
+      product_index = keys.index("product")
+
+      assert_equal 0, code
+      assert_empty error
+      assert product_index
+      assert_equal ["id", "type", "state", "priority"], keys[0...product_index.not_nil!]
+      assert_equal ["description_uk", "description_en", "always_available", "quantity", "minimal_fulfillment_quantity", "deadline_date", "created_at"], keys[(product_index.not_nil! + 1)..]
+      assert_includes output, "product\n  name  Tourniquet\n"
+      assert_includes output, "Опис"
+      assert_includes output, "Description"
+      always_line = output.lines.find(&.starts_with?("always_available"))
+      assert always_line
+      assert always_line.not_nil!.ends_with?("false")
+
+      code, output, error = run_cli(["requests", "get", "10", "--format=json"], api_env(server))
+      parsed = JSON.parse(output)
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal ["id", "type", "state", "priority", "product", "quantity", "minimal_fulfillment_quantity", "description_uk", "description_en", "always_available", "deadline_date", "created_at"], parsed.as_h.keys
+      assert_equal "Tourniquet", parsed["product"].as_s
+      assert_equal "Опис", parsed["description_uk"].as_s
+      assert_equal "false", parsed["always_available"].as_s
+
+      code, output, error = run_cli(["requests", "get", "10", "--format=markdown"], api_env(server))
+      lines = output.lines
+      headings = lines[0].split('|').map(&.strip).reject(&.empty?)
+      cells = lines[2].split('|').map(&.strip).reject(&.empty?)
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal ["id", "type", "state", "priority", "product", "quantity", "minimal_fulfillment_quantity", "description_uk", "description_en", "always_available", "deadline_date", "created_at"], headings
+      assert_equal "Tourniquet", cells[headings.index("product").not_nil!]
+      assert_equal "Опис", cells[headings.index("description_uk").not_nil!]
+      assert_equal "false", cells[headings.index("always_available").not_nil!]
+    end
+  end
+
+  def test_get_in_text_maps_filament_type_ids_to_names
+    with_server do |server|
+      server.request_records << JSON.parse(%({"id": 11, "type": "print", "state": "confirmed", "quantity": "1", "product": {"name_uk": "Tourniquet"}, "print_details": {"filament_type_ids": [2, 3], "colors": ["any", "dark"]}, "created_at": "2026-11-30T10:00:00Z"}))
+      server.request_records << JSON.parse(%({"id": 12, "type": "print", "state": "confirmed", "quantity": "1", "product": {"name_uk": "Tourniquet"}, "print_details": {"filament_type_ids": [2, 3, 99]}, "created_at": "2026-11-30T10:00:00Z"}))
+
+      code, output, error = run_cli(["requests", "get", "11"], api_env(server))
+      filament_line = output.lines.find(&.starts_with?("  filament_type_ids"))
+
+      assert_equal 0, code
+      assert_empty error
+      assert filament_line
+      assert_includes filament_line.not_nil!, "ABS, PETG"
+      refute_includes output, "2, 3"
+      assert_includes output, "any, dark"
+
+      code, output, error = run_cli(["requests", "get", "12"], api_env(server))
+      fallback_line = output.lines.find(&.starts_with?("  filament_type_ids"))
+
+      assert_equal 0, code
+      assert_empty error
+      assert fallback_line
+      assert_includes fallback_line.not_nil!, "ABS, PETG, 99"
+
+      code, output, error = run_cli(["requests", "get", "11", "--format=json"], api_env(server))
+      parsed = JSON.parse(output)
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal %({"filament_type_ids":[2,3],"colors":["any","dark"]}), parsed["print_details"].as_s
+
+      code, output, error = run_cli(["requests", "get", "11", "--format=markdown"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_includes output, %({"filament_type_ids":[2,3],"colors":["any","dark"]})
     end
   end
 
@@ -190,11 +327,11 @@ class CLICommandsRequestsTest < Minitest::Test
       assert_equal "2", parsed["id"].as_s
       assert_equal "reserved", parsed["state"].as_s
       assert_equal "5", parsed["quantity"].as_s
-      assert_equal %({"name_uk":"Patch"}), parsed["product"].as_s
+      assert_equal "Patch", parsed["product"].as_s
     end
   end
 
-  def test_get_in_json_keeps_product_print_specs_as_strings
+  def test_get_in_json_keeps_print_specs_as_strings
     with_server do |server|
       code, output, error = run_cli(
         ["requests", "get", "1", "--format=json"],
@@ -204,15 +341,16 @@ class CLICommandsRequestsTest < Minitest::Test
 
       assert_equal 0, code
       assert_empty error
-      assert_equal ["Tourniquet x 4", "Patch x 6"], parsed["product_print_specs"].as_a.map(&.as_s)
+      assert_equal ["Tourniquet x 4", "Patch x 6"], parsed["print_specs"].as_a.map(&.as_s)
       assert_equal "1", parsed["id"].as_s
       assert_equal "print", parsed["type"].as_s
       assert_equal "confirmed", parsed["state"].as_s
       assert_equal "10", parsed["quantity"].as_s
+      assert_equal "Tourniquet", parsed["product"].as_s
     end
   end
 
-  def test_get_in_markdown_joins_product_print_specs_in_its_column
+  def test_get_in_markdown_joins_print_specs_in_its_column
     with_server do |server|
       code, output, error = run_cli(
         ["requests", "get", "1", "--format=markdown"],
@@ -221,12 +359,12 @@ class CLICommandsRequestsTest < Minitest::Test
 
       assert_equal 0, code
       assert_empty error
-      assert_includes output, "product_print_specs"
+      assert_includes output, "print_specs"
       assert_includes output, "| Tourniquet x 4, Patch x 6 |"
     end
   end
 
-  def test_get_omits_product_print_specs_when_the_request_has_none
+  def test_get_omits_print_specs_when_the_request_has_none
     with_server do |server|
       code, output, error = run_cli(["requests", "get", "2"], api_env(server))
 
@@ -234,11 +372,11 @@ class CLICommandsRequestsTest < Minitest::Test
       assert_empty error
       assert_includes output, "reserved"
       assert_includes output, "Patch"
-      refute_includes output, "product_print_specs"
+      refute_includes output, "print_specs"
     end
   end
 
-  def test_get_handles_an_empty_product_print_specs_list
+  def test_get_handles_an_empty_print_specs_list
     with_server do |server|
       server.request_records << JSON.parse(%({"id": 3, "type": "print", "state": "confirmed", "quantity": 1, "product_print_specs": [], "created_at": "2026-11-30T12:00:00Z"}))
 
@@ -247,7 +385,7 @@ class CLICommandsRequestsTest < Minitest::Test
       assert_equal 0, code
       assert_empty error
       assert_includes output, "confirmed"
-      refute_includes output, "product_print_specs"
+      refute_includes output, "print_specs"
       refute_includes output, "{"
 
       code, output, error = run_cli(["requests", "get", "3", "--format=json"], api_env(server))
@@ -255,19 +393,19 @@ class CLICommandsRequestsTest < Minitest::Test
 
       assert_equal 0, code
       assert_empty error
-      refute parsed.as_h.has_key?("product_print_specs")
+      refute parsed.as_h.has_key?("print_specs")
       assert_equal "confirmed", parsed["state"].as_s
 
       code, output, error = run_cli(["requests", "get", "3", "--format=markdown"], api_env(server))
 
       assert_equal 0, code
       assert_empty error
-      refute_includes output, "product_print_specs"
+      refute_includes output, "print_specs"
       assert_includes output, "confirmed"
     end
   end
 
-  def test_get_omits_null_and_non_array_product_print_specs
+  def test_get_omits_null_and_non_array_print_specs
     ["null", %("nope"), "{}"].each_with_index do |value, index|
       with_server do |server|
         id = 4 + index
@@ -278,27 +416,27 @@ class CLICommandsRequestsTest < Minitest::Test
         assert_equal 0, code
         assert_empty error
         assert_includes output, "confirmed"
-        refute_includes output, "product_print_specs"
+        refute_includes output, "print_specs"
 
         code, output, error = run_cli(["requests", "get", "#{id}", "--format=json"], api_env(server))
         parsed = JSON.parse(output)
 
         assert_equal 0, code
         assert_empty error
-        refute parsed.as_h.has_key?("product_print_specs")
+        refute parsed.as_h.has_key?("print_specs")
         assert_equal "print", parsed["type"].as_s
 
         code, output, error = run_cli(["requests", "get", "#{id}", "--format=markdown"], api_env(server))
 
         assert_equal 0, code
         assert_empty error
-        refute_includes output, "product_print_specs"
+        refute_includes output, "print_specs"
         assert_includes output, "confirmed"
       end
     end
   end
 
-  def test_get_handles_malformed_product_print_specs_entries
+  def test_get_handles_malformed_print_specs_entries
     with_server do |server|
       server.request_records << JSON.parse(%({"id": 3, "type": "print", "state": "confirmed", "quantity": 1, "product_print_specs": ["not-a-spec", {"id": 103, "quantity": 2}, {"id": 104, "name_uk": {"x": 1}, "quantity": 4}, {"id": 105, "name": "", "name_uk": "Gauze", "quantity": 2}, {"quantity": 9}], "created_at": "2026-11-30T12:00:00Z"}))
 
@@ -307,7 +445,18 @@ class CLICommandsRequestsTest < Minitest::Test
       assert_equal 0, code
       assert_empty error
       assert_includes output, "confirmed"
-      assert_includes output, "product_print_specs  103 x 2, 104 x 4, Gauze x 2\n"
+      assert_includes output, <<-TEXT
+        print_specs
+          - name: 103
+            quantity: 2
+            print_details:
+          - name: 104
+            quantity: 4
+            print_details:
+          - name: Gauze
+            quantity: 2
+            print_details:
+        TEXT
       refute_includes output, "{"
       refute_includes output, "["
       refute_includes output, "9"
@@ -317,7 +466,7 @@ class CLICommandsRequestsTest < Minitest::Test
 
       assert_equal 0, code
       assert_empty error
-      assert_equal ["103 x 2", "104 x 4", "Gauze x 2"], parsed["product_print_specs"].as_a.map(&.as_s)
+      assert_equal ["103 x 2", "104 x 4", "Gauze x 2"], parsed["print_specs"].as_a.map(&.as_s)
 
       code, output, error = run_cli(["requests", "get", "3", "--format=markdown"], api_env(server))
 
@@ -327,6 +476,234 @@ class CLICommandsRequestsTest < Minitest::Test
       refute_includes output, "{"
       refute_includes output, "["
       refute_includes output, "9"
+    end
+  end
+
+  def test_get_keeps_print_specs_with_missing_quantity
+    with_server do |server|
+      server.request_records << JSON.parse(%({"id": 13, "type": "print", "state": "confirmed", "quantity": 1, "product": {"name_uk": "Tourniquet"}, "product_print_specs": [{"id": 201, "name": "Spec A", "name_uk": "Spec A", "name_en": "Spec A", "quantity": null}, {"id": 202, "name_uk": "Spec B"}], "created_at": "2026-11-30T12:00:00Z"}))
+
+      code, output, error = run_cli(["requests", "get", "13"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_includes output, <<-TEXT
+        print_specs
+          - name: Spec A
+            quantity:
+            print_details:
+          - name: Spec B
+            quantity:
+            print_details:
+        TEXT
+    end
+  end
+
+  def test_get_falls_back_to_print_specs_endpoint_when_missing
+    with_server do |server|
+      server.request_records << JSON.parse(%({"id": 14, "type": "PrintRequest", "state": "confirmed", "quantity": 15000, "product": {"name": "Проект 1", "name_uk": "Проект 1", "name_en": "Project 1"}, "created_at": "2026-12-20T09:38:00Z"}))
+      server.request_print_spec_records["14"] = [
+        JSON.parse(%({"name": "Проект 1", "name_uk": "Проект 1", "name_en": "", "quantity": 1})),
+        JSON.parse(%({"name": "Корпус", "name_uk": "Корпус", "name_en": "", "quantity": 1})),
+      ]
+
+      code, output, error = run_cli(["requests", "get", "14"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_includes output, <<-TEXT
+        print_specs
+          - name: Проект 1
+            quantity: 1
+            print_details:
+          - name: Корпус
+            quantity: 1
+            print_details:
+        TEXT
+
+      code, output, error = run_cli(["requests", "get", "14", "--format=json"], api_env(server))
+      parsed = JSON.parse(output)
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal ["Проект 1 x 1", "Корпус x 1"], parsed["print_specs"].as_a.map(&.as_s)
+      assert server.calls.any? { |call| call.path == "/api/requests/14/print_specs" }
+    end
+  end
+
+  def test_get_in_text_renders_print_spec_details
+    with_server do |server|
+      server.request_records << JSON.parse(%({"id": 16, "type": "PrintRequest", "state": "confirmed", "quantity": 5, "product": {"name": "Tourniquet", "name_uk": "Tourniquet"}, "created_at": "2026-12-20T11:00:00Z"}))
+      server.request_print_spec_records["16"] = [
+        JSON.parse(%({"name": "Detailed Spec", "name_uk": "Detailed Spec", "name_en": "", "quantity": 2, "print_weight": 12.5, "supports": false, "color": "any", "filament_type_ids": [2, 3], "nozzle_diameters": ["0.4", "0.6"], "layer_height": "0.2", "infill": "20%", "bottom_layers": "3", "top_layers": "4", "wall_lines_count": "2", "model_height": 50, "model_length": 100, "model_width": 60, "print_time": 120, "resolution": 200, "optimized": true, "post_processing_enabled": true, "post_processing_uk": "Фарбування", "post_processing_en": "Painting", "product_infill_type_id": 7, "supports_weight": 3.5})),
+      ]
+
+      code, output, error = run_cli(["requests", "get", "16"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_includes output, <<-TEXT
+        print_specs
+          - name: Detailed Spec
+            quantity: 2
+            print_details:
+              print_weight: 12.5
+              supports: false
+              color: any
+              filament_type_ids: ABS, PETG
+              nozzle_diameters: 0.4, 0.6
+              layer_height: 0.2
+              infill: 20%
+              bottom_layers: 3
+              top_layers: 4
+              wall_lines_count: 2
+              model_height: 50
+              model_length: 100
+              model_width: 60
+              print_time: 120
+              resolution: 200
+              optimized: true
+              post_processing_enabled: true
+              post_processing_uk: Фарбування
+              post_processing_en: Painting
+              product_infill_type_id: 7
+              supports_weight: 3.5
+        TEXT
+
+      code, output, error = run_cli(["requests", "get", "16", "--format=json"], api_env(server))
+      parsed = JSON.parse(output)
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal ["Detailed Spec x 2"], parsed["print_specs"].as_a.map(&.as_s)
+    end
+  end
+
+  def test_get_in_text_sanitizes_post_processing_html
+    with_server do |server|
+      server.request_records << JSON.parse(%({"id": 17, "type": "PrintRequest", "state": "confirmed", "quantity": 1, "product": {"name": "Tourniquet", "name_uk": "Tourniquet"}, "created_at": "2026-12-20T12:00:00Z"}))
+      server.request_print_spec_records["17"] = [
+        JSON.parse(%({"name": "Post Spec", "name_uk": "Post Spec", "name_en": "", "quantity": 1, "post_processing_uk": "<p>видалити&nbsp;підтримки&nbsp;</p>", "post_processing_en": "<p>Remove&nbsp;support</p>"})),
+      ]
+
+      code, output, error = run_cli(["requests", "get", "17"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_includes output, "      post_processing_uk: видалити підтримки\n"
+      assert_includes output, "      post_processing_en: Remove support\n"
+      refute_includes output, "<p>"
+      refute_includes output, "</p>"
+      refute_includes output, "&nbsp;"
+
+      code, output, error = run_cli(["requests", "get", "17", "--format=json"], api_env(server))
+      parsed = JSON.parse(output)
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal ["Post Spec x 1"], parsed["print_specs"].as_a.map(&.as_s)
+
+      code, output, error = run_cli(["requests", "get", "17", "--format=markdown"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_includes output, "Post Spec x 1"
+    end
+  end
+
+  def test_get_in_text_orders_location_then_print_details_then_print_specs
+    with_server do |server|
+      server.request_records << JSON.parse(%({"id": 15, "type": "PrintRequest", "state": "confirmed", "quantity": 1, "product": {"name": "Tourniquet", "name_uk": "Tourniquet"}, "location": {"locality": "місто Київ", "region": "Київська область"}, "print_details": {"supports": false}, "product_print_specs": [{"name": "Spec A", "quantity": 2}], "created_at": "2026-12-20T10:00:00Z"}))
+
+      code, output, error = run_cli(["requests", "get", "15"], api_env(server))
+      location_index = output.index("\nlocation\n")
+      details_index = output.index("\nprint_details\n")
+      specs_index = output.index("\nprint_specs\n")
+
+      assert_equal 0, code
+      assert_empty error
+      assert location_index
+      assert details_index
+      assert specs_index
+      assert location_index.not_nil! < details_index.not_nil!
+      assert details_index.not_nil! < specs_index.not_nil!
+      assert_includes output, "  - name: Spec A\n    quantity: 2\n    print_details:"
+    end
+  end
+
+  def test_get_omits_highlighted_field
+    with_server do |server|
+      server.request_records << JSON.parse(%({"id": 3, "type": "print", "state": "confirmed", "quantity": 1, "product": {"name": "Tourniquet", "name_uk": "Джгут"}, "highlighted": "normal", "created_at": "2026-11-30T12:00:00Z"}))
+
+      code, output, error = run_cli(["requests", "get", "3"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      refute_includes output, "highlighted"
+
+      code, output, error = run_cli(["requests", "get", "3", "--format=json"], api_env(server))
+      parsed = JSON.parse(output)
+
+      assert_equal 0, code
+      assert_empty error
+      refute parsed.as_h.has_key?("highlighted")
+
+      code, output, error = run_cli(["requests", "get", "3", "--format=markdown"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      refute_includes output, "highlighted"
+    end
+  end
+
+  def test_get_omits_color_field
+    with_server do |server|
+      server.request_records << JSON.parse(%({"id": 8, "type": "print", "state": "confirmed", "quantity": 2, "product": {"name_uk": "Tourniquet"}, "color": "dark", "created_at": "2026-11-30T12:00:00Z"}))
+
+      code, output, error = run_cli(["requests", "get", "8"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      refute_includes output, "color"
+      refute_includes output, "dark"
+      assert_includes output, "Tourniquet"
+
+      code, output, error = run_cli(["requests", "get", "8", "--format=json"], api_env(server))
+      parsed = JSON.parse(output)
+
+      assert_equal 0, code
+      assert_empty error
+      refute parsed.as_h.has_key?("color")
+      refute_includes output, "color"
+      refute_includes output, "dark"
+      assert_equal "Tourniquet", parsed["product"].as_s
+
+      code, output, error = run_cli(["requests", "get", "8", "--format=markdown"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      refute_includes output, "color"
+      refute_includes output, "dark"
+      assert_includes output, "Tourniquet"
+    end
+  end
+
+  def test_get_renders_product_name_field
+    with_server do |server|
+      server.request_records << JSON.parse(%({"id": 4, "type": "print", "state": "confirmed", "quantity": 1, "product": {"name": "Chosen", "name_uk": "Обране", "name_en": "Chosen"}, "created_at": "2026-11-30T12:00:00Z"}))
+
+      code, output, error = run_cli(["requests", "get", "4"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_includes output, "Chosen"
+
+      code, output, error = run_cli(["requests", "get", "4", "--format=json"], api_env(server))
+      parsed = JSON.parse(output)
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "Chosen", parsed["product"].as_s
     end
   end
 

@@ -358,6 +358,12 @@ module Drar
       JSON.parse(auth_request("GET", "#{REQUESTS_PATH}/#{URI.encode_path_segment(id.to_s)}").body)
     end
 
+    # `GET /api/requests/:id/print_specs`: the print specs selected for a print
+    # request, or the product variant/product defaults.
+    def request_print_specs(id : String | Int32, page : Int32 = 1, per_page : Int32 = 100) : Page
+      list("#{REQUESTS_PATH}/#{URI.encode_path_segment(id.to_s)}/print_specs", page, per_page)
+    end
+
     def fulfillment_requests(page : Int32 = 1, per_page : Int32 = 25) : Page
       list(FULFILLMENT_REQUESTS_PATH, page, per_page)
     end

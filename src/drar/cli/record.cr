@@ -86,6 +86,11 @@ module Drar
         end
       end
 
+      # The selected print specs as readable strings, one per object entry.
+      def print_specs(entries : Array(JSON::Any)) : Array(String)
+        entries.compact_map { |entry| print_spec(entry) }
+      end
+
       # The selected print specs of a request as readable strings, one per
       # object entry, carrying its localized name and quantity. Non-object
       # entries are skipped.
@@ -93,18 +98,26 @@ module Drar
         entries = value.as_a?
         return [] of String unless entries
 
-        entries.compact_map { |entry| print_spec(entry) }
+        print_specs(entries)
       end
 
-      private def print_spec(entry : JSON::Any) : String?
+      # The readable label and optional quantity of one print spec entry.
+      def print_spec_parts(entry : JSON::Any) : NamedTuple(label: String, quantity: String?)?
         hash = entry.as_h?
         return unless hash
 
         label = localized_name(hash) || text_field(hash, "id")
-        quantity = text_field(hash, "quantity")
-        return unless label && quantity
+        return unless label
 
-        "#{label} x #{quantity}"
+        {label: label, quantity: text_field(hash, "quantity")}
+      end
+
+      private def print_spec(entry : JSON::Any) : String?
+        parts = print_spec_parts(entry)
+        return unless parts
+
+        quantity = parts[:quantity]
+        quantity ? "#{parts[:label]} x #{quantity}" : parts[:label]
       end
 
       private def localized_name(hash : Hash(String, JSON::Any)) : String?

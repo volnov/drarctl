@@ -95,9 +95,17 @@ expired. Tokens are shown in full, so run it only in a trusted terminal. It
 reads the session file, so an encrypted one asks for its passphrase.
 
 Lists print the useful columns. `get` renders one record as a key/value table.
-For a request with selected print specs, `requests get` shows
-`product_print_specs` as readable `name x quantity` entries joined with commas,
-such as `Tourniquet x 4, Patch x 6`; a request without specs omits the field.
+`requests get` groups selected text output into `product` (name, variant and
+pressman images), `location` (locality, region and country), `print_details`
+(arrays joined by commas, filament type IDs mapped to names, HTML stripped and
+`&nbsp;` replaced by spaces in post-processing text), `print_specs`
+(one structured block per spec with `name`, `quantity` and nested
+`print_details`) and `progress` (printed, reserved and shipped) sections. When the request detail has no `product_print_specs`,
+`requests get` reads `/api/requests/<id>/print_specs`; a spec without a quantity
+shows a blank `quantity` line. Empty sections are omitted, along with raw helper
+fields
+such as `highlighted`, `request_key`, `plastic_return`, `address_id`,
+`description`, `color` and `address`.
 `fulfillment-requests get` prints a concise summary of the fulfillment request,
 product, product variant (localized options, variant name, or SKU/slug),
 quantities and timestamps, without dumping the nested request JSON.

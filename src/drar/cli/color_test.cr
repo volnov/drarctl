@@ -21,6 +21,7 @@ class CLIColorTest < Minitest::Test
   KEY    = "\e[1;34m"
   ACCENT = "\e[1;36m"
   TIME   = "\e[2m"
+  BOOL   = "\e[33m"
 
   def no_env : Hash(String, String)
     Hash(String, String).new
@@ -454,10 +455,42 @@ class CLIColorTest < Minitest::Test
 
       assert_equal 0, code
       assert_empty error
-      assert_includes output, "#{KEY}id#{RESET}                   #{ACCENT}1#{RESET}"
-      assert_includes output, "#{KEY}created_at#{RESET}           #{TIME}2026-11-30T10:00:00Z#{RESET}"
-      assert_includes output, "#{KEY}type#{RESET}                 print\n"
-      assert_includes output, "#{KEY}product_print_specs#{RESET}  Tourniquet x 4, Patch x 6\n"
+      assert_includes output, "#{KEY}id#{RESET}          #{ACCENT}1#{RESET}"
+      assert_includes output, "#{KEY}created_at#{RESET}  #{TIME}2026-11-30T10:00:00Z#{RESET}"
+      assert_includes output, "#{KEY}type#{RESET}        print\n"
+      assert_includes output, "#{BOLD}product#{RESET}\n"
+      assert_includes output, "#{BOLD}print_specs#{RESET}\n"
+      assert_includes output, "  - #{KEY}name#{RESET}: Tourniquet\n"
+      assert_includes output, "  - #{KEY}name#{RESET}: Patch\n"
+    end
+  end
+
+  def test_requests_get_in_color_styles_print_details_values
+    with_server do |server|
+      server.request_records << JSON.parse(%({"id": 7, "type": "print", "state": "confirmed", "quantity": "1", "product": {"name_uk": "Tourniquet"}, "print_details": {"supports": false, "post_processings": [false, true], "latest_print_spec_file_updated_at": "2026-11-23T09:18:58Z"}, "created_at": "2026-11-30T10:00:00Z"}))
+
+      code, output, error = run_cli(["requests", "get", "7", "--color"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_includes output, "#{BOLD}product#{RESET}\n"
+      assert_includes output, "#{BOLD}print_details#{RESET}\n"
+      assert_includes output, "  #{KEY}supports#{RESET}#{" " * (33 - "supports".size + 2)}#{BOOL}false#{RESET}"
+      assert_includes output, "#{BOOL}false#{RESET}, #{BOOL}true#{RESET}"
+      assert_includes output, "#{TIME}2026-11-23T09:18:58Z#{RESET}"
+    end
+  end
+
+  def test_requests_get_in_color_bolds_location_and_progress_section_titles
+    with_server do |server|
+      server.request_records << JSON.parse(%({"id": 8, "type": "print", "state": "confirmed", "quantity": "5", "product": {"name_uk": "Tourniquet"}, "location": {"city": "Kyiv"}, "printed": 2, "reserved": 1, "shipped": 1, "created_at": "2026-11-30T10:00:00Z"}))
+
+      code, output, error = run_cli(["requests", "get", "8", "--color"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_includes output, "#{BOLD}location#{RESET}\n"
+      assert_includes output, "#{BOLD}progress#{RESET}\n"
     end
   end
 

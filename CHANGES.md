@@ -84,9 +84,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `fulfillment-requests get` prints a concise curated summary (request, product,
   product variant name and localized options or SKU/slug, quantities and
   timestamps) instead of every raw field and the nested request JSON.
-- `requests get` renders `product_print_specs` as readable
-  `name x quantity` entries joined with commas instead of opaque compact JSON,
-  and omits the field when a request has none.
+- `requests get` renders curated text sections for `product` (name, variant,
+  pressman images), `location` (locality, region and country), `print_details`
+  (arrays joined by commas, filament type IDs mapped to names) and `print_specs`
+  (one structured block per spec with `name`, `quantity` and nested
+  `print_details`, with HTML stripped and `&nbsp;` replaced by spaces in
+  post-processing text) and `progress`, with bold section titles
+  and typed value colors. When the detail omits `product_print_specs`, it falls
+  back to `/api/requests/<id>/print_specs`, and specs without a quantity show a
+  blank `quantity` line. It omits `highlighted`, `request_key`, `plastic_return`,
+  `address_id`, `description`, `color` and `address`; JSON and markdown keep the
+  readable `print_specs` strings and product name.
 - Requests identify themselves as `drarctl/v<version> (<os>/<arch>)`, for
   example `drarctl/v0.1.0 (linux/amd64)`.
 - `Page.parse` accepts `results`, `data`, bare arrays, `data.records`/`items`,

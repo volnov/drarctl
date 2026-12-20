@@ -71,6 +71,7 @@ module Drar
       property token_failure_body : String = ""
 
       getter request_records : Array(JSON::Any)
+      getter request_print_spec_records : Hash(String, Array(JSON::Any))
       getter printer_records : Array(JSON::Any)
       getter fulfillment_request_records : Array(JSON::Any)
       getter fulfillment_report_records : Array(JSON::Any)
@@ -85,6 +86,7 @@ module Drar
           JSON.parse(%({"id": 1, "type": "print", "state": "confirmed", "quantity": 10, "product": {"name_uk": "Tourniquet"}, "product_print_specs": [{"id": 101, "name_uk": "Tourniquet", "quantity": 4}, {"id": 102, "name_en": "Patch", "quantity": 6}], "created_at": "2026-11-30T10:00:00Z"})),
           JSON.parse(%({"id": 2, "type": "print", "state": "reserved", "quantity": 5, "product": {"name_uk": "Patch"}, "created_at": "2026-11-30T11:00:00Z"})),
         ]
+        @request_print_spec_records = Hash(String, Array(JSON::Any)).new
         @printer_records = [
           JSON.parse(%({"id": 7, "name": "Prusa MK4", "custom_name": "Workshop", "x_size": 250, "y_size": 210, "z_size": 220, "printer_type": 0, "status": "working", "moderation_state": "not_required", "image_url": null, "printer_model_id": 3, "printer_model": {"id": 3, "name": "MK4"}, "printer_manufacturer": {"id": 1, "name": "Prusa"}, "filament_size": {"id": 1, "name": "1.75"}})),
           JSON.parse(%({"id": 9, "name": "Elegoo Mars", "custom_name": "", "x_size": 120, "y_size": 68, "z_size": 150, "printer_type": 1, "status": "maintenance", "moderation_state": "pending", "image_url": null, "printer_model_id": null, "printer_model": {}, "printer_manufacturer": {}, "filament_size": {}})),
@@ -191,6 +193,8 @@ module Drar
           }.to_json)
         when path == Client::REQUESTS_PATH
           list context, request, request_records
+        when path.ends_with?("/print_specs") && path.starts_with?("#{Client::REQUESTS_PATH}/")
+          request_print_specs context, path
         when path == Client::USER_PRINTERS_PATH
           # The API answers with every printer in one bare array.
           context.response.print(printer_records.to_json)
@@ -220,6 +224,23 @@ module Drar
           "total_pages" => total_pages,
           "total_count" => records.size,
           "results"     => slice,
+        }.to_json)
+      end
+
+      private def request_print_specs(context : HTTP::Server::Context, path : String) : Nil
+        id = path.lchop("#{Client::REQUESTS_PATH}/").chomp("/print_specs")
+        records = request_print_spec_records[id]?
+        if records.nil?
+          record = request_records.find { |entry| entry["id"]?.try(&.as_i?).to_s == id }
+          return error context, HTTP::Status::NOT_FOUND, "unknown record" unless record
+
+          records = record["product_print_specs"]?.try(&.as_a?) || [] of JSON::Any
+        end
+
+        context.response.print({
+          "total_pages" => 1,
+          "total_count" => records.size,
+          "results"     => records,
         }.to_json)
       end
 

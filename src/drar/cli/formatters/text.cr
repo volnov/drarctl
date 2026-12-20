@@ -91,7 +91,9 @@ module Drar
         end
       end
 
-      private def style_cell(name : String, value : String) : String
+      # Styles *value* for a field named *name*: identifiers accent,
+      # timestamps dim, booleans yellow and strings plain.
+      def style_cell(name : String, value : String) : String
         return value if value.empty?
 
         case value_kind(name, value)
