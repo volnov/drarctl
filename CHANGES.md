@@ -52,6 +52,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `--scope` is an `auth login` flag only: other commands refuse it instead of
+  accepting and ignoring it, and the program help no longer advertises it.
+  `DRAR_SCOPE` and the default scope are unchanged.
 - `auth login` reports the requested scope when the token endpoint answers
   `invalid_scope`.
 - `auth login` makes a scheme-less verification URI clickable by treating it as

@@ -127,6 +127,28 @@ class CLICommandsAuthTest < Minitest::Test
     end
   end
 
+  def test_login_asks_for_the_scope_from_the_environment
+    with_server do |server|
+      scope = "user read:requests read:reports"
+
+      code, _output, _error = run_cli(login_args, signed_out_env(server).merge({"DRAR_SCOPE" => scope}))
+
+      assert_equal 0, code
+      device_call = server.calls.find { |call| call.path == Drar::Client::DEVICE_CODE_PATH }.not_nil!
+      assert_equal scope, device_call.form["scope"]
+    end
+  end
+
+  def test_login_asks_for_the_default_scope_by_default
+    with_server do |server|
+      code, _output, _error = run_cli(login_args, signed_out_env(server))
+
+      assert_equal 0, code
+      device_call = server.calls.find { |call| call.path == Drar::Client::DEVICE_CODE_PATH }.not_nil!
+      assert_equal Drar::DEFAULT_SCOPE, device_call.form["scope"]
+    end
+  end
+
   def test_login_polls_again_after_the_api_says_pending
     with_server do |server|
       server.pending_polls = 1

@@ -25,8 +25,14 @@ module Drar
       # The public OAuth client id, from `--client-id` or `DRAR_CLIENT_ID`.
       getter client_id : String?
 
-      # The scopes `auth login` asks for, from `--scope` or `DRAR_SCOPE`.
-      getter scope : String
+      # The scopes `auth login` asks for, from its `--scope` flag,
+      # `DRAR_SCOPE` or the default.
+      def scope : String
+        value = @flags["scope"]?
+        return DEFAULT_SCOPE if value == ""
+
+        value || @env[ENV_SCOPE]?.presence || DEFAULT_SCOPE
+      end
 
       # What was not a flag: the resource, the action, then the arguments.
       getter args : Array(String)
@@ -79,7 +85,6 @@ module Drar
         @api_url = @env[ENV_API_URL]?.presence || DEFAULT_API_URL
         @web_url = (@env[ENV_WEB_URL]?.presence || DEFAULT_WEB_URL).rstrip("/")
         @client_id = @env[ENV_CLIENT_ID]?.presence
-        @scope = @env[ENV_SCOPE]?.presence || DEFAULT_SCOPE
         @format = @env[ENV_FORMAT]?.presence || Formatter::DEFAULT
         @color = nil
         @session = session || Session.from_env(@env)
@@ -155,9 +160,6 @@ module Drar
         end
         parser.on("--client-id=UUID", "OAuth client id (#{ENV_CLIENT_ID})") do |value|
           @client_id = value.presence
-        end
-        parser.on("--scope=SCOPES", "Scopes auth login asks for (#{ENV_SCOPE})") do |value|
-          @scope = value.presence || DEFAULT_SCOPE
         end
         parser.on("--format=FORMAT", "Render the records as #{Formatter.names.join(", ")} (#{ENV_FORMAT})") do |value|
           @format = value

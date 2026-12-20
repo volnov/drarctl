@@ -66,6 +66,13 @@ module Drar
         self[flag.name]
       end
 
+      # What *name* was passed as, or `nil` when no command declared it.
+      def []?(name : String) : String?
+        return unless @declared.includes?(name)
+
+        self[name]
+      end
+
       def set?(name : String) : Bool
         !self[name].nil?
       end

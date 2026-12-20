@@ -19,6 +19,10 @@ module Drar
         ]
       end
 
+      def setup(parser : OptionParser, flags : Flags) : Nil
+        flags.on parser, Flag.new("--scope=SCOPES", "Scopes auth login asks for", env: Options::ENV_SCOPE)
+      end
+
       def run(options : Options, output : IO) : Int32
         formatter = options.formatter
         client_id = resolve_client_id(options)

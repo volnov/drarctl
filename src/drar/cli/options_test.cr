@@ -76,18 +76,57 @@ class CLIOptionsTest < Minitest::Test
     assert_equal "user read:reports", chosen.scope
   end
 
+  def test_the_scope_flag_is_read_for_auth_login
+    chosen = options(
+      ["auth", "login", "--scope=flag:scope"],
+      Hash(String, String).new,
+      Drar::CLI::AuthLogin.new,
+    )
+
+    assert_equal "flag:scope", chosen.scope
+  end
+
   def test_the_scope_flag_beats_the_environment
     chosen = options(
       ["auth", "login", "--scope=flag:scope"],
       {"DRAR_SCOPE" => "user read:reports"},
+      Drar::CLI::AuthLogin.new,
     )
 
     assert_equal "flag:scope", chosen.scope
   end
 
   def test_a_blank_scope_falls_back_to_the_default
-    assert_equal Drar::DEFAULT_SCOPE, options(["auth", "login", "--scope="]).scope
-    assert_equal Drar::DEFAULT_SCOPE, options(["auth", "login"], {"DRAR_SCOPE" => ""}).scope
+    assert_equal Drar::DEFAULT_SCOPE, options(
+      ["auth", "login", "--scope="],
+      Hash(String, String).new,
+      Drar::CLI::AuthLogin.new,
+    ).scope
+    assert_equal Drar::DEFAULT_SCOPE, options(
+      ["auth", "login"],
+      {"DRAR_SCOPE" => ""},
+      Drar::CLI::AuthLogin.new,
+    ).scope
+  end
+
+  def test_the_scope_flag_is_unknown_to_another_command
+    error = assert_raises(Drar::CLI::UsageError) do
+      options(
+        ["requests", "list", "--scope=flag:scope"],
+        Hash(String, String).new,
+        Drar::CLI::RequestsList.new,
+      )
+    end
+
+    assert_match "unknown flag --scope", error.message.to_s
+  end
+
+  def test_the_scope_flag_is_unknown_without_a_command
+    error = assert_raises(Drar::CLI::UsageError) do
+      options(["auth", "login", "--scope=flag:scope"])
+    end
+
+    assert_match "unknown flag --scope", error.message.to_s
   end
 
   def test_the_format_is_text_by_default
