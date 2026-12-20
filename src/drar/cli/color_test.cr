@@ -454,9 +454,10 @@ class CLIColorTest < Minitest::Test
 
       assert_equal 0, code
       assert_empty error
-      assert_includes output, "#{KEY}id#{RESET}          #{ACCENT}1#{RESET}"
-      assert_includes output, "#{KEY}created_at#{RESET}  #{TIME}2026-11-30T10:00:00Z#{RESET}"
-      assert_includes output, "#{KEY}type#{RESET}        print\n"
+      assert_includes output, "#{KEY}id#{RESET}                   #{ACCENT}1#{RESET}"
+      assert_includes output, "#{KEY}created_at#{RESET}           #{TIME}2026-11-30T10:00:00Z#{RESET}"
+      assert_includes output, "#{KEY}type#{RESET}                 print\n"
+      assert_includes output, "#{KEY}product_print_specs#{RESET}  Tourniquet x 4, Patch x 6\n"
     end
   end
 

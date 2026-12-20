@@ -162,12 +162,13 @@ class CLICommandsRequestsTest < Minitest::Test
       code, output, error = run_cli(["requests", "get", "1"], api_env(server))
 
       expected = <<-TEXT
-        id          1
-        type        print
-        state       confirmed
-        quantity    10
-        product     {"name_uk":"Tourniquet"}
-        created_at  2026-11-30T10:00:00Z
+        id                   1
+        type                 print
+        state                confirmed
+        quantity             10
+        product              {"name_uk":"Tourniquet"}
+        product_print_specs  Tourniquet x 4, Patch x 6
+        created_at           2026-11-30T10:00:00Z
         TEXT
 
       assert_equal 0, code
@@ -190,6 +191,142 @@ class CLICommandsRequestsTest < Minitest::Test
       assert_equal "reserved", parsed["state"].as_s
       assert_equal "5", parsed["quantity"].as_s
       assert_equal %({"name_uk":"Patch"}), parsed["product"].as_s
+    end
+  end
+
+  def test_get_in_json_keeps_product_print_specs_as_strings
+    with_server do |server|
+      code, output, error = run_cli(
+        ["requests", "get", "1", "--format=json"],
+        api_env(server),
+      )
+      parsed = JSON.parse(output)
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal ["Tourniquet x 4", "Patch x 6"], parsed["product_print_specs"].as_a.map(&.as_s)
+      assert_equal "1", parsed["id"].as_s
+      assert_equal "print", parsed["type"].as_s
+      assert_equal "confirmed", parsed["state"].as_s
+      assert_equal "10", parsed["quantity"].as_s
+    end
+  end
+
+  def test_get_in_markdown_joins_product_print_specs_in_its_column
+    with_server do |server|
+      code, output, error = run_cli(
+        ["requests", "get", "1", "--format=markdown"],
+        api_env(server),
+      )
+
+      assert_equal 0, code
+      assert_empty error
+      assert_includes output, "product_print_specs"
+      assert_includes output, "| Tourniquet x 4, Patch x 6 |"
+    end
+  end
+
+  def test_get_omits_product_print_specs_when_the_request_has_none
+    with_server do |server|
+      code, output, error = run_cli(["requests", "get", "2"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_includes output, "reserved"
+      assert_includes output, "Patch"
+      refute_includes output, "product_print_specs"
+    end
+  end
+
+  def test_get_handles_an_empty_product_print_specs_list
+    with_server do |server|
+      server.request_records << JSON.parse(%({"id": 3, "type": "print", "state": "confirmed", "quantity": 1, "product_print_specs": [], "created_at": "2026-11-30T12:00:00Z"}))
+
+      code, output, error = run_cli(["requests", "get", "3"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_includes output, "confirmed"
+      refute_includes output, "product_print_specs"
+      refute_includes output, "{"
+
+      code, output, error = run_cli(["requests", "get", "3", "--format=json"], api_env(server))
+      parsed = JSON.parse(output)
+
+      assert_equal 0, code
+      assert_empty error
+      refute parsed.as_h.has_key?("product_print_specs")
+      assert_equal "confirmed", parsed["state"].as_s
+
+      code, output, error = run_cli(["requests", "get", "3", "--format=markdown"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      refute_includes output, "product_print_specs"
+      assert_includes output, "confirmed"
+    end
+  end
+
+  def test_get_omits_null_and_non_array_product_print_specs
+    ["null", %("nope"), "{}"].each_with_index do |value, index|
+      with_server do |server|
+        id = 4 + index
+        server.request_records << JSON.parse(%({"id": #{id}, "type": "print", "state": "confirmed", "quantity": 1, "product_print_specs": #{value}, "created_at": "2026-11-30T12:00:00Z"}))
+
+        code, output, error = run_cli(["requests", "get", "#{id}"], api_env(server))
+
+        assert_equal 0, code
+        assert_empty error
+        assert_includes output, "confirmed"
+        refute_includes output, "product_print_specs"
+
+        code, output, error = run_cli(["requests", "get", "#{id}", "--format=json"], api_env(server))
+        parsed = JSON.parse(output)
+
+        assert_equal 0, code
+        assert_empty error
+        refute parsed.as_h.has_key?("product_print_specs")
+        assert_equal "print", parsed["type"].as_s
+
+        code, output, error = run_cli(["requests", "get", "#{id}", "--format=markdown"], api_env(server))
+
+        assert_equal 0, code
+        assert_empty error
+        refute_includes output, "product_print_specs"
+        assert_includes output, "confirmed"
+      end
+    end
+  end
+
+  def test_get_handles_malformed_product_print_specs_entries
+    with_server do |server|
+      server.request_records << JSON.parse(%({"id": 3, "type": "print", "state": "confirmed", "quantity": 1, "product_print_specs": ["not-a-spec", {"id": 103, "quantity": 2}, {"id": 104, "name_uk": {"x": 1}, "quantity": 4}, {"id": 105, "name": "", "name_uk": "Gauze", "quantity": 2}, {"quantity": 9}], "created_at": "2026-11-30T12:00:00Z"}))
+
+      code, output, error = run_cli(["requests", "get", "3"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_includes output, "confirmed"
+      assert_includes output, "product_print_specs  103 x 2, 104 x 4, Gauze x 2\n"
+      refute_includes output, "{"
+      refute_includes output, "["
+      refute_includes output, "9"
+
+      code, output, error = run_cli(["requests", "get", "3", "--format=json"], api_env(server))
+      parsed = JSON.parse(output)
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal ["103 x 2", "104 x 4", "Gauze x 2"], parsed["product_print_specs"].as_a.map(&.as_s)
+
+      code, output, error = run_cli(["requests", "get", "3", "--format=markdown"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_includes output, "| 103 x 2, 104 x 4, Gauze x 2 |"
+      refute_includes output, "{"
+      refute_includes output, "["
+      refute_includes output, "9"
     end
   end
 

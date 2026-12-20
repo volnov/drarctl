@@ -34,8 +34,9 @@ module Drar
         data.as_h? ? data : json
       end
 
-      # The value at *path*, e.g. `value(json, "product", "name_uk")`.
-      def value(json : JSON::Any, *path : String) : String?
+      # The JSON value at *path*, or `nil` when a step is missing or not an
+      # object, e.g. `node(json, "product", "name_uk")`.
+      def node(json : JSON::Any, *path : String) : JSON::Any?
         current = json
         path.each do |key|
           hash = current.as_h?
@@ -44,6 +45,14 @@ module Drar
           current = hash[key]?
           return unless current
         end
+        current
+      end
+
+      # The value at *path*, e.g. `value(json, "product", "name_uk")`.
+      def value(json : JSON::Any, *path : String) : String?
+        current = node(json, *path)
+        return unless current
+
         at(path.last, current) || scalar(current)
       end
 
@@ -75,6 +84,48 @@ module Drar
         else
           value.to_json
         end
+      end
+
+      # The selected print specs of a request as readable strings, one per
+      # object entry, carrying its localized name and quantity. Non-object
+      # entries are skipped.
+      def print_specs(value : JSON::Any) : Array(String)
+        entries = value.as_a?
+        return [] of String unless entries
+
+        entries.compact_map { |entry| print_spec(entry) }
+      end
+
+      private def print_spec(entry : JSON::Any) : String?
+        hash = entry.as_h?
+        return unless hash
+
+        label = localized_name(hash) || text_field(hash, "id")
+        quantity = text_field(hash, "quantity")
+        return unless label && quantity
+
+        "#{label} x #{quantity}"
+      end
+
+      private def localized_name(hash : Hash(String, JSON::Any)) : String?
+        {"name", "name_uk", "name_en"}.each do |key|
+          text = text_field(hash, key)
+          return text if text
+        end
+        nil
+      end
+
+      private def text_field(hash : Hash(String, JSON::Any), name : String) : String?
+        value = hash[name]?
+        return unless value
+
+        text = case value.raw
+               when String  then value.as_s
+               when Int64   then value.as_i64.to_s
+               when Float64 then value.as_f.to_s
+               else              ""
+               end
+        text unless text.empty?
       end
 
       # A `*_at` field the API sent as epoch seconds, in RFC 3339.

@@ -12,6 +12,23 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
     Hash(String, String).new
   end
 
+  private def get_json_for_request(request : String, id : Int32 = 14) : {Int32, String, String, JSON::Any}
+    with_server do |server|
+      server.fulfillment_request_records.clear
+      server.fulfillment_request_records << JSON.parse(
+        %({"id": #{id}, "state": "approved", "request": #{request}, "reserved": 4, "printed": 2, "shipped": 1, "created_at": "2026-11-30T10:00:00Z", "updated_at": "2026-11-30T10:00:00Z"}),
+      )
+
+      code, output, error = run_cli(
+        ["fulfillment-requests", "get", id.to_s, "--format=json"],
+        api_env(server),
+      )
+      parsed = output.empty? ? JSON.parse("{}") : JSON.parse(output)
+
+      {code, output, error, parsed}
+    end
+  end
+
   def test_list_writes_one_aligned_row_per_fulfillment_request
     with_server do |server|
       code, output, error = run_cli(["fulfillment-requests", "list"], api_env(server))
@@ -134,14 +151,16 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
     assert_includes output, "Get one fulfillment request"
   end
 
-  def test_get_writes_every_field_of_one_fulfillment_request
+  def test_get_writes_curated_fields_of_one_fulfillment_request
     with_server do |server|
       code, output, error = run_cli(["fulfillment-requests", "get", "10"], api_env(server))
 
       expected = <<-TEXT
         id          10
         state       approved
-        request     {"id":1,"product":{"name_uk":"Tourniquet"}}
+        request     1
+        product     Tourniquet
+        variant     MEGA (Тип: Стандарт)
         reserved    4
         printed     2
         shipped     1
@@ -152,23 +171,283 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
       assert_equal 0, code
       assert_equal "#{expected}\n", output
       assert_empty error
-      assert_equal "#{Drar::Client::FULFILLMENT_REQUESTS_PATH}/10", server.calls.last.path
+      assert_equal "/api/fulfillment_requests/10", server.calls.last.path
     end
   end
 
-  def test_get_in_json_is_one_object
+  def test_get_text_hides_raw_request_json_and_unrelated_fields
     with_server do |server|
-      code, output, _error = run_cli(
+      server.fulfillment_request_records.clear
+      server.fulfillment_request_records << JSON.parse(%({"id": 13, "state": "approved", "request": {"id": 4, "product": {"name_uk": "Tourniquet"}, "internal": "nested-secret"}, "reserved": 4, "printed": 2, "shipped": 1, "created_at": "2026-11-30T10:00:00Z", "updated_at": "2026-11-30T10:00:00Z", "unrelated": "top-level-secret"}))
+
+      code, output, error = run_cli(["fulfillment-requests", "get", "13"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      refute_includes output, %({"id":)
+      refute_includes output, "nested-secret"
+      refute_includes output, "unrelated"
+      refute_includes output, "top-level-secret"
+    end
+  end
+
+  def test_get_in_json_is_one_curated_object
+    with_server do |server|
+      code, output, error = run_cli(
         ["fulfillment-requests", "get", "10", "--format=json"],
+        api_env(server),
+      )
+      parsed = JSON.parse(output)
+      expected = {
+        "id"         => "10",
+        "state"      => "approved",
+        "request"    => "1",
+        "product"    => "Tourniquet",
+        "variant"    => "MEGA (Тип: Стандарт)",
+        "reserved"   => "4",
+        "printed"    => "2",
+        "shipped"    => "1",
+        "created_at" => "2026-11-30T10:00:00Z",
+        "updated_at" => "2026-11-30T10:00:00Z",
+      }
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal expected.keys, parsed.as_h.keys
+      expected.each do |name, value|
+        assert_equal value, parsed[name].as_s
+      end
+    end
+  end
+
+  def test_get_in_markdown_is_a_table_of_curated_fields
+    with_server do |server|
+      code, output, error = run_cli(
+        ["fulfillment-requests", "get", "10", "--format=markdown"],
+        api_env(server),
+      )
+      lines = output.chomp.split("\n")
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal 3, lines.size
+      assert_equal "| id  | state    | request | product    | variant              | reserved | printed | shipped | created_at           | updated_at           |", lines[0]
+      assert_equal "| --- | -------- | ------- | ---------- | -------------------- | -------- | ------- | ------- | -------------------- | -------------------- |", lines[1]
+      assert_equal "| 10  | approved | 1       | Tourniquet | MEGA (Тип: Стандарт) | 4        | 2       | 1       | 2026-11-30T10:00:00Z | 2026-11-30T10:00:00Z |", lines[2]
+    end
+  end
+
+  def test_get_with_missing_variant_product_name_and_updated_at_renders_safely
+    with_server do |server|
+      server.fulfillment_request_records.clear
+      server.fulfillment_request_records << JSON.parse(%({"id": 11, "state": "approved", "request": {"id": 2, "product": {"name": "Patch"}}, "reserved": 5, "printed": 3, "shipped": 0, "created_at": "2026-11-30T11:00:00Z"}))
+
+      code, output, error = run_cli(["fulfillment-requests", "get", "11"], api_env(server))
+      expected = [
+        "id          11",
+        "state       approved",
+        "request     2",
+        "product     Patch",
+        "reserved    5",
+        "printed     3",
+        "shipped     0",
+        "created_at  2026-11-30T11:00:00Z",
+        "updated_at  ",
+      ].join("\n") + "\n"
+
+      assert_equal 0, code
+      assert_equal expected, output
+      assert_empty error
+    end
+  end
+
+  def test_get_variant_falls_back_to_sku_and_slug_without_options
+    with_server do |server|
+      server.fulfillment_request_records.clear
+      server.fulfillment_request_records << JSON.parse(%({"id": 12, "state": "approved", "request": {"id": 3, "product": {"name_uk": "Tourniquet"}, "product_variant": {"sku": "MEGA", "slug": "Standard"}}, "reserved": 4, "printed": 2, "shipped": 1, "created_at": "2026-11-30T10:00:00Z", "updated_at": "2026-11-30T10:00:00Z"}))
+
+      code, output, error = run_cli(
+        ["fulfillment-requests", "get", "12", "--format=json"],
         api_env(server),
       )
       parsed = JSON.parse(output)
 
       assert_equal 0, code
-      assert_equal "10", parsed["id"].as_s
-      assert_equal "approved", parsed["state"].as_s
-      assert_equal %({"id":1,"product":{"name_uk":"Tourniquet"}}), parsed["request"].as_s
-      assert_equal "4", parsed["reserved"].as_s
+      assert_empty error
+      assert_equal "MEGA (Standard)", parsed["variant"].as_s
+    end
+  end
+
+  def test_get_product_ignores_non_scalar_name_uk_and_falls_back_to_name
+    [
+      %({"name_uk": {"uk": "Leak"}, "name": "Patch"}),
+      %({"name_uk": ["Leak"], "name": "Patch"}),
+    ].each do |product|
+      code, output, error, parsed = get_json_for_request(%({"id": 5, "product": #{product}}))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "Patch", parsed["product"].as_s
+      refute_includes output, "Leak"
+    end
+  end
+
+  def test_get_product_empty_name_uk_falls_back_to_name
+    code, _output, error, parsed = get_json_for_request(%({"id": 5, "product": {"name_uk": "", "name": "Patch"}}))
+
+    assert_equal 0, code
+    assert_empty error
+    assert_equal "Patch", parsed["product"].as_s
+  end
+
+  def test_get_product_falls_back_past_blank_or_non_scalar_names_to_name_en
+    [
+      %({"name_uk": "", "name": "", "name_en": "Patch"}),
+      %({"name_uk": {"uk": "Leak"}, "name_en": "Patch"}),
+      %({"name_uk": ["Leak"], "name_en": "Patch"}),
+    ].each do |product|
+      code, output, error, parsed = get_json_for_request(%({"id": 5, "product": #{product}}))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "Patch", parsed["product"].as_s
+      refute_includes output, "Leak"
+    end
+  end
+
+  def test_get_variant_ignores_non_scalar_sku_and_uses_display_fallback
+    cases = [
+      { %({"sku": {"value": "Leak"}, "slug": "Standard"}), "Standard" },
+      { %({"sku": ["Leak"], "name_uk": "Named"}), "Named" },
+      { %({"sku": {"value": "Leak"}, "options": [{"variant": "Type", "value": "Standard"}]}), "Type: Standard" },
+    ]
+
+    cases.each do |product_variant, expected|
+      code, output, error, parsed = get_json_for_request(%({"id": 5, "product": {"name_uk": "Tourniquet"}, "product_variant": #{product_variant}}))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal expected, parsed["variant"].as_s
+      refute_includes output, "Leak"
+    end
+  end
+
+  def test_get_variant_skips_non_object_option_entries
+    product_variant = %({"options": ["not-an-object", {"variant_uk": "Тип", "value_uk": "Стандарт"}]})
+    code, _output, error, parsed = get_json_for_request(%({"id": 5, "product": {"name_uk": "Tourniquet"}, "product_variant": #{product_variant}}))
+
+    assert_equal 0, code
+    assert_empty error
+    assert_equal "Тип: Стандарт", parsed["variant"].as_s
+  end
+
+  def test_get_variant_ignores_non_scalar_option_label_and_value
+    cases = [
+      { %({"options": [{"variant_uk": {"label": "Leak"}, "variant": "Type", "value_uk": ["Leak"], "value": "Standard"}]}), "Type: Standard" },
+      { %({"options": [{"variant_uk": {"label": "Leak"}, "variant_en": "Type", "value_uk": ["Leak"], "value_en": "Standard"}]}), "Type: Standard" },
+    ]
+
+    cases.each do |product_variant, expected|
+      code, output, error, parsed = get_json_for_request(%({"id": 5, "product": {"name_uk": "Tourniquet"}, "product_variant": #{product_variant}}))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal expected, parsed["variant"].as_s
+      refute_includes output, "Leak"
+    end
+  end
+
+  def test_get_variant_uses_localized_variant_name_fallback
+    [
+      %({"name_uk": "Standard"}),
+      %({"name": "Standard"}),
+      %({"name_en": "Standard"}),
+    ].each do |product_variant|
+      code, _output, error, parsed = get_json_for_request(%({"id": 5, "product": {"name_uk": "Tourniquet"}, "product_variant": #{product_variant}}))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "Standard", parsed["variant"].as_s
+    end
+  end
+
+  def test_get_variant_ignores_non_scalar_variant_name_and_falls_back
+    cases = [
+      { %({"name_uk": {"uk": "Leak"}, "name": "Named"}), "Named" },
+      { %({"name_uk": ["Leak"], "name_en": "Named"}), "Named" },
+    ]
+
+    cases.each do |product_variant, expected|
+      code, output, error, parsed = get_json_for_request(%({"id": 5, "product": {"name_uk": "Tourniquet"}, "product_variant": #{product_variant}}))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal expected, parsed["variant"].as_s
+      refute_includes output, "Leak"
+    end
+  end
+
+  def test_get_variant_with_only_sku_is_the_sku
+    code, _output, error, parsed = get_json_for_request(%({"id": 5, "product": {"name_uk": "Tourniquet"}, "product_variant": {"sku": "MEGA"}}))
+
+    assert_equal 0, code
+    assert_empty error
+    assert_equal "MEGA", parsed["variant"].as_s
+  end
+
+  def test_get_variant_with_only_slug_is_the_slug
+    code, _output, error, parsed = get_json_for_request(%({"id": 5, "product": {"name_uk": "Tourniquet"}, "product_variant": {"slug": "Standard"}}))
+
+    assert_equal 0, code
+    assert_empty error
+    assert_equal "Standard", parsed["variant"].as_s
+  end
+
+  def test_get_variant_with_empty_or_non_array_options_falls_back
+    cases = [
+      { %({"sku": "MEGA", "slug": "Standard", "options": []}), "MEGA (Standard)" },
+      { %({"sku": "MEGA", "slug": "Standard", "options": "not-an-array"}), "MEGA (Standard)" },
+      { %({"sku": "MEGA", "slug": "Standard", "options": {"variant": "Type", "value": "Standard"}}), "MEGA (Standard)" },
+      { %({"name_uk": "Named", "options": []}), "Named" },
+      { %({"name_en": "Named", "options": "not-an-array"}), "Named" },
+    ]
+
+    cases.each do |product_variant, expected|
+      code, _output, error, parsed = get_json_for_request(%({"id": 5, "product": {"name_uk": "Tourniquet"}, "product_variant": #{product_variant}}))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal expected, parsed["variant"].as_s
+    end
+  end
+
+  def test_get_variant_is_blank_when_product_variant_is_malformed
+    [
+      %("Leak"),
+      %(["Leak"]),
+    ].each do |product_variant|
+      code, output, error, parsed = get_json_for_request(%({"id": 5, "product": {"name_uk": "Tourniquet"}, "product_variant": #{product_variant}}))
+
+      assert_equal 0, code
+      assert_empty error
+      refute_includes output, "Leak"
+      refute parsed.as_h.has_key?("variant")
+    end
+  end
+
+  def test_get_variant_option_localization_falls_back
+    cases = [
+      { %({"options": [{"variant_uk": "", "variant": "Type", "value_uk": "", "value": "Standard"}]}), "Type: Standard" },
+      { %({"options": [{"variant": "Type", "value_uk": "", "value_en": "Standard"}]}), "Type: Standard" },
+      { %({"options": [{"variant_en": "Type", "value_en": "Standard"}]}), "Type: Standard" },
+    ]
+
+    cases.each do |product_variant, expected|
+      code, _output, error, parsed = get_json_for_request(%({"id": 5, "product": {"name_uk": "Tourniquet"}, "product_variant": #{product_variant}}))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal expected, parsed["variant"].as_s
     end
   end
 

@@ -82,7 +82,7 @@ module Drar
         @access_token = "fake-access-token"
         @refresh_token = "fake-refresh-token"
         @request_records = [
-          JSON.parse(%({"id": 1, "type": "print", "state": "confirmed", "quantity": 10, "product": {"name_uk": "Tourniquet"}, "created_at": "2026-11-30T10:00:00Z"})),
+          JSON.parse(%({"id": 1, "type": "print", "state": "confirmed", "quantity": 10, "product": {"name_uk": "Tourniquet"}, "product_print_specs": [{"id": 101, "name_uk": "Tourniquet", "quantity": 4}, {"id": 102, "name_en": "Patch", "quantity": 6}], "created_at": "2026-11-30T10:00:00Z"})),
           JSON.parse(%({"id": 2, "type": "print", "state": "reserved", "quantity": 5, "product": {"name_uk": "Patch"}, "created_at": "2026-11-30T11:00:00Z"})),
         ]
         @printer_records = [
@@ -90,7 +90,7 @@ module Drar
           JSON.parse(%({"id": 9, "name": "Elegoo Mars", "custom_name": "", "x_size": 120, "y_size": 68, "z_size": 150, "printer_type": 1, "status": "maintenance", "moderation_state": "pending", "image_url": null, "printer_model_id": null, "printer_model": {}, "printer_manufacturer": {}, "filament_size": {}})),
         ]
         @fulfillment_request_records = [
-          JSON.parse(%({"id": 10, "state": "approved", "request": {"id": 1, "product": {"name_uk": "Tourniquet"}}, "reserved": 4, "printed": 2, "shipped": 1, "created_at": "2026-11-30T10:00:00Z", "updated_at": "2026-11-30T10:00:00Z"})),
+          JSON.parse(%({"id": 10, "state": "approved", "request": {"id": 1, "product": {"name_uk": "Tourniquet"}, "product_variant": {"sku": "MEGA", "slug": "Standard", "options": [{"variant": "Type", "variant_uk": "Тип", "variant_en": "Type", "value": "Standard", "value_uk": "Стандарт", "value_en": "Standard"}]}}, "reserved": 4, "printed": 2, "shipped": 1, "created_at": "2026-11-30T10:00:00Z", "updated_at": "2026-11-30T10:00:00Z"})),
         ]
         @fulfillment_report_records = [
           JSON.parse(%({"id": 20, "request": {"id": 1}, "quantity_sent": 2, "ttn": "20450000000000", "shipping_method": "np", "created_at": "2026-11-30T12:00:00Z"})),

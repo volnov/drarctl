@@ -12,8 +12,19 @@ module Drar
       def run(options : Options, output : IO) : Int32
         id = options.arguments.first
         json = options.client.request(id)
+        data = Fields.unwrap(json)
+        record = Fields.record(data)
 
-        options.formatter.single output, Fields.record(Fields.unwrap(json))
+        if specs = data.as_h?.try { |hash| hash["product_print_specs"]? }
+          entries = Fields.print_specs(specs)
+          if entries.empty?
+            record.delete("product_print_specs")
+          else
+            record["product_print_specs"] = entries
+          end
+        end
+
+        options.formatter.single output, record
 
         EXIT_SUCCESS
       end

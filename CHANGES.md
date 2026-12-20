@@ -81,6 +81,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `--insecure` skips TLS certificate verification for a local API with a
   self-signed certificate.
 - `fulfillment-requests list` shows `PRODUCT` and `UPDATED_AT` columns.
+- `fulfillment-requests get` prints a concise curated summary (request, product,
+  product variant name and localized options or SKU/slug, quantities and
+  timestamps) instead of every raw field and the nested request JSON.
+- `requests get` renders `product_print_specs` as readable
+  `name x quantity` entries joined with commas instead of opaque compact JSON,
+  and omits the field when a request has none.
 - Requests identify themselves as `drarctl/v<version> (<os>/<arch>)`, for
   example `drarctl/v0.1.0 (linux/amd64)`.
 - `Page.parse` accepts `results`, `data`, bare arrays, `data.records`/`items`,

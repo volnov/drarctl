@@ -95,6 +95,12 @@ expired. Tokens are shown in full, so run it only in a trusted terminal. It
 reads the session file, so an encrypted one asks for its passphrase.
 
 Lists print the useful columns. `get` renders one record as a key/value table.
+For a request with selected print specs, `requests get` shows
+`product_print_specs` as readable `name x quantity` entries joined with commas,
+such as `Tourniquet x 4, Patch x 6`; a request without specs omits the field.
+`fulfillment-requests get` prints a concise summary of the fulfillment request,
+product, product variant (localized options, variant name, or SKU/slug),
+quantities and timestamps, without dumping the nested request JSON.
 The tool is read-only apart from signing in and out, and the session file a
 refresh writes back.
 
