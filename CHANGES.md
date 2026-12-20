@@ -20,6 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `fulfillment-reports list|get` read the account's records one page at a time.
 - `printers list` reads the printers registered on the account from
   `GET /api/user_printers`, which answers with the whole list at once.
+- `printers create`, `printers update <id>` and `printers status <id>` add,
+  edit and change the status of printers (scope `manage:printers`).
 - `Drar::Client` and `Drar::Session` are usable as a library: stdlib
   `HTTP::Client`, tokens in memory or in a `Drar::SessionFile`,
   refresh-once-on-401.
@@ -110,6 +112,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   granted; sign in again with `--scope` to widen it.
 - List output no longer prints a `page X of Y` footer; each list shows only the
   requested page and looks like a flat result.
+- `requests list`, `fulfillment-requests list` and `fulfillment-reports list`
+  share gh-style list flags: `--limit` for the fetch size (default 30, with
+  `--per-page` kept as its alias), `--page` and
+  `--web` (opens the matching web-app
+  page, or prints its URL when the output is not a terminal; `DRAR_WEB_URL`
+  moves the app). They also take the filters their API supports. Requests take
+  `--query`/`--search` (`-S` is short for `--search`), `--type`,
+  `--request-scope`, `--sort`, `--difficulty`, `--category`, `--filament-type`,
+  `--printer-type`, `--nozzle-diameter`, `--product-color`, `--region`,
+  `--owned-request`, the boolean product filters and
+  `--min-product-size`/`--max-product-size`; fulfillment requests take
+  `--archived`, `--state` (the friendly spelling of archived),
+  `--request-id`, `--product-code` and `--request-type`; fulfillment reports
+  take `--query`/`--search`, `--sort`, `--day-start` and `--day-finish`.
+  Invalid values are usage errors before the API is called, and the
+  `Drar::Client` list methods accept a trailing `filters` hash. `printers list`
+  gains `--web` without page flags.
+- The list methods of `Drar::Client` and `Drar::Page.parse` default to 30
+  records per page (was 25), matching the CLI's `--limit` default.
 - `text` output gained gh-style ANSI color: styled/underlined headers and
   type-colored values (accent identifiers, dimmed timestamps, yellow booleans
   and plain strings), with blue keys in the single-record `get` view. `--color` forces color on and `--no-color` forces it off; automatic

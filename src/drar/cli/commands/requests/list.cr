@@ -1,29 +1,88 @@
 require "option_parser"
 
-require "../../command"
+require "../../list_command"
 
 module Drar
   module CLI
     # Lists the requests one page at a time.
-    class RequestsList < Command
+    class RequestsList < ListCommand
       getter resource : String = "requests"
       getter action : String = "list"
       getter summary : String = "List the requests available to the account"
 
-      def setup(parser : OptionParser, flags : Flags) : Nil
-        flags.on parser, "--page=N", "Page to read (default 1)"
-        flags.on parser, "--per-page=N", "Records per page (default 25)"
+      # `GET /api/requests` clamps per_page to 50.
+      def max_limit : Int32?
+        50
       end
 
-      def run(options : Options, output : IO) : Int32
-        formatter = options.formatter
-        page = options.client.requests(page_number(options), page_size(options))
+      # The pool the listed requests live in.
+      def web_path(options : Options) : String
+        choice(options, "type", REQUEST_TYPES) == "soldering" ? "/soldering-tasks" : "/print-tasks"
+      end
 
-        records = page.records.map { |json| record(json) }
+      def validate(options : Options) : Nil
+        page_number(options)
+        page_size(options)
+        filters(options)
+      end
 
-        formatter.list output, records
+      def setup(parser : OptionParser, flags : Flags) : Nil
+        setup_pagination parser, flags
+        setup_output parser, flags
 
-        EXIT_SUCCESS
+        flags.on parser, "--query=TEXT", "Search query"
+        flags.on parser, "-S TEXT", "--search=TEXT", "Alias for --query", name: "search"
+        flags.on parser, "--type=TYPE", "Request type: #{REQUEST_TYPES.join(" or ")} (default print)"
+        flags.on parser, "--request-scope=SCOPE", "Request scope: #{REQUEST_SCOPES.join(", ")} (default engineering)"
+        flags.on parser, "--sort=SORT", "Sort order the API understands"
+        flags.on parser, "--difficulty=LIST", "Difficulty values, comma separated"
+        flags.on parser, "--category=LIST", "Category ids, comma separated"
+        flags.on parser, "--filament-type=LIST", "Filament type ids, comma separated"
+        flags.on parser, "--printer-type=LIST", "Printer types, comma separated"
+        flags.on parser, "--nozzle-diameter=LIST", "Nozzle diameters, comma separated"
+        flags.on parser, "--product-color=LIST", "Product colors, comma separated"
+        flags.on parser, "--region=LIST", "Regions, comma separated"
+        flags.on parser, "--owned-request=ID", "Other requests of the same customer as this request id"
+        flags.on parser, "--special [=BOOL]", "Only plastic-donation requests (true when passed alone)"
+        flags.on parser, "--special-for-user [=BOOL]", "Requests pinned for the user or needing their printer"
+        flags.on parser, "--quality-control [=BOOL]", "Quality-control requests for experts"
+        flags.on parser, "--quality-check-passed [=BOOL]", "Products the user has (not) passed the quality check for"
+        flags.on parser, "--post-processing-enabled [=BOOL]", "Products with post processing enabled"
+        flags.on parser, "--min-product-size=MM", "Minimum product size in millimetres"
+        flags.on parser, "--max-product-size=MM", "Maximum product size in millimetres"
+      end
+
+      def records_for(options : Options) : Array(Record)
+        page = options.client.requests(page_number(options), page_size(options), filters(options))
+
+        page.records.map { |json| record(json) }
+      end
+
+      # The API parameters the flags name, in a stable order.
+      private def filters(options : Options) : Hash(String, String)
+        filters = Hash(String, String).new
+
+        add filters, "query", aliased(options, "query", "search")
+        add filters, "type", choice(options, "type", REQUEST_TYPES)
+        add filters, "scope", choice(options, "request-scope", REQUEST_SCOPES)
+        add filters, "sort", text(options, "sort")
+        add filters, "difficulty", text(options, "difficulty")
+        add filters, "category", text(options, "category")
+        add filters, "filament_type", text(options, "filament-type")
+        add filters, "printer_type", text(options, "printer-type")
+        add filters, "nozzle_diameter", text(options, "nozzle-diameter")
+        add filters, "color", text(options, "product-color")
+        add filters, "region", text(options, "region")
+        add filters, "owned_request", optional_positive(options, "owned-request").try(&.to_s)
+        add filters, "special", boolean(options, "special")
+        add filters, "special_for_user", boolean(options, "special-for-user")
+        add filters, "quality_control", boolean(options, "quality-control")
+        add filters, "quality_check_passed", boolean(options, "quality-check-passed")
+        add filters, "post_processing_enabled", boolean(options, "post-processing-enabled")
+        add filters, "min_product_size", optional_positive(options, "min-product-size").try(&.to_s)
+        add filters, "max_product_size", optional_positive(options, "max-product-size").try(&.to_s)
+
+        filters
       end
 
       # One request as a row. Every column is present even when the record

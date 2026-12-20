@@ -6,5 +6,7 @@
 require "./commands/auth"
 require "./commands/requests"
 require "./commands/printers"
+require "./commands/printer_manufacturers"
+require "./commands/printer_models"
 require "./commands/fulfillment_requests"
 require "./commands/fulfillment_reports"

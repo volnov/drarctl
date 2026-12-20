@@ -73,6 +73,7 @@ module Drar
       getter request_records : Array(JSON::Any)
       getter request_print_spec_records : Hash(String, Array(JSON::Any))
       getter printer_records : Array(JSON::Any)
+      getter printer_manufacturer_records : Array(JSON::Any)
       getter fulfillment_request_records : Array(JSON::Any)
       getter fulfillment_report_records : Array(JSON::Any)
 
@@ -87,6 +88,10 @@ module Drar
           JSON.parse(%({"id": 2, "type": "print", "state": "reserved", "quantity": 5, "product": {"name_uk": "Patch"}, "created_at": "2026-11-30T11:00:00Z"})),
         ]
         @request_print_spec_records = Hash(String, Array(JSON::Any)).new
+        @printer_manufacturer_records = [
+          JSON.parse(%({"id": 1, "name": "Prusa"})),
+          JSON.parse(%({"id": 2, "name": "Elegoo"})),
+        ]
         @printer_records = [
           JSON.parse(%({"id": 7, "name": "Prusa MK4", "custom_name": "Workshop", "x_size": 250, "y_size": 210, "z_size": 220, "printer_type": 0, "status": "working", "moderation_state": "not_required", "image_url": null, "printer_model_id": 3, "printer_model": {"id": 3, "name": "MK4"}, "printer_manufacturer": {"id": 1, "name": "Prusa"}, "filament_size": {"id": 1, "name": "1.75"}})),
           JSON.parse(%({"id": 9, "name": "Elegoo Mars", "custom_name": "", "x_size": 120, "y_size": 68, "z_size": 150, "printer_type": 1, "status": "maintenance", "moderation_state": "pending", "image_url": null, "printer_model_id": null, "printer_model": {}, "printer_manufacturer": {}, "filament_size": {}})),
@@ -166,7 +171,32 @@ module Drar
           context.response.print({success: true}.to_json)
         else
           authorized context, request do
-            read context, request
+            case request.method
+            when "GET"
+              read context, request
+            when "POST"
+              if path == Client::USER_PRINTERS_PATH
+                create_printer context, body
+              else
+                error context, HTTP::Status::NOT_FOUND, "unknown endpoint"
+              end
+            when "PUT"
+              if path.starts_with?("#{Client::USER_PRINTERS_PATH}/status/")
+                printer_status context, path, body
+              elsif path.starts_with?("#{Client::USER_PRINTERS_PATH}/")
+                update_printer context, path, body
+              else
+                error context, HTTP::Status::NOT_FOUND, "unknown endpoint"
+              end
+            when "DELETE"
+              if path.starts_with?("#{Client::USER_PRINTERS_PATH}/")
+                delete_printer context, path
+              else
+                error context, HTTP::Status::NOT_FOUND, "unknown endpoint"
+              end
+            else
+              error context, HTTP::Status::NOT_FOUND, "unknown endpoint"
+            end
           end
         end
       end
@@ -195,6 +225,10 @@ module Drar
           list context, request, request_records
         when path.ends_with?("/print_specs") && path.starts_with?("#{Client::REQUESTS_PATH}/")
           request_print_specs context, path
+        when path.starts_with?("#{Client::PRINTER_MANUFACTURERS_PATH}/") && path.ends_with?("/models")
+          context.response.print([JSON.parse(%({"id": 10, "name": "MK4", "printer_type": "FDM", "x_size": 250, "y_size": 210, "z_size": 220}))].to_json)
+        when path == Client::PRINTER_MANUFACTURERS_PATH
+          context.response.print(printer_manufacturer_records.to_json)
         when path == Client::USER_PRINTERS_PATH
           # The API answers with every printer in one bare array.
           context.response.print(printer_records.to_json)
@@ -216,7 +250,7 @@ module Drar
       private def list(context : HTTP::Server::Context, request : HTTP::Request, records : Array(JSON::Any)) : Nil
         params = URI::Params.parse(request.query || "")
         page = params["page"]?.try(&.to_i?) || 1
-        per_page = params["per_page"]?.try(&.to_i?) || 25
+        per_page = params["per_page"]?.try(&.to_i?) || DEFAULT_PAGE_SIZE
         total_pages = records.empty? ? 0 : ((records.size + per_page - 1) // per_page)
         slice = records[(page - 1) * per_page, per_page]? || [] of JSON::Any
 
@@ -255,6 +289,52 @@ module Drar
         return error context, HTTP::Status::NOT_FOUND, "unknown record" unless record
 
         context.response.print(record.to_json)
+      end
+
+      private def create_printer(context : HTTP::Server::Context, body : String?) : Nil
+        data = JSON.parse(body || "{}")
+        new_id = (printer_records.max_of? { |r| r["id"]?.try(&.as_i?) || 0 } || 0) + 1
+        record = JSON.parse(%({"id":#{new_id}}))
+        if hash = data.as_h?
+          hash.each { |k, v| record.as_h[k] = v }
+        end
+        printer_records << record
+        context.response.status = HTTP::Status::CREATED
+        context.response.print({"success" => true, "message" => "Success!", "id" => new_id}.to_json)
+      end
+
+      private def update_printer(context : HTTP::Server::Context, path : String, body : String?) : Nil
+        id = path.lchop("#{Client::USER_PRINTERS_PATH}/")
+        data = JSON.parse(body || "{}")
+        record = printer_records.find { |entry| entry["id"]?.try(&.as_i?).to_s == id }
+        if record.nil?
+          error context, HTTP::Status::NOT_FOUND, "unknown record"
+          return
+        end
+        if hash = data.as_h?
+          hash.each { |k, v| record.as_h[k] = v }
+        end
+        context.response.print({"success" => true, "message" => "Success!"}.to_json)
+      end
+
+      private def printer_status(context : HTTP::Server::Context, path : String, body : String?) : Nil
+        id = path.lchop("#{Client::USER_PRINTERS_PATH}/status/")
+        data = JSON.parse(body || "{}")
+        record = printer_records.find { |entry| entry["id"]?.try(&.as_i?).to_s == id }
+        if record.nil?
+          error context, HTTP::Status::NOT_FOUND, "unknown record"
+          return
+        end
+        if status = data["status"]?
+          record.as_h["status"] = status
+        end
+        context.response.print(record.to_json)
+      end
+
+      private def delete_printer(context : HTTP::Server::Context, path : String) : Nil
+        id = path.lchop("#{Client::USER_PRINTERS_PATH}/")
+        printer_records.reject! { |r| r["id"]?.try(&.as_i?).to_s == id }
+        context.response.print({"success" => true, "message" => "Success!"}.to_json)
       end
 
       private def device_code(context : HTTP::Server::Context) : Nil

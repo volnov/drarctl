@@ -40,10 +40,10 @@ class CLICommandsPrintersTest < Minitest::Test
       code, output, error = run_cli(["printers", "list"], api_env(server))
 
       expected = <<-TEXT
-        ID  NAME         MODEL  TYPE  STATUS       MODERATION
-        --  -----------  -----  ----  -----------  ------------
-        7   Workshop     MK4    FDM   working      not_required
-        9   Elegoo Mars         SLA   maintenance  pending
+        ID  NAME         MODEL  MANUFACTURER  TYPE  SIZE         STATUS
+        --  -----------  -----  ------------  ----  -----------  -----------
+        7   Workshop     MK4    Prusa         FDM   250x210x220  working
+        9   Elegoo Mars  Other                SLA   120x68x150   maintenance
         TEXT
 
       assert_equal 0, code
@@ -60,21 +60,19 @@ class CLICommandsPrintersTest < Minitest::Test
       assert_equal 0, code
       assert_empty error
       assert_equal 2, parsed.size
-      assert_equal %w[id name model type status moderation], parsed[0].as_h.keys
+      assert_equal %w[id name model manufacturer type size status], parsed[0].as_h.keys
 
       assert_equal "7", parsed[0]["id"].as_s
-      assert_equal "Workshop", parsed[0]["name"].as_s
       assert_equal "MK4", parsed[0]["model"].as_s
+      assert_equal "250x210x220", parsed[0]["size"].as_s
       assert_equal "FDM", parsed[0]["type"].as_s
       assert_equal "working", parsed[0]["status"].as_s
-      assert_equal "not_required", parsed[0]["moderation"].as_s
-
       assert_equal "9", parsed[1]["id"].as_s
+      assert_equal "Other", parsed[1]["model"].as_s
       assert_equal "Elegoo Mars", parsed[1]["name"].as_s
-      assert_nil parsed[1]["model"].as_s?
+      assert_equal "120x68x150", parsed[1]["size"].as_s
       assert_equal "SLA", parsed[1]["type"].as_s
       assert_equal "maintenance", parsed[1]["status"].as_s
-      assert_equal "pending", parsed[1]["moderation"].as_s
     end
   end
 
@@ -84,9 +82,7 @@ class CLICommandsPrintersTest < Minitest::Test
 
       assert_equal 0, code
       assert_empty error
-      assert_includes output, "| id  | name        | model | type | status      | moderation   |"
-      assert_includes output, "| 7   | Workshop    | MK4   | FDM  | working     | not_required |"
-      assert_includes output, "| 9   | Elegoo Mars |       | SLA  | maintenance | pending      |"
+      assert_includes output, "| id  | name        | model | manufacturer | type | size        | status      |"
     end
   end
 
@@ -119,6 +115,59 @@ class CLICommandsPrintersTest < Minitest::Test
       assert_equal "GET", call.method
       assert_equal Drar::Client::USER_PRINTERS_PATH, call.path
       assert_equal "Bearer #{server.access_token}", call.headers["Authorization"]?
+    end
+  end
+
+  def test_list_makes_one_call_with_no_query
+    with_server do |server|
+      code, _output, error = run_cli(["printers", "list"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal 1, server.calls.size
+      assert_equal Drar::Client::USER_PRINTERS_PATH, server.calls.last.path
+      assert_nil server.calls.last.query
+    end
+  end
+
+  def test_list_help_has_no_page_flags
+    code, output, error = run_cli(["printers", "list", "--help"], no_env)
+
+    assert_equal 0, code
+    assert_empty error
+    refute_includes output, "--page"
+    refute_includes output, "--per-page"
+  end
+
+  def test_list_refuses_page_flags
+    with_server do |server|
+      {"--page=2", "--per-page=2"}.each do |flag|
+        code, output, error = run_cli(["printers", "list", flag], api_env(server))
+
+        assert_equal 2, code
+        assert_empty output
+        assert_includes error, flag.split('=').first
+      end
+      assert_empty server.calls
+    end
+  end
+
+  def test_list_help_lists_web
+    code, output, error = run_cli(["printers", "list", "--help"], no_env)
+
+    assert_equal 0, code
+    assert_empty error
+    assert_includes output, "--web"
+  end
+
+  def test_list_web_prints_the_printers_url_without_calling_the_api
+    with_server do |server|
+      code, output, error = run_cli(["printers", "list", "--web"], api_env(server))
+
+      assert_equal 0, code
+      assert_equal "https://app.drukarmy.org.ua/profile/equipment/printers\n", output
+      assert_empty error
+      assert_empty server.calls
     end
   end
 
@@ -215,4 +264,136 @@ class CLICommandsPrintersTest < Minitest::Test
       assert_includes call.form["scope"], "read:printers"
     end
   end
+
+  def test_create_sends_a_post_with_the_provided_fields
+    with_server do |server|
+      code, output, error = run_cli(["printers", "create", "--name=Foo", "--printer-type=FDM", "--x-size=100"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+
+      call = server.calls.last
+      assert_equal "POST", call.method
+      assert_equal Drar::Client::USER_PRINTERS_PATH, call.path
+
+      body = JSON.parse(call.body.not_nil!)
+      assert_equal "Foo", body["name"].as_s
+      assert_equal "FDM", body["printer_type"].as_s
+      assert_equal 100, body["x_size"].as_i
+    end
+  end
+
+  def test_update_sends_a_put_with_only_the_provided_fields
+    with_server do |server|
+      code, output, error = run_cli(["printers", "update", "7", "--custom-name=Bar"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+
+      call = server.calls.last
+      assert_equal "PUT", call.method
+      assert_equal "#{Drar::Client::USER_PRINTERS_PATH}/7", call.path
+
+      body = JSON.parse(call.body.not_nil!)
+      assert_equal "Bar", body["custom_name"].as_s
+      refute body.as_h.has_key?("name")
+    end
+  end
+
+  def test_status_sends_a_put_to_the_status_endpoint
+    with_server do |server|
+      code, output, error = run_cli(["printers", "status", "7", "broken"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+
+      call = server.calls.last
+      assert_equal "PUT", call.method
+      assert_equal "#{Drar::Client::USER_PRINTERS_PATH}/status/7", call.path
+
+      body = JSON.parse(call.body.not_nil!)
+      assert_equal "broken", body["status"].as_s
+    end
+  end
+
+  def test_update_with_status_calls_the_status_endpoint
+    with_server do |server|
+      code, output, error = run_cli(["printers", "update", "7", "--status=updating"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+
+      call = server.calls.last
+      assert_equal "PUT", call.method
+      assert_equal "#{Drar::Client::USER_PRINTERS_PATH}/status/7", call.path
+    end
+  end
+
+  def test_delete_sends_a_delete_request
+    with_server do |server|
+      code, output, error = run_cli(["printers", "delete", "7"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+
+      call = server.calls.last
+      assert_equal "DELETE", call.method
+      assert_equal "#{Drar::Client::USER_PRINTERS_PATH}/7", call.path
+    end
+  end
+
+  def test_manufacturers_list_reads_the_catalog
+    with_server do |server|
+      code, output, error = run_cli(["printer-manufacturers", "list"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_includes output, "Prusa"
+    end
+  end
+
+  def test_models_list_can_be_filtered_by_manufacturer
+    with_server do |server|
+      code, output, error = run_cli(["printer-models", "list", "--manufacturer-id=1"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_includes output, "MK4"
+    end
+  end
+
+  def test_list_can_be_filtered_by_status
+    with_server do |server|
+      code, output, error = run_cli(["printers", "list", "--status=working"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_includes output, "working"
+      refute_includes output, "maintenance"
+    end
+  end
+
+
+  def test_create_without_a_name_is_a_usage_error
+    with_server do |server|
+      code, output, error = run_cli(["printers", "create"], api_env(server))
+
+      assert_equal 2, code
+      assert_empty output
+      assert_match "printers create needs --name", error
+      assert_empty server.calls
+    end
+  end
+
+  def test_update_without_fields_is_a_usage_error
+    with_server do |server|
+      code, output, error = run_cli(["printers", "update", "7"], api_env(server))
+
+      assert_equal 2, code
+      assert_empty output
+      assert_match "printers update needs at least one field", error
+      assert_empty server.calls
+    end
+  end
+
 end

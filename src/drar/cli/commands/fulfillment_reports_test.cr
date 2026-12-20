@@ -55,7 +55,7 @@ class CLICommandsFulfillmentReportsTest < Minitest::Test
     with_server do |server|
       run_cli(["fulfillment-reports", "list"], api_env(server))
 
-      assert_equal "page=1&per_page=25", server.calls.last.query
+      assert_equal "page=1&per_page=30", server.calls.last.query
     end
   end
 

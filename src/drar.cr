@@ -12,7 +12,11 @@ module Drar
   # `DRAR_API_URL` says otherwise.
   DEFAULT_API_URL = "https://api.drukarmy.org.ua"
 
+  # The DrukArmy web app. `--web` opens a list here unless `DRAR_WEB_URL` says
+  # otherwise.
+  DEFAULT_WEB_URL = "https://app.drukarmy.org.ua"
+
   # The scopes `auth login` asks for unless `--scope` or `DRAR_SCOPE` says
   # otherwise. `read:printers` is what `printers list` needs.
-  DEFAULT_SCOPE = "user read:requests read:printers"
+  DEFAULT_SCOPE = "user read:requests read:printers manage:printers"
 end

@@ -21,6 +21,9 @@ module Drar
       STRING = ""
       TIME   = DIM
       BOOL   = "\e[33m"
+      GREEN  = "\e[32m"
+      YELLOW = "\e[33m"
+      RED    = "\e[31m"
 
       property color_mode : String = "auto"
       property env : Hash(String, String) = ENV.to_h
@@ -126,6 +129,14 @@ module Drar
       # timestamps dim, booleans yellow and strings plain.
       def style_cell(name : String, value : String) : String
         return value if value.empty?
+
+        if name.downcase == "status"
+          case value.downcase
+          when "working"  then return wrap(GREEN, value)
+          when "updating" then return wrap(YELLOW, value)
+          when "broken"   then return wrap(RED, value)
+          end
+        end
 
         case value_kind(name, value)
         when :id   then wrap(ACCENT, value)

@@ -31,6 +31,20 @@ module Drar
         on parser, Flag.new(spelling, description)
       end
 
+      # Declares *short* and *long* as one flag, held under *name* (the long
+      # spelling's name by default), so `-S` and `--search` read the same value.
+      def on(
+        parser : OptionParser,
+        short : String,
+        long : String,
+        description : String,
+        name : String? = nil,
+      ) : Nil
+        flag_name = name || long.lchop("--").split(/[= ]/).first
+        @declared << flag_name
+        parser.on(short, long, description) { |value| self[flag_name] = value }
+      end
+
       # Records what *name* was passed as.
       def []=(name : String, value : String) : String
         @declared << name

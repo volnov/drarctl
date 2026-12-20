@@ -12,11 +12,15 @@ module Drar
     # beats its variable.
     class Options
       ENV_API_URL   = "DRAR_API_URL"
+      ENV_WEB_URL   = "DRAR_WEB_URL"
       ENV_CLIENT_ID = "DRAR_CLIENT_ID"
       ENV_SCOPE     = "DRAR_SCOPE"
       ENV_FORMAT    = "DRAR_FORMAT"
       # The base URL, from `--api-url` or `DRAR_API_URL`.
       getter api_url : String
+
+      # The web app base URL `--web` opens, from `DRAR_WEB_URL` or the public one.
+      getter web_url : String
 
       # The public OAuth client id, from `--client-id` or `DRAR_CLIENT_ID`.
       getter client_id : String?
@@ -73,6 +77,7 @@ module Drar
         @verbose = false
         @insecure = false
         @api_url = @env[ENV_API_URL]?.presence || DEFAULT_API_URL
+        @web_url = (@env[ENV_WEB_URL]?.presence || DEFAULT_WEB_URL).rstrip("/")
         @client_id = @env[ENV_CLIENT_ID]?.presence
         @scope = @env[ENV_SCOPE]?.presence || DEFAULT_SCOPE
         @format = @env[ENV_FORMAT]?.presence || Formatter::DEFAULT
@@ -113,7 +118,10 @@ module Drar
       # The parser for this invocation: *command*'s own flags, then the global
       # ones.
       def parser(command : Command? = nil, banner : String? = nil) : OptionParser
-        OptionParser.new do |parser|
+        # A flag with an optional value, such as `--archived [BOOL]`, reads it
+        # only when it is attached (`--archived=false`), never from the next
+        # word: the next word may be another flag or a command argument.
+        OptionParser.new(gnu_optional_args: true) do |parser|
           parser.banner = banner if banner
           command.try &.setup(parser, @flags)
 

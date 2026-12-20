@@ -1,4 +1,4 @@
-require "../../command"
+require "../../list_command"
 
 module Drar
   module CLI
@@ -6,29 +6,56 @@ module Drar
     #
     # `GET /api/user_printers` answers with every printer in one array, so there
     # is no page to ask for; `--page` and `--per-page` would be a lie.
-    class PrintersList < Command
+    class PrintersList < ListCommand
       getter resource : String = "printers"
       getter action : String = "list"
       getter summary : String = "List the printers registered on the account"
 
+      def web_path(options : Options) : String
+        "/profile/equipment/printers"
+      end
+
       # What the API calls each printer type, by its number.
       TYPES = {"0" => "FDM", "1" => "SLA"}
 
-      def run(options : Options, output : IO) : Int32
+      def validate(options : Options) : Nil
+      end
+
+      def setup(parser : OptionParser, flags : Flags) : Nil
+        setup_output parser, flags
+        flags.on parser, "--status=STATUS", "Filter by status (working, updating, broken, maintenance)"
+        flags.on parser, "--type=TYPE", "Filter by printer type (FDM or SLA)"
+        flags.on parser, "--manufacturer=NAME", "Filter by manufacturer name"
+        flags.on parser, "--limit=N", "Number of records to show"
+      end
+
+      def records_for(options : Options) : Array(Record)
         records = options.client.printers.map do |json|
+          size = [Fields.value(json, "x_size"), Fields.value(json, "y_size"), Fields.value(json, "z_size")].compact
           Record{
             "id"         => Fields.value(json, "id"),
             "name"       => name(json),
-            "model"      => Fields.value(json, "printer_model", "name"),
+            "model"      => Fields.value(json, "printer_model", "name") || "Other",
+            "manufacturer" => Fields.value(json, "printer_manufacturer", "name"),
             "type"       => printer_type(json),
+            "size"       => size.empty? ? nil : size.join("x"),
             "status"     => Fields.value(json, "status"),
-            "moderation" => Fields.value(json, "moderation_state"),
           }
         end
-
-        options.formatter.list output, records
-
-        EXIT_SUCCESS
+        if status = (options.flags.set?("status") ? options.flags["status"] : nil)
+          records = records.select { |r| r["status"]?.to_s.downcase == status.downcase }
+        end
+        if ptype = (options.flags.set?("type") ? options.flags["type"] : nil)
+          records = records.select { |r| r["type"]?.to_s.downcase == ptype.downcase }
+        end
+        if mname = (options.flags.set?("manufacturer") ? options.flags["manufacturer"] : nil)
+          records = records.select { |r| r["manufacturer"]?.to_s.downcase == mname.downcase }
+        end
+        limit_str = options.flags.set?("limit") ? options.flags["limit"] : nil
+        if limit = limit_str.try(&.to_i?)
+          records = records.first(limit)
+        end
+        records
       end
 
       # The label the account gave the printer, or its catalog name.

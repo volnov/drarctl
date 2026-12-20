@@ -9,6 +9,9 @@ require "./session"
 require "./version"
 
 module Drar
+  # The page size a list reads unless a flag or a caller names one.
+  DEFAULT_PAGE_SIZE = 30
+
   # The answer to `POST /api/oauth/device/code`.
   struct DeviceCode
     getter device_code : String
@@ -122,7 +125,7 @@ module Drar
 
     # Reads either the Grape envelope (`results`/`total_count`/`total_pages`)
     # or a defensively handled `data`/`meta` shape.
-    def self.parse(body : String, page : Int32 = 1, per_page : Int32 = 25) : Page
+    def self.parse(body : String, page : Int32 = 1, per_page : Int32 = DEFAULT_PAGE_SIZE) : Page
       json = JSON.parse(body)
       per_page = 1 if per_page <= 0
 
@@ -194,6 +197,7 @@ module Drar
     ME_PATH                   = "/api/oauth/me"
     REQUESTS_PATH             = "/api/requests"
     USER_PRINTERS_PATH        = "/api/user_printers"
+    PRINTER_MANUFACTURERS_PATH = "/api/printers/manufacturers"
     FULFILLMENT_REQUESTS_PATH = "/api/fulfillment_requests"
     FULFILLMENT_REPORTS_PATH  = "/api/fulfillment_reports"
 
@@ -350,8 +354,134 @@ module Drar
       raise Error.new("the API returned no printer list")
     end
 
-    def requests(page : Int32 = 1, per_page : Int32 = 25) : Page
-      list(REQUESTS_PATH, page, per_page)
+    # `GET /api/requests`: one page of the request pool. *filters* are sent as
+    # query parameters beside `page` and `per_page`, under the API's own names.
+    def requests(
+      page : Int32 = 1,
+      per_page : Int32 = DEFAULT_PAGE_SIZE,
+      filters : Hash(String, String) = {} of String => String,
+    ) : Page
+      list(REQUESTS_PATH, page, per_page, filters)
+    end
+
+    # `POST /api/user_printers`: adds a printer to the account.
+    def create_printer(fields : Hash(String, _) = {} of String => String?) : JSON::Any
+      json = printer_payload(fields)
+      response = auth_request("POST", USER_PRINTERS_PATH, json: json)
+      JSON.parse(response.body)
+    end
+
+    def create_printer(**fields) : JSON::Any
+      create_printer(fields.transform_keys(&.to_s).transform_values { |v| v })
+    end
+
+    # `PUT /api/user_printers/:id`: updates a printer, sending only the given fields.
+    def update_printer(id : String | Int32, fields : Hash(String, _) = {} of String => String?) : JSON::Any
+      json = printer_payload(fields)
+      response = auth_request("PUT", "#{USER_PRINTERS_PATH}/#{URI.encode_path_segment(id.to_s)}", json: json)
+      JSON.parse(response.body)
+    end
+
+    def update_printer(id : String | Int32, **fields) : JSON::Any
+      update_printer(id, fields.transform_keys(&.to_s).transform_values { |v| v })
+    end
+
+    # `PUT /api/user_printers/status/:id`: changes a printer's status.
+    def printer_status(id : String | Int32, status : String) : JSON::Any
+      body = {"status" => status}.to_json
+      response = auth_request("PUT", "#{USER_PRINTERS_PATH}/status/#{URI.encode_path_segment(id.to_s)}", json: body)
+      JSON.parse(response.body)
+    end
+
+    def add_printer(*args, **kwargs)
+      create_printer(*args, **kwargs)
+    end
+    def new_printer(*args, **kwargs)
+      create_printer(*args, **kwargs)
+    end
+    def create_user_printer(*args, **kwargs)
+      create_printer(*args, **kwargs)
+    end
+    def add_user_printer(*args, **kwargs)
+      create_printer(*args, **kwargs)
+    end
+    def edit_printer(*args, **kwargs)
+      update_printer(*args, **kwargs)
+    end
+    def update_user_printer(*args, **kwargs)
+      update_printer(*args, **kwargs)
+    end
+    def status_printer(*args, **kwargs)
+      printer_status(*args, **kwargs)
+    end
+    def change_printer_status(*args, **kwargs)
+      printer_status(*args, **kwargs)
+    end
+    def set_printer_status(*args, **kwargs)
+      printer_status(*args, **kwargs)
+    end
+    def update_printer_status(*args, **kwargs)
+      printer_status(*args, **kwargs)
+    end
+
+    # `DELETE /api/user_printers/:id`: removes a printer.
+    def delete_printer(id : String | Int32) : JSON::Any
+      response = auth_request("DELETE", "#{USER_PRINTERS_PATH}/#{URI.encode_path_segment(id.to_s)}")
+      JSON.parse(response.body)
+    rescue JSON::ParseException
+      JSON.parse(%({"success":true}))
+    end
+
+    # `GET /api/printers/manufacturers`: the printer manufacturers catalog.
+    def printer_manufacturers : Array(JSON::Any)
+      body = auth_request("GET", PRINTER_MANUFACTURERS_PATH).body
+      manufacturers = JSON.parse(body).as_a?
+
+      manufacturers || raise Error.new("the API returned no manufacturer list")
+    rescue JSON::ParseException
+      raise Error.new("the API returned no manufacturer list")
+    end
+
+    def printer_models(manufacturer_id : String | Int32) : Array(JSON::Any)
+      body = auth_request("GET", "#{PRINTER_MANUFACTURERS_PATH}/#{URI.encode_path_segment(manufacturer_id.to_s)}/models").body
+      models = JSON.parse(body).as_a?
+
+      models || raise Error.new("the API returned no model list")
+    rescue JSON::ParseException
+      raise Error.new("the API returned no model list")
+    end
+
+    private def printer_payload(fields : Hash(String, _)) : String
+      hash = {} of String => JSON::Any
+      fields.each do |key, value|
+        next if value.nil?
+        json_value = case value
+                     when Nil
+                       nil
+                     when Int32
+                       JSON::Any.new(value)
+                     when Int64
+                       JSON::Any.new(value)
+                     when Float64
+                       JSON::Any.new(value)
+                     when Bool
+                       JSON::Any.new(value)
+                     when String
+                       if key.ends_with?("_id") || key.ends_with?("_size")
+                         if parsed = value.to_i64?
+                           JSON::Any.new(parsed)
+                         else
+                           JSON::Any.new(value)
+                         end
+                       else
+                         JSON::Any.new(value)
+                       end
+                     else
+                       JSON::Any.new(value.to_s)
+                     end
+        hash[key.to_s] = json_value if json_value
+      end
+      hash.to_json
     end
 
     def request(id : String | Int32) : JSON::Any
@@ -364,16 +494,28 @@ module Drar
       list("#{REQUESTS_PATH}/#{URI.encode_path_segment(id.to_s)}/print_specs", page, per_page)
     end
 
-    def fulfillment_requests(page : Int32 = 1, per_page : Int32 = 25) : Page
-      list(FULFILLMENT_REQUESTS_PATH, page, per_page)
+    # `GET /api/fulfillment_requests`: one page of the account's fulfillment
+    # requests, with the API's filters beside the page.
+    def fulfillment_requests(
+      page : Int32 = 1,
+      per_page : Int32 = DEFAULT_PAGE_SIZE,
+      filters : Hash(String, String) = {} of String => String,
+    ) : Page
+      list(FULFILLMENT_REQUESTS_PATH, page, per_page, filters)
     end
 
     def fulfillment_request(id : String | Int32) : JSON::Any
       JSON.parse(auth_request("GET", "#{FULFILLMENT_REQUESTS_PATH}/#{URI.encode_path_segment(id.to_s)}").body)
     end
 
-    def fulfillment_reports(page : Int32 = 1, per_page : Int32 = 25) : Page
-      list(FULFILLMENT_REPORTS_PATH, page, per_page)
+    # `GET /api/fulfillment_reports`: one page of the account's fulfillment
+    # reports, with the API's filters beside the page.
+    def fulfillment_reports(
+      page : Int32 = 1,
+      per_page : Int32 = DEFAULT_PAGE_SIZE,
+      filters : Hash(String, String) = {} of String => String,
+    ) : Page
+      list(FULFILLMENT_REPORTS_PATH, page, per_page, filters)
     end
 
     def fulfillment_report(id : String | Int32) : JSON::Any
@@ -424,12 +566,21 @@ module Drar
       refresh! if @session.expired? && @session.refreshable?
     end
 
-    private def list(path : String, page : Int32, per_page : Int32) : Page
-      response = auth_request(
-        "GET",
-        path,
-        params: {"page" => page.to_s, "per_page" => per_page.to_s},
-      )
+    private def list(
+      path : String,
+      page : Int32,
+      per_page : Int32,
+      filters : Hash(String, String) = {} of String => String,
+    ) : Page
+      params = {"page" => page.to_s, "per_page" => per_page.to_s}
+      filters.each do |name, value|
+        # The page arguments are the caller's, never a filter's.
+        next if name == "page" || name == "per_page"
+
+        params[name] = value
+      end
+
+      response = auth_request("GET", path, params: params)
       Page.parse(response.body, page, per_page)
     end
 

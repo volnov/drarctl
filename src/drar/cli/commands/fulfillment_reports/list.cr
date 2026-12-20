@@ -1,25 +1,45 @@
 require "option_parser"
 
-require "../../command"
+require "../../list_command"
 
 module Drar
   module CLI
     # Lists the account's fulfillment reports one page at a time.
-    class FulfillmentReportsList < Command
+    class FulfillmentReportsList < ListCommand
       getter resource : String = "fulfillment-reports"
       getter action : String = "list"
       getter summary : String = "List the account's fulfillment reports"
 
-      def setup(parser : OptionParser, flags : Flags) : Nil
-        flags.on parser, "--page=N", "Page to read (default 1)"
-        flags.on parser, "--per-page=N", "Records per page (default 25)"
+      def web_path(options : Options) : String
+        "/my-tasks/fulfillment-reports"
       end
 
-      def run(options : Options, output : IO) : Int32
-        formatter = options.formatter
-        page = options.client.fulfillment_reports(page_number(options), page_size(options))
+      # `FulfillmentReportSearch` inherits a maximum of 100 per page.
+      def max_limit : Int32?
+        100
+      end
 
-        records = page.records.map do |json|
+      def validate(options : Options) : Nil
+        page_number(options)
+        page_size(options)
+        filters(options)
+      end
+
+      def setup(parser : OptionParser, flags : Flags) : Nil
+        setup_pagination parser, flags
+        setup_output parser, flags
+
+        flags.on parser, "--query=TEXT", "Search query (TTN)"
+        flags.on parser, "-S TEXT", "--search=TEXT", "Alias for --query", name: "search"
+        flags.on parser, "--sort=SORT", "Sort order the API understands (default id asc)"
+        flags.on parser, "--day-start=DATE", "Start date, YYYY-MM-DD"
+        flags.on parser, "--day-finish=DATE", "End date, YYYY-MM-DD"
+      end
+
+      def records_for(options : Options) : Array(Record)
+        page = options.client.fulfillment_reports(page_number(options), page_size(options), filters(options))
+
+        page.records.map do |json|
           Record{
             "id"              => Fields.value(json, "id"),
             "request"         => Fields.value(json, "request", "id"),
@@ -29,10 +49,23 @@ module Drar
             "created_at"      => Fields.value(json, "created_at"),
           }
         end
+      end
 
-        formatter.list output, records
+      # The API parameters the flags name, in a stable order.
+      private def filters(options : Options) : Hash(String, String)
+        filters = Hash(String, String).new
 
-        EXIT_SUCCESS
+        add filters, "query", aliased(options, "query", "search")
+        add filters, "sort", text(options, "sort")
+        add filters, "day_start", date(options, "day-start")
+        # The endpoint declares `day_finish`, but its date-range helper reads
+        # `day_end` (the name the API's own specs pass). Send both so the
+        # filter keeps working whichever name the API settles on.
+        finish = date(options, "day-finish")
+        add filters, "day_end", finish
+        add filters, "day_finish", finish
+
+        filters
       end
     end
 
