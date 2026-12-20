@@ -99,11 +99,12 @@ class CLITest < Minitest::Test
     assert_includes output, "  version:"
     assert_includes output, "HELP TOPICS"
     assert_includes output, "  exit-codes:"
-    assert_includes output, "GENERAL OPTIONS"
+    assert_heading output, "GLOBAL OPTIONS"
+    refute_includes output, "GENERAL OPTIONS"
     assert_includes output, "LEARN MORE"
   end
 
-  def test_the_program_help_lists_the_general_options
+  def test_the_program_help_lists_the_global_options
     _code, output, _error = run_cli(["--help"], no_env)
 
     assert_includes output, "--api-url=URL"
@@ -203,7 +204,8 @@ class CLITest < Minitest::Test
     assert_includes output, "USAGE\n  drarctl requests <command> [flags]"
     assert_includes output, "  list:"
     assert_includes output, "  get:"
-    assert_includes output, "INHERITED FLAGS"
+    assert_heading output, "GLOBAL OPTIONS"
+    refute_includes output, "INHERITED FLAGS"
     assert_includes output, "LEARN MORE"
     refute_includes output, "Sign in with the OAuth device flow"
   end
@@ -225,6 +227,114 @@ class CLITest < Minitest::Test
     assert_includes output, "--page=N"
     assert_includes output, "--per-page=N"
     assert_includes output, "--api-url=URL"
+  end
+
+  def test_the_action_help_has_a_command_section_and_a_global_section
+    code, output, error = run_cli(["requests", "list", "--help"], no_env)
+
+    assert_equal 0, code
+    assert_empty error
+    assert_heading output, "REQUESTS LIST OPTIONS"
+    assert_heading output, "GLOBAL OPTIONS"
+    assert flag_line_index(output, "REQUESTS LIST OPTIONS") < flag_line_index(output, "GLOBAL OPTIONS")
+  end
+
+  def test_the_action_help_groups_each_flag_under_its_heading
+    _code, output, _error = run_cli(["requests", "list", "--help"], no_env)
+    command_heading = flag_line_index(output, "REQUESTS LIST OPTIONS")
+    global_heading = flag_line_index(output, "GLOBAL OPTIONS")
+
+    command_flags.each do |flag|
+      position = flag_line_index(output, flag)
+
+      assert position > command_heading, "#{flag} should come after REQUESTS LIST OPTIONS"
+      assert position < global_heading, "#{flag} should come before GLOBAL OPTIONS"
+    end
+
+    global_flags.each do |flag|
+      assert flag_line_index(output, flag) > global_heading, "#{flag} should come after GLOBAL OPTIONS"
+    end
+  end
+
+  def test_the_action_help_lists_each_command_flag_once
+    _code, output, _error = run_cli(["requests", "list", "--help"], no_env)
+
+    command_flags.each do |flag|
+      assert_equal 1, flag_lines(output, flag).size, "#{flag} should be listed exactly once:\n#{output}"
+    end
+
+    assert flag_line_index(output, command_flags.last) < flag_line_index(output, "GLOBAL OPTIONS")
+  end
+
+  def test_the_action_help_lists_each_global_flag_once
+    _code, output, _error = run_cli(["requests", "list", "--help"], no_env)
+
+    global_flags.each do |flag|
+      assert_equal 1, flag_lines(output, flag).size, "#{flag} should be listed exactly once:\n#{output}"
+    end
+  end
+
+  def test_an_action_without_its_own_flags_has_only_the_global_options
+    code, output, error = run_cli(["requests", "get", "--help"], no_env)
+
+    assert_equal 0, code
+    assert_empty error
+    assert_heading output, "GLOBAL OPTIONS"
+    refute_includes output, "REQUESTS GET OPTIONS"
+  end
+
+  def test_the_action_help_keeps_the_command_flags_in_order
+    _code, output, _error = run_cli(["requests", "list", "--help"], no_env)
+    positions = command_flags.map { |flag| flag_line_index(output, flag) }
+
+    assert_equal positions.sort, positions, "the command flags should keep their order"
+  end
+
+  def test_the_action_help_keeps_the_global_flags_in_order
+    _code, output, _error = run_cli(["requests", "list", "--help"], no_env)
+    positions = global_flags.map { |flag| flag_line_index(output, flag) }
+
+    assert_equal positions.sort, positions, "the global flags should keep their order"
+  end
+
+  def test_the_action_help_lines_up_every_option_description
+    _code, output, _error = run_cli(["requests", "list", "--help"], no_env)
+    columns = (command_flags + global_flags).map { |flag| description_column(output, flag) }
+
+    assert_equal 1, columns.uniq.size, "every option description should start at one column, got #{columns.uniq}"
+    assert_equal columns.first, indentation(output, "Products the user has")
+  end
+
+  def test_every_help_width_renders
+    program_code, program_output, program_error = run_cli(["help"], no_env)
+    resource_code, resource_output, resource_error = run_cli(["help", "requests"], no_env)
+    action_code, action_output, action_error = run_cli(["requests", "list", "--help"], no_env)
+
+    assert_equal 0, program_code
+    assert_empty program_error
+    assert_includes program_output, "USAGE"
+    assert_includes program_output, "COMMANDS"
+    assert_includes program_output, "LEARN MORE"
+
+    assert_equal 0, resource_code
+    assert_empty resource_error
+    assert_includes resource_output, "USAGE"
+    assert_includes resource_output, "COMMANDS"
+    assert_includes resource_output, "LEARN MORE"
+
+    assert_equal 0, action_code
+    assert_empty action_error
+    assert_includes action_output, "Usage: drarctl requests list [flags]"
+    assert_includes action_output, "List the requests available to the account"
+  end
+
+  def test_a_hyphenated_resource_names_its_command_section
+    code, output, error = run_cli(["fulfillment-requests", "list", "--help"], no_env)
+
+    assert_equal 0, code
+    assert_empty error
+    assert_heading output, "FULFILLMENT-REQUESTS LIST OPTIONS"
+    assert_heading output, "GLOBAL OPTIONS"
   end
 
   def test_the_action_help_says_how_many_arguments_the_command_takes
@@ -413,5 +523,92 @@ class CLITest < Minitest::Test
     assert_match "unknown resource", error.to_s
     assert_includes error.to_s, "(exit 2)"
     assert_equal "drarctl version #{Drar.version_string}\n", output.to_s
+  end
+
+  private def command_flags : Array(String)
+    [
+      "--page=N",
+      "--limit=N",
+      "--per-page=N",
+      "--web",
+      "--query=TEXT",
+      "--search=TEXT",
+      "--type=TYPE",
+      "--request-scope=SCOPE",
+      "--sort=SORT",
+      "--difficulty=LIST",
+      "--category=LIST",
+      "--filament-type=LIST",
+      "--printer-type=LIST",
+      "--nozzle-diameter=LIST",
+      "--product-color=LIST",
+      "--region=LIST",
+      "--owned-request=ID",
+      "--special [=BOOL]",
+      "--special-for-user [=BOOL]",
+      "--quality-control [=BOOL]",
+      "--quality-check-passed [=BOOL]",
+      "--post-processing-enabled [=BOOL]",
+      "--min-product-size=MM",
+      "--max-product-size=MM",
+    ]
+  end
+
+  private def global_flags : Array(String)
+    [
+      "--api-url=URL",
+      "--client-id=UUID",
+      "--scope=SCOPES",
+      "--format=FORMAT",
+      "--color",
+      "--no-color",
+      "--verbose",
+      "--insecure",
+      "-h, --help",
+      "--version",
+    ]
+  end
+
+  # Asserts *heading* is a line of its own, exactly as written.
+  private def assert_heading(output : String, heading : String) : Nil
+    assert output.lines.includes?(heading), "expected the heading #{heading.inspect} on its own line:\n#{output}"
+  end
+
+  # Every line that names *flag*.
+  private def flag_lines(output : String, flag : String) : Array(String)
+    output.lines.select(&.includes?(flag))
+  end
+
+  # The index of *flag*'s one line in the help output.
+  private def flag_line_index(output : String, flag : String) : Int32
+    lines = flag_lines(output, flag)
+
+    assert_equal 1, lines.size, "expected #{flag.inspect} on exactly one line, found #{lines.size}:\n#{output}"
+    output.lines.index(lines.first) || flunk("#{flag.inspect} is missing from the help output:\n#{output}")
+  end
+
+  # The column where *flag*'s description starts: after the flag on its line,
+  # or the indentation of the next line when the description wrapped.
+  private def description_column(output : String, flag : String) : Int32
+    lines = output.lines
+    index = flag_line_index(output, flag)
+    line = lines[index]
+    flag_end = (line.index(flag) || flunk("no help line names #{flag.inspect}:\n#{output}")) + flag.size
+    rest = line[flag_end..]
+    offset = rest.size - rest.lstrip.size
+
+    if offset < rest.size
+      flag_end + offset
+    else
+      continuation = lines[index + 1]? || flunk("no description follows #{flag.inspect}:\n#{output}")
+      continuation.size - continuation.lstrip.size
+    end
+  end
+
+  # How far *text* is indented on its line.
+  private def indentation(output : String, text : String) : Int32
+    line = output.lines.find(&.includes?(text)) ||
+           flunk("no help line contains #{text.inspect}:\n#{output}")
+    line.size - line.lstrip.size
   end
 end

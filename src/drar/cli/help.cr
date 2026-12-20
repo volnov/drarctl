@@ -55,8 +55,8 @@ module Drar
         lines io, TOPICS.map { |topic| {"#{topic[:name]}:", topic[:summary]} }
 
         io.puts
-        io.puts "GENERAL OPTIONS"
-        io.puts Options.new(@env).parser
+        io.puts "GLOBAL OPTIONS"
+        io.puts Options.new(@env).global_parser
 
         io.puts
         io.puts "LEARN MORE"
@@ -95,18 +95,32 @@ module Drar
         end
 
         io.puts
-        io.puts "INHERITED FLAGS"
-        io.puts Options.new(@env).parser
+        io.puts "GLOBAL OPTIONS"
+        io.puts Options.new(@env).global_parser
 
         io.puts
         io.puts "LEARN MORE"
         io.puts "  Use `drarctl <command> <subcommand> --help` for more information about a command."
       end
 
-      # Writes *command*'s summary and the flags it takes.
+      # Writes *command*'s summary and the flags it takes: its own first, then
+      # the global ones.
       def action(io : IO, command : Command) : Nil
-        banner = "Usage: drarctl #{command.resource} #{command.action}#{arguments(command.arity)} [flags]\n\n#{command.summary}\n\nFlags:"
-        io.puts Options.new(@env).parser(command, banner)
+        io.puts "Usage: drarctl #{command.resource} #{command.action}#{arguments(command.arity)} [flags]"
+        io.puts
+        io.puts command.summary
+
+        options = Options.new(@env)
+        own = options.command_parser(command).to_s
+        unless own.empty?
+          io.puts
+          io.puts "#{command.resource.upcase} #{command.action.upcase} OPTIONS"
+          io.puts own
+        end
+
+        io.puts
+        io.puts "GLOBAL OPTIONS"
+        io.puts options.global_parser
       end
 
       # What the usage line says about the arguments.

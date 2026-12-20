@@ -117,48 +117,68 @@ module Drar
 
       # The parser for this invocation: *command*'s own flags, then the global
       # ones.
-      def parser(command : Command? = nil, banner : String? = nil) : OptionParser
+      def parser(command : Command? = nil) : OptionParser
+        build_parser do |parser|
+          command.try &.setup(parser, @flags)
+          setup_global(parser)
+        end
+      end
+
+      # The parser that declares only the global flags, for the help sections.
+      def global_parser : OptionParser
+        build_parser { |parser| setup_global(parser) }
+      end
+
+      # The parser that declares only *command*'s own flags, for the help
+      # sections.
+      def command_parser(command : Command) : OptionParser
+        build_parser { |parser| command.setup(parser, @flags) }
+      end
+
+      private def build_parser(&) : OptionParser
         # A flag with an optional value, such as `--archived [BOOL]`, reads it
         # only when it is attached (`--archived=false`), never from the next
         # word: the next word may be another flag or a command argument.
         OptionParser.new(gnu_optional_args: true) do |parser|
-          parser.banner = banner if banner
-          command.try &.setup(parser, @flags)
-
-          parser.on("--api-url=URL", "API base URL (#{ENV_API_URL})") do |value|
-            @api_url = value.presence || DEFAULT_API_URL
-          end
-          parser.on("--client-id=UUID", "OAuth client id (#{ENV_CLIENT_ID})") do |value|
-            @client_id = value.presence
-          end
-          parser.on("--scope=SCOPES", "Scopes auth login asks for (#{ENV_SCOPE})") do |value|
-            @scope = value.presence || DEFAULT_SCOPE
-          end
-          parser.on("--format=FORMAT", "Render the records as #{Formatter.names.join(", ")} (#{ENV_FORMAT})") do |value|
-            @format = value
-          end
-          parser.on("--color", "Colorize text output (default on a terminal)") do
-            @color = true
-          end
-          parser.on("--no-color", "Do not colorize text output") do
-            @color = false
-          end
-          parser.on("--verbose", "Trace each request and response, including credentials, to stderr") do
-            @verbose = true
-          end
-          parser.on("--insecure", "Skip TLS certificate verification (local development only)") do
-            @insecure = true
-          end
-          parser.on("-h", "--help", "Show help for the program, a resource, or one action") do
-            @help = true
-          end
-          parser.on("--version", "Print the version, and what it was built from") do
-            @version = true
-          end
+          yield parser
 
           parser.invalid_option { |flag| raise UsageError.new("unknown flag #{flag}") }
           parser.missing_option { |flag| raise UsageError.new("#{flag} needs a value") }
           parser.unknown_args { |args, after_dash| @args = args + after_dash }
+        end
+      end
+
+      # Declares the flags every command shares.
+      private def setup_global(parser : OptionParser) : Nil
+        parser.on("--api-url=URL", "API base URL (#{ENV_API_URL})") do |value|
+          @api_url = value.presence || DEFAULT_API_URL
+        end
+        parser.on("--client-id=UUID", "OAuth client id (#{ENV_CLIENT_ID})") do |value|
+          @client_id = value.presence
+        end
+        parser.on("--scope=SCOPES", "Scopes auth login asks for (#{ENV_SCOPE})") do |value|
+          @scope = value.presence || DEFAULT_SCOPE
+        end
+        parser.on("--format=FORMAT", "Render the records as #{Formatter.names.join(", ")} (#{ENV_FORMAT})") do |value|
+          @format = value
+        end
+        parser.on("--color", "Colorize text output (default on a terminal)") do
+          @color = true
+        end
+        parser.on("--no-color", "Do not colorize text output") do
+          @color = false
+        end
+        parser.on("--verbose", "Trace each request and response, including credentials, to stderr") do
+          @verbose = true
+        end
+        parser.on("--insecure", "Skip TLS certificate verification (local development only)") do
+          @insecure = true
+        end
+        parser.on("-h", "--help", "Show help for the program, a resource, or one action") do
+          @help = true
+        end
+        parser.on("--version", "Print the version, and what it was built from") do
+          @version = true
         end
       end
 

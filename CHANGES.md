@@ -149,5 +149,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   for now.
 - Multi-line cells keep text columns aligned, and a newline in a markdown cell
   is written as `<br>`.
+- Help groups flags instead of mixing them: an action's own flags are listed
+  under `<RESOURCE> <ACTION> OPTIONS` and the shared ones under
+  `GLOBAL OPTIONS`, and the program and resource help use `GLOBAL OPTIONS`
+  too. Flag order, wording and alignment are unchanged within each group.
 
 [Unreleased]: https://github.com/volnov/drarctl
