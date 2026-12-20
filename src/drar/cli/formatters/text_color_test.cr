@@ -110,14 +110,15 @@ class CLITextFormatterColorTest < Minitest::Test
     output = list_output(mode: "auto")
 
     refute_includes output, "\e["
-    assert_includes output, "ID  TYPE   STATE      QUANTITY  PRODUCT     CREATED_AT"
+    assert_includes output, "ID  TYPE   STATE      QUANTITY  PRODUCT"
   end
 
   def test_a_styled_list_uses_ansi_headers_and_semantic_cells
     expected = [
       "#{BOLD}#{UNDER}ID#{RESET}  #{BOLD}#{UNDER}TYPE#{RESET}   #{BOLD}#{UNDER}STATE#{RESET}      #{BOLD}#{UNDER}QUANTITY#{RESET}  #{BOLD}#{UNDER}PRODUCT#{RESET}     #{BOLD}#{UNDER}CREATED_AT#{RESET}",
-      "#{ACCENT}1#{RESET}   print  confirmed  10        Tourniquet  #{TIME}2026-11-30T10:00:00Z#{RESET}",
-      "#{ACCENT}2#{RESET}   print  reserved   5         Patch       #{TIME}2026-11-30T11:00:00Z#{RESET}",
+      "--  -----  ---------  --------  ----------  --------------------",
+      "#{ACCENT}1#{RESET}   print  confirmed        10  Tourniquet  #{TIME}2026-11-30T10:00:00Z#{RESET}",
+      "#{ACCENT}2#{RESET}   print  reserved          5  Patch       #{TIME}2026-11-30T11:00:00Z#{RESET}",
     ].join("\n") + "\n"
 
     assert_equal expected, list_output
@@ -135,6 +136,7 @@ class CLITextFormatterColorTest < Minitest::Test
     ]
     expected = [
       "#{BOLD}#{UNDER}ID#{RESET}  #{BOLD}#{UNDER}ENABLED#{RESET}  #{BOLD}#{UNDER}ARCHIVED#{RESET}  #{BOLD}#{UNDER}REPORTED#{RESET}              #{BOLD}#{UNDER}LABEL#{RESET}",
+      "--  -------  --------  --------------------  ----------",
       "#{ACCENT}1#{RESET}   #{BOOL}true#{RESET}     #{BOOL}false#{RESET}     #{TIME}2026-11-30T10:00:00Z#{RESET}  still-true",
     ].join("\n") + "\n"
 
@@ -238,6 +240,24 @@ class CLITextFormatterColorTest < Minitest::Test
     expected = [
       single_line("id", "", 10),
       single_line("created_at", "", 10),
+    ].join("\n") + "\n"
+
+    assert_equal expected, io.to_s
+  end
+
+  def test_a_multiline_cell_styles_each_line_independently
+    record = Drar::CLI::Record{
+      "id"         => "1",
+      "created_at" => "2026-11-30T10:00:00Z\n2026-11-30T11:00:00Z",
+    }
+    io = IO::Memory.new
+    formatter("always").list io, [record]
+
+    expected = [
+      "#{BOLD}#{UNDER}ID#{RESET}  #{BOLD}#{UNDER}CREATED_AT#{RESET}",
+      "--  --------------------",
+      "#{ACCENT}1#{RESET}   #{TIME}2026-11-30T10:00:00Z#{RESET}",
+      "    #{TIME}2026-11-30T11:00:00Z#{RESET}",
     ].join("\n") + "\n"
 
     assert_equal expected, io.to_s

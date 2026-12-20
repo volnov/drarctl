@@ -57,22 +57,53 @@ module Drar
         column_names = columns(records)
         grid = rows(column_names, records)
         header = column_names.map(&.upcase)
+        numeric = column_names.map { |name| numeric?(name) }
         width = widths([header] + grid)
 
         color = color?(io)
 
         # Header row.
         styled_header = header.map_with_index do |value, index|
-          color ? ljust_visible("#{BOLD}#{UNDER}#{value}#{RESET}", width[index]) : value.ljust(width[index])
+          styled = color ? "#{BOLD}#{UNDER}#{value}#{RESET}" : value
+          align_visible(styled, width[index], numeric[index])
         end
         io.puts styled_header.join(GAP).rstrip
 
+        # A rule under the header, kept plain so it reads the same with or
+        # without color.
+        io.puts width.map { |size| "-" * size }.join(GAP).rstrip
+
         grid.each do |row|
-          styled_row = row.map_with_index do |value, index|
-            cell_value = color ? style_cell(column_names[index], value) : value
-            ljust_visible(cell_value, width[index])
+          cells = row.map_with_index do |value, index|
+            lines(value).map do |line|
+              color ? style_cell(column_names[index], line) : line
+            end
           end
-          io.puts styled_row.join(GAP).rstrip
+          print_row io, cells, width, numeric
+        end
+      end
+
+      # The lines of *value*, always at least one, so a plain cell is a row of
+      # one line.
+      private def lines(value : String) : Array(String)
+        value.empty? ? [""] : value.split('\n')
+      end
+
+      # Writes one record, which spans several lines when a cell does: every
+      # line is padded to the column widths, with the columns that have no
+      # line left blank.
+      private def print_row(
+        io : IO,
+        cells : Array(Array(String)),
+        width : Array(Int32),
+        numeric : Array(Bool),
+      ) : Nil
+        height = cells.max_of(&.size)
+        height.times do |index|
+          line = cells.map_with_index do |cell, column|
+            align_visible(cell[index]? || "", width[column], numeric[column])
+          end
+          io.puts line.join(GAP).rstrip
         end
       end
 

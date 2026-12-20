@@ -56,6 +56,83 @@ module Drar
         at(path.last, current) || scalar(current)
       end
 
+      # The scalar text at *path*: a string or number as itself, and nothing
+      # for a missing, blank or nested object/array value, so a table cell is
+      # never a dump of raw JSON.
+      def text_value(json : JSON::Any, *path : String) : String?
+        current = node(json, *path)
+        return unless current
+
+        text(current)
+      end
+
+      # The named top-level field as text, with a `*_at` epoch shown in
+      # RFC 3339. A nested value is left out rather than written as JSON.
+      def text_field(json : JSON::Any, name : String) : String?
+        current = node(json, name)
+        return unless current
+
+        at(name, current) || text(current)
+      end
+
+      # A scalar value as text, or `nil` for null, a blank string or a
+      # container.
+      def text(value : JSON::Any) : String?
+        text = case value.raw
+               when Nil     then nil
+               when String  then value.as_s
+               when Bool    then value.as_bool.to_s
+               when Int64   then value.as_i64.to_s
+               when Float64 then value.as_f.to_s
+               end
+        text.try(&.presence)
+      end
+
+      # The first non-blank scalar under *keys*, e.g. a localized name.
+      def localized(json : JSON::Any, *keys : String) : String?
+        keys.each do |key|
+          value = text_value(json, key)
+          return value if value
+        end
+        nil
+      end
+
+      # The readable product name of a product object: the Ukrainian name,
+      # then the plain and English ones.
+      def product_name(product : JSON::Any) : String?
+        localized(product, "name_uk", "name", "name_en")
+      end
+
+      # The readable variant of a product variant object: the SKU alone, or
+      # `SKU (display)` when its options, name or slug say more.
+      def variant(product_variant : JSON::Any) : String?
+        sku = localized(product_variant, "sku")
+        display = variant_options(product_variant) ||
+                  localized(product_variant, "name_uk", "name", "name_en") ||
+                  localized(product_variant, "slug") || sku
+        return unless display
+
+        sku && sku != display ? "#{sku} (#{display})" : display
+      end
+
+      # The `label: value` pairs of a variant's options, joined by commas.
+      private def variant_options(product_variant : JSON::Any) : String?
+        options = node(product_variant, "options").try(&.as_a?)
+        return unless options
+
+        pairs = options.compact_map { |option| variant_option(option) }
+        pairs.empty? ? nil : pairs.join(", ")
+      end
+
+      private def variant_option(option : JSON::Any) : String?
+        label = localized(option, "variant_uk", "variant", "variant_en")
+        value = localized(option, "value_uk", "value", "value_en")
+        return value if label.nil?
+        return label if value.nil?
+
+        "#{label}: #{value}"
+      end
+
       # One field as a formatter reads it.
       def field(value : JSON::Any) : Field
         field(nil, value)

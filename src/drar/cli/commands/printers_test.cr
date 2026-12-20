@@ -41,6 +41,7 @@ class CLICommandsPrintersTest < Minitest::Test
 
       expected = <<-TEXT
         ID  NAME         MODEL  TYPE  STATUS       MODERATION
+        --  -----------  -----  ----  -----------  ------------
         7   Workshop     MK4    FDM   working      not_required
         9   Elegoo Mars         SLA   maintenance  pending
         TEXT

@@ -168,7 +168,7 @@ class CLIColorTest < Minitest::Test
       assert_equal 0, code
       assert_empty error
       refute_includes output, "\e["
-      assert_includes output, "ID  TYPE   STATE"
+      assert_includes output, "ID  TYPE   QUANTITY"
     end
   end
 
@@ -182,7 +182,7 @@ class CLIColorTest < Minitest::Test
       assert_equal 0, code
       assert_empty error
       refute_includes output, "\e["
-      assert_includes output, "ID  TYPE   STATE"
+      assert_includes output, "ID  TYPE   QUANTITY"
     end
   end
 
@@ -210,7 +210,7 @@ class CLIColorTest < Minitest::Test
       assert_equal 0, code
       assert_empty error
       refute_includes output, "\e["
-      assert_includes output, "ID  TYPE   STATE"
+      assert_includes output, "ID  TYPE   QUANTITY"
     end
   end
 
@@ -221,7 +221,7 @@ class CLIColorTest < Minitest::Test
       assert_equal 0, code
       assert_empty error
       refute_includes output, "\e["
-      assert_includes output, "ID  TYPE   STATE      QUANTITY  PRODUCT     CREATED_AT"
+      assert_includes output, "ID  TYPE   QUANTITY  PRODUCT"
     end
   end
 
@@ -230,9 +230,10 @@ class CLIColorTest < Minitest::Test
       code, output, error = run_cli(["requests", "list", "--color"], api_env(server))
 
       expected = [
-        "#{BOLD}#{UNDER}ID#{RESET}  #{BOLD}#{UNDER}TYPE#{RESET}   #{BOLD}#{UNDER}STATE#{RESET}      #{BOLD}#{UNDER}QUANTITY#{RESET}  #{BOLD}#{UNDER}PRODUCT#{RESET}     #{BOLD}#{UNDER}CREATED_AT#{RESET}",
-        "#{ACCENT}1#{RESET}   print  confirmed  10        Tourniquet  #{TIME}2026-11-30T10:00:00Z#{RESET}",
-        "#{ACCENT}2#{RESET}   print  reserved   5         Patch       #{TIME}2026-11-30T11:00:00Z#{RESET}",
+        "#{BOLD}#{UNDER}ID#{RESET}  #{BOLD}#{UNDER}TYPE#{RESET}   #{BOLD}#{UNDER}QUANTITY#{RESET}  #{BOLD}#{UNDER}PRODUCT#{RESET}     #{BOLD}#{UNDER}PROGRESS#{RESET}  #{BOLD}#{UNDER}DEADLINE_DATE#{RESET}  #{BOLD}#{UNDER}REGION#{RESET}  #{BOLD}#{UNDER}COUNTRY#{RESET}  #{BOLD}#{UNDER}CREATED_AT#{RESET}",
+        "--  -----  --------  ----------  --------  -------------  ------  -------  --------------------",
+        "#{ACCENT}1#{RESET}   print        10  Tourniquet                                            #{TIME}2026-11-30T10:00:00Z#{RESET}",
+        "#{ACCENT}2#{RESET}   print         5  Patch                                                 #{TIME}2026-11-30T11:00:00Z#{RESET}",
       ].join("\n") + "\n"
 
       assert_equal 0, code
@@ -277,7 +278,7 @@ class CLIColorTest < Minitest::Test
       assert_equal 0, code
       assert_empty error
       refute_includes output, "\e["
-      assert_includes output, "ID  TYPE   STATE      QUANTITY  PRODUCT     CREATED_AT"
+      assert_includes output, "ID  TYPE   QUANTITY  PRODUCT"
     end
   end
 
@@ -357,7 +358,7 @@ class CLIColorTest < Minitest::Test
       assert_equal 0, code
       assert_empty error
       refute_includes output, "\e["
-      assert_includes output, "ID  TYPE   STATE      QUANTITY  PRODUCT     CREATED_AT"
+      assert_includes output, "ID  TYPE   QUANTITY  PRODUCT"
     end
   end
 
@@ -518,7 +519,7 @@ class CLIColorTest < Minitest::Test
       assert_equal 0, code
       assert_empty error
       refute_includes output, "\e["
-      assert_includes output, "| id  | type  | state"
+      assert_includes output, "| id  | type  | quantity"
     end
   end
 

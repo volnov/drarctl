@@ -70,4 +70,19 @@ class CLIJSONFormatterTest < Minitest::Test
 
     assert_equal "{}\n", io.to_s
   end
+
+  def test_a_newline_in_a_cell_stays_escaped_in_the_string
+    output = formatted([Drar::CLI::Record{"product" => "Tourniquet\nMEGA"}])
+
+    expected = <<-'JSON'
+      [
+        {
+          "product": "Tourniquet\nMEGA"
+        }
+      ]
+      JSON
+
+    assert_equal "#{expected}\n", output
+    assert_equal "Tourniquet\nMEGA", JSON.parse(output)[0]["product"].as_s
+  end
 end

@@ -53,11 +53,20 @@ module Drar
         records.map { |record| columns.map { |name| cell(record[name]?) } }
       end
 
-      # How wide each column of *rows* has to be for the cells to line up.
+      # How wide each column of *rows* has to be for the cells to line up,
+      # counting a multi-line cell by its widest line.
       def widths(rows : Array(Array(String))) : Array(Int32)
         return [] of Int32 if rows.empty?
 
-        Array.new(rows.first.size) { |index| rows.max_of { |row| visible_size(row[index]) } }
+        Array.new(rows.first.size) { |index| rows.max_of { |row| cell_width(row[index]) } }
+      end
+
+      # The widest visible line of a cell that may span lines.
+      def cell_width(value : String) : Int32
+        lines = value.split('\n')
+        return 0 if lines.empty?
+
+        lines.max_of { |line| visible_size(line) }
       end
 
       # The number of visible characters in *value*, with ANSI SGR escape
@@ -72,6 +81,39 @@ module Drar
         padding = width - visible_size(value)
         padding = 0 if padding < 0
         value + (" " * padding)
+      end
+
+      # Right-justifies *value* to *width* visible characters, padding with
+      # spaces on the left. ANSI escape sequences in *value* are not counted.
+      def rjust_visible(value : String, width : Int32) : String
+        padding = width - visible_size(value)
+        padding = 0 if padding < 0
+        (" " * padding) + value
+      end
+
+      # Pads *value* to *width*, on the left for a numeric column and on the
+      # right for every other one.
+      def align_visible(value : String, width : Int32, numeric : Bool) : String
+        numeric ? rjust_visible(value, width) : ljust_visible(value, width)
+      end
+
+      # The field-name tokens that make a column a count or an amount.
+      NUMERIC_TOKENS = %w[
+        quantity quantities reserved printed shipped count total amount price
+        cost weight
+      ]
+
+      # The field-name tokens that keep a column an identifier, even when it
+      # also reads as a number (`request_id`, `id`, `ttn`).
+      IDENTIFIER_TOKENS = %w[id request number ttn sku slug]
+
+      # Whether *name* is a numeric field, so its column is right-aligned: a
+      # quantity or an amount, and not an identifier.
+      def numeric?(name : String) : Bool
+        tokens = name.downcase.split(/[^a-z0-9]+/).reject(&.empty?)
+        return false if tokens.any? { |token| IDENTIFIER_TOKENS.includes?(token) }
+
+        tokens.any? { |token| NUMERIC_TOKENS.includes?(token) }
       end
     end
   end

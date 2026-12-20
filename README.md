@@ -94,7 +94,12 @@ client id, access token, refresh token, expiry and whether the access token is
 expired. Tokens are shown in full, so run it only in a trusted terminal. It
 reads the session file, so an encrypted one asks for its passphrase.
 
-Lists print the useful columns. `get` renders one record as a key/value table.
+Lists print the useful columns. `requests list` shows a request's `id`,
+`type`, `quantity`, `product` (the localized name, with the variant on the
+next line), `progress` (`reserved / printed / shipped`), `deadline_date`,
+`region` and `country`, and `created_at`, in that fixed order. A field
+the API leaves out is a blank cell (or `null` in JSON), and nested objects
+are never dumped as JSON. `get` renders one record as a key/value table.
 `requests get` groups selected text output into `product` (name, variant and
 pressman images), `location` (locality, region and country), `print_details`
 (arrays joined by commas, filament type IDs mapped to names, HTML stripped and
@@ -149,11 +154,14 @@ A flag beats its environment variable. Without a tty nothing is prompted: a miss
 
 ## Formatters
 
-- `text` — aligned columns, one record per line; `get` is a key/value table.
+- `text` — aligned columns, one record per line under an uppercase header and
+  a dashed rule; numeric columns (quantities, counts, amounts) are
+  right-aligned. `get` is a key/value table.
 - `json` — the API's own field names, an array for a list and an object for one
   record. Values are flattened to strings and nested objects become compact
   JSON, so this is for reading rather than for `jq` on nested structures.
-- `markdown` — a table with a header row.
+- `markdown` — a table with a header row; numeric columns are right-aligned
+  with a `:` in the rule.
 
 `--verbose` writes to stderr, so a pipe on stdout carries only the payload.
 

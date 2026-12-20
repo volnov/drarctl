@@ -18,7 +18,8 @@ class CLICommandsFulfillmentReportsTest < Minitest::Test
 
       expected = <<-TEXT
         ID  REQUEST  QUANTITY_SENT  TTN             SHIPPING_METHOD  CREATED_AT
-        20  1        2              20450000000000  np               2026-11-30T12:00:00Z
+        --  -------  -------------  --------------  ---------------  --------------------
+        20  1                    2  20450000000000  np               2026-11-30T12:00:00Z
         TEXT
 
       assert_equal 0, code
@@ -85,9 +86,48 @@ class CLICommandsFulfillmentReportsTest < Minitest::Test
         api_env(server),
       )
 
+      expected = <<-MARKDOWN
+        | id  | request | quantity_sent | ttn            | shipping_method | created_at           |
+        | --- | ------- | ------------: | -------------- | --------------- | -------------------- |
+        | 20  | 1       |             2 | 20450000000000 | np              | 2026-11-30T12:00:00Z |
+        MARKDOWN
+
       assert_equal 0, code
-      assert_includes output, "| id  | request | quantity_sent | ttn            | shipping_method |"
-      assert_includes output, "| 20  | 1       | 2             | 20450000000000 | np              |"
+      assert_equal "#{expected}\n", output
+    end
+  end
+
+  def test_list_right_aligns_quantity_sent_with_varying_widths_and_missing_values
+    with_server do |server|
+      server.fulfillment_report_records.clear
+      server.fulfillment_report_records << JSON.parse(%({"id": 20, "request": {"id": 1}, "quantity_sent": 12345, "ttn": "20450000000000", "shipping_method": "np", "created_at": "2026-11-30T12:00:00Z"}))
+      server.fulfillment_report_records << JSON.parse(%({"id": 21, "request": {"id": 2}, "created_at": "2026-11-30T13:00:00Z"}))
+
+      code, output, error = run_cli(["fulfillment-reports", "list"], api_env(server))
+
+      expected = <<-TEXT
+        ID  REQUEST  QUANTITY_SENT  TTN             SHIPPING_METHOD  CREATED_AT
+        --  -------  -------------  --------------  ---------------  --------------------
+        20  1                12345  20450000000000  np               2026-11-30T12:00:00Z
+        21  2                                                        2026-11-30T13:00:00Z
+        TEXT
+
+      assert_equal 0, code
+      assert_equal "#{expected}\n", output
+      assert_empty error
+
+      code, output, error = run_cli(["fulfillment-reports", "list", "--format=markdown"], api_env(server))
+
+      expected = <<-MARKDOWN
+        | id  | request | quantity_sent | ttn            | shipping_method | created_at           |
+        | --- | ------- | ------------: | -------------- | --------------- | -------------------- |
+        | 20  | 1       |         12345 | 20450000000000 | np              | 2026-11-30T12:00:00Z |
+        | 21  | 2       |               |                |                 | 2026-11-30T13:00:00Z |
+        MARKDOWN
+
+      assert_equal 0, code
+      assert_equal "#{expected}\n", output
+      assert_empty error
     end
   end
 

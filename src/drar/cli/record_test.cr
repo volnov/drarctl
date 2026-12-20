@@ -66,4 +66,21 @@ class CLIRecordTest < Minitest::Test
 
     assert_equal "9223372036854775807", record["expires_at"]
   end
+
+  def test_print_specs_are_readable_labels_with_optional_quantities
+    specs = Drar::CLI::Fields.print_specs(JSON.parse(%([{"name_uk": "Tourniquet", "quantity": 4}, {"name_en": "Patch", "quantity": 6}, {"name": "Gauze"}, {"id": 7}])))
+
+    assert_equal ["Tourniquet x 4", "Patch x 6", "Gauze", "7"], specs
+  end
+
+  def test_print_specs_skip_malformed_entries
+    specs = Drar::CLI::Fields.print_specs(JSON.parse(%(["nope", {"name_uk": {"x": 1}, "quantity": 2}, {"quantity": 9}])))
+
+    assert_equal [] of String, specs
+  end
+
+  def test_print_specs_of_a_non_array_is_empty
+    assert_equal [] of String, Drar::CLI::Fields.print_specs(JSON.parse(%({"name": "nope"})))
+    assert_equal [] of String, Drar::CLI::Fields.print_specs(JSON.parse("null"))
+  end
 end

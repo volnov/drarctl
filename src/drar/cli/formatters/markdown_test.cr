@@ -70,4 +70,90 @@ class CLIMarkdownFormatterTest < Minitest::Test
 
     assert_equal "#{expected}\n", io.to_s
   end
+
+  def test_numeric_columns_are_right_aligned_with_a_colon_rule
+    records = [
+      Drar::CLI::Record{"id" => "1", "quantity" => "5", "name" => "Foo"},
+      Drar::CLI::Record{"id" => "22", "quantity" => "100", "name" => "Bar"},
+      Drar::CLI::Record{"id" => "333", "name" => "Baz"},
+    ]
+
+    expected = <<-MARKDOWN
+      | id  | quantity | name |
+      | --- | -------: | ---- |
+      | 1   |        5 | Foo  |
+      | 22  |      100 | Bar  |
+      | 333 |          | Baz  |
+      MARKDOWN
+
+    assert_equal "#{expected}\n", formatted(records)
+  end
+
+  def test_numeric_headers_are_right_aligned_to_a_wider_column
+    records = [
+      Drar::CLI::Record{"count" => "1234567"},
+      Drar::CLI::Record{"count" => "7"},
+    ]
+
+    expected = <<-MARKDOWN
+      |   count |
+      | ------: |
+      | 1234567 |
+      |       7 |
+      MARKDOWN
+
+    assert_equal "#{expected}\n", formatted(records)
+  end
+
+  def test_identifier_tokens_keep_a_numeric_word_left_aligned
+    records = [
+      Drar::CLI::Record{"count" => "7", "request_count" => "9", "sku_count" => "3", "total" => "12"},
+      Drar::CLI::Record{"count" => "1", "request_count" => "20", "sku_count" => "40", "total" => "5"},
+    ]
+
+    expected = <<-MARKDOWN
+      | count | request_count | sku_count | total |
+      | ----: | ------------- | --------- | ----: |
+      |     7 | 9             | 3         |    12 |
+      |     1 | 20            | 40        |     5 |
+      MARKDOWN
+
+    assert_equal "#{expected}\n", formatted(records)
+  end
+
+  def test_a_numeric_column_rule_ends_with_a_colon
+    expected = <<-MARKDOWN
+      | cost |
+      | ---: |
+      |    1 |
+      MARKDOWN
+
+    assert_equal "#{expected}\n", formatted([Drar::CLI::Record{"cost" => "1"}])
+  end
+
+  def test_a_newline_in_a_cell_becomes_br_and_the_width_follows
+    records = [
+      Drar::CLI::Record{"id" => "1", "quantity" => "5", "product" => "Tourniquet\nStandard"},
+      Drar::CLI::Record{"id" => "22", "quantity" => "100", "product" => "Patch"},
+    ]
+
+    expected = [
+      "| id  | quantity | product                |",
+      "| --- | -------: | ---------------------- |",
+      "| 1   |        5 | Tourniquet<br>Standard |",
+      "| 22  |      100 | Patch                  |",
+    ].join("\n")
+
+    assert_equal "#{expected}\n", formatted(records)
+  end
+
+  def test_a_pipe_is_escaped_before_a_newline_becomes_br
+    expected = [
+      "| note      |",
+      "| --------- |",
+      "| a\\|b<br>c |",
+    ].join("\n")
+
+    assert_equal "#{expected}\n", formatted([Drar::CLI::Record{"note" => "a|b\nc"}])
+  end
 end

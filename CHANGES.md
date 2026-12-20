@@ -116,5 +116,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   mode honors `NO_COLOR`, `CLICOLOR` and `CLICOLOR_FORCE`. Color is on by
   default for an interactive stdout TTY and off when piped/redirected; `json`
   and `markdown` stay plain, and column alignment uses visible text width.
+- List tables print a dashed rule under the header, and numeric columns
+  (`quantity`, `reserved`, `printed`, `shipped`, `quantity_sent`, counts and
+  amounts) are right-aligned in `text` and `markdown`; identifiers such as
+  `id`, `request` and `ttn` stay left-aligned.
+- `requests list` shows the localized `product` name with the variant on the
+  next line, `progress` (`reserved / printed / shipped`), `deadline_date`,
+  `region` and `country` next to `id`, `type`, `quantity` and `created_at`.
+  Columns keep a fixed order, missing values are blank (`null` in JSON), and
+  nested objects are never dumped as raw JSON. The `state` column is left out
+  for now.
+- Multi-line cells keep text columns aligned, and a newline in a markdown cell
+  is written as `<br>`.
 
 [Unreleased]: https://github.com/volnov/drarctl
