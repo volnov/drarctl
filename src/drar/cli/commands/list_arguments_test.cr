@@ -62,6 +62,9 @@ class CLICommandsListArgumentsTest < Minitest::Test
     {["requests", "list"], "--query"},
     {["fulfillment-requests", "list"], "--limit"},
     {["fulfillment-requests", "list"], "--state"},
+    {["fulfillment-requests", "list"], "--query"},
+    {["fulfillment-requests", "list"], "--search"},
+    {["fulfillment-requests", "list"], "--sort"},
     {["fulfillment-reports", "list"], "--per-page"},
     {["fulfillment-reports", "list"], "--day-start"},
   ]
@@ -252,6 +255,9 @@ class CLICommandsListArgumentsTest < Minitest::Test
 
   def test_fulfillment_requests_passes_each_filter_through
     [
+      {"--query=Tourniquet", "query", "Tourniquet"},
+      {"--search=Tourniquet", "query", "Tourniquet"},
+      {"--sort=created_at", "sort", "created_at"},
       {"--request-id=10", "request_id", "10"},
       {"--product-code=ABC-123", "product_code", "ABC-123"},
       {"--request-type=print", "request_type", "print"},
@@ -262,6 +268,17 @@ class CLICommandsListArgumentsTest < Minitest::Test
     ].each do |flag, name, value|
       assert_query(["fulfillment-requests", "list", flag], defaults({name => value}))
     end
+  end
+
+  def test_fulfillment_requests_query_and_search_are_aliases
+    assert_query(
+      ["fulfillment-requests", "list", "--query=Tourniquet", "--search=Tourniquet"],
+      defaults({"query" => "Tourniquet"}),
+    )
+    assert_usage(
+      ["fulfillment-requests", "list", "--query=Tourniquet", "--search=Patch"],
+      "--query and --search are aliases; pass only one",
+    )
   end
 
   def test_fulfillment_requests_state_maps_to_archived
@@ -331,6 +348,9 @@ class CLICommandsListArgumentsTest < Minitest::Test
     [
       "--archived [=BOOL]",
       "--state=STATE",
+      "--query=TEXT",
+      "--search=TEXT",
+      "--sort=SORT",
       "--request-id=ID",
       "--product-code=CODE",
       "--request-type=TYPE",
@@ -424,6 +444,7 @@ class CLICommandsListArgumentsTest < Minitest::Test
   def test_short_search_alias_sends_the_query
     [
       ["requests", "list"],
+      ["fulfillment-requests", "list"],
       ["fulfillment-reports", "list"],
     ].each do |command|
       assert_query(command + ["-S", "Tourniquet"], defaults({"query" => "Tourniquet"}))
@@ -433,6 +454,7 @@ class CLICommandsListArgumentsTest < Minitest::Test
   def test_short_search_alias_is_documented
     [
       ["requests", "list"],
+      ["fulfillment-requests", "list"],
       ["fulfillment-reports", "list"],
     ].each do |command|
       code, output, error = run_cli(command + ["--help"], no_env)

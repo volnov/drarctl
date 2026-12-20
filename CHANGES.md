@@ -129,7 +129,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `--printer-type`, `--nozzle-diameter`, `--product-color`, `--region`,
   `--owned-request`, the boolean product filters and
   `--min-product-size`/`--max-product-size`; fulfillment requests take
-  `--archived`, `--state` (the friendly spelling of archived),
+  `--query`/`--search` (`-S` is short for `--search`), `--sort`, `--archived`,
+  `--state` (the friendly spelling of archived),
   `--request-id`, `--product-code` and `--request-type`; fulfillment reports
   take `--query`/`--search`, `--sort`, `--day-start` and `--day-finish`.
   Invalid values are usage errors before the API is called, and the

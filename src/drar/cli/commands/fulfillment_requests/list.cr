@@ -15,6 +15,7 @@ module Drar
           "drarctl fulfillment-requests list",
           "drarctl fulfillment-requests list --state=archived",
           "drarctl fulfillment-requests list --request-type=print --limit=10",
+          "drarctl fulfillment-requests list --query=Tourniquet --sort=created_at",
         ]
       end
 
@@ -37,6 +38,9 @@ module Drar
         setup_pagination parser, flags
         setup_output parser, flags
 
+        flags.on parser, "--query=TEXT", "Search query"
+        flags.on parser, "-S TEXT", "--search=TEXT", "Alias for --query", name: "search"
+        flags.on parser, "--sort=SORT", "Sort order the API understands (default id asc)"
         flags.on parser, "--archived [=BOOL]", "Filter by archived (true when passed alone)"
         flags.on parser, "--state=STATE", "Archive state (not the request state): #{ARCHIVE_STATES.join(", ")}"
         flags.on parser, "--request-id=ID", "Related request id"
@@ -66,6 +70,8 @@ module Drar
       # friendly spelling of the API's `archived` boolean.
       private def filters(options : Options) : Hash(String, String)
         filters = Hash(String, String).new
+        add filters, "query", aliased(options, "query", "search")
+        add filters, "sort", text(options, "sort")
         archived = boolean(options, "archived")
         state = choice(options, "state", ARCHIVE_STATES)
 

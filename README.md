@@ -102,6 +102,7 @@ drarctl requests list [--page=N] [--limit=N] [--per-page=N]
 drarctl requests get <id>
 
 drarctl fulfillment-requests list [--page=N] [--limit=N] [--per-page=N]
+    [--query=TEXT] [-S TEXT] [--search=TEXT] [--sort=SORT]
     [--archived[=BOOL]] [--state=STATE] [--request-id=ID]
     [--product-code=CODE] [--request-type=TYPE] [--web]
 drarctl fulfillment-requests get <id>
