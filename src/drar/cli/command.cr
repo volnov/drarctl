@@ -32,6 +32,11 @@ module Drar
       # Declares the command's own flags on *parser*.
       def setup(parser : OptionParser, flags : Flags) : Nil
       end
+
+      # Example invocations the help shows under EXAMPLES.
+      def examples : Array(String)
+        [] of String
+      end
     end
   end
 end

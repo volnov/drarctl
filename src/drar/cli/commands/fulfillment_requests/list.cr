@@ -10,6 +10,14 @@ module Drar
       getter action : String = "list"
       getter summary : String = "List the account's fulfillment requests"
 
+      def examples : Array(String)
+        [
+          "drarctl fulfillment-requests list",
+          "drarctl fulfillment-requests list --state=archived",
+          "drarctl fulfillment-requests list --request-type=print --limit=10",
+        ]
+      end
+
       def web_path(options : Options) : String
         "/my-tasks/active"
       end

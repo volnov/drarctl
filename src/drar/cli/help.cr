@@ -121,6 +121,13 @@ module Drar
         io.puts
         io.puts "GLOBAL OPTIONS"
         io.puts options.global_parser
+
+        examples = command.examples
+        unless examples.empty?
+          io.puts
+          io.puts "EXAMPLES"
+          examples.each { |example| io.puts "  $ #{example}" }
+        end
       end
 
       # What the usage line says about the arguments.

@@ -11,6 +11,13 @@ module Drar
       getter action : String = "list"
       getter summary : String = "List the printers registered on the account"
 
+      def examples : Array(String)
+        [
+          "drarctl printers list",
+          "drarctl printers list --web",
+        ]
+      end
+
       def web_path(options : Options) : String
         "/profile/equipment/printers"
       end

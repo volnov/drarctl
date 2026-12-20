@@ -328,6 +328,81 @@ class CLITest < Minitest::Test
     assert_includes action_output, "List the requests available to the account"
   end
 
+  def test_the_action_help_has_an_examples_heading
+    code, output, error = run_cli(["requests", "list", "--help"], no_env)
+
+    assert_equal 0, code
+    assert_empty error
+    assert_heading output, "EXAMPLES"
+  end
+
+  def test_every_example_is_a_copy_pasteable_drarctl_command
+    _code, output, _error = run_cli(["requests", "list", "--help"], no_env)
+    commands = example_commands(output)
+
+    refute_empty commands, "expected requests list to show examples:\n#{output}"
+    commands.each do |command|
+      assert command.starts_with?("drarctl "), "an example should start with 'drarctl ':\n#{command.inspect}"
+    end
+  end
+
+  def test_the_examples_come_after_the_global_options
+    _code, output, _error = run_cli(["requests", "list", "--help"], no_env)
+
+    assert flag_line_index(output, "GLOBAL OPTIONS") < flag_line_index(output, "EXAMPLES")
+  end
+
+  def test_an_action_without_examples_omits_the_section
+    code, output, error = run_cli(["requests", "get", "--help"], no_env)
+
+    assert_equal 0, code
+    assert_empty error
+    refute output.lines.any?(&.starts_with?("EXAMPLES")), "requests get should not show an EXAMPLES section:\n#{output}"
+  end
+
+  def test_every_command_example_parses_for_its_command
+    commands_with_examples = 0
+
+    Drar::CLI::COMMANDS.each do |command|
+      _code, output, _error = run_cli([command.resource, command.action, "--help"], no_env)
+      commands = example_commands(output)
+      next if commands.empty?
+
+      commands_with_examples += 1
+      commands.each do |example|
+        argv = Process.parse_arguments(example)
+
+        assert_equal "drarctl", argv.first?, "an example should start with drarctl:\n#{example.inspect}"
+        options = Drar::CLI::Options.parse(argv.skip(1), no_env, command)
+        assert_equal [command.resource, command.action], options.args.first(2), "an example should name #{command.resource} #{command.action}:\n#{example.inspect}"
+
+        command.validate(options) if command.is_a?(Drar::CLI::ListCommand)
+
+        case command.arity
+        in .none?
+          assert_empty options.arguments, "an example should pass no arguments:\n#{example.inspect}"
+        in .one?
+          assert_equal 1, options.arguments.size, "an example should pass one argument:\n#{example.inspect}"
+        in .list?
+          refute_empty options.arguments, "an example should pass at least one argument:\n#{example.inspect}"
+        end
+      end
+    end
+
+    assert_equal Drar::CLI::COMMANDS.count { |registered| !registered.examples.empty? }, commands_with_examples,
+      "every command that declares examples should render them"
+    assert commands_with_examples > 0, "expected at least one command to show examples"
+  end
+
+  def test_an_action_with_only_global_flags_shows_examples
+    code, output, error = run_cli(["auth", "login", "--help"], no_env)
+
+    assert_equal 0, code
+    assert_empty error
+    assert_heading output, "EXAMPLES"
+    refute_empty example_commands(output), "expected auth login to show examples:\n#{output}"
+  end
+
   def test_a_hyphenated_resource_names_its_command_section
     code, output, error = run_cli(["fulfillment-requests", "list", "--help"], no_env)
 
@@ -610,5 +685,27 @@ class CLITest < Minitest::Test
     line = output.lines.find(&.includes?(text)) ||
            flunk("no help line contains #{text.inspect}:\n#{output}")
     line.size - line.lstrip.size
+  end
+
+  # The lines of the EXAMPLES section: what follows the heading until a blank
+  # line or the next heading.
+  private def examples_section(output : String) : Array(String)
+    lines = output.lines
+    heading = lines.index("EXAMPLES")
+    return [] of String unless heading
+
+    lines.skip(heading + 1).take_while { |line| !line.empty? && line.starts_with?(" ") }
+  end
+
+  # The commands the EXAMPLES section shows, each with its `  $ ` prefix
+  # removed. Every line there must be one, so a malformed example fails here.
+  private def example_commands(output : String) : Array(String)
+    examples_section(output).map do |line|
+      assert line.starts_with?("  $ "), "expected an example indented two spaces and starting with '$ ':\n#{line.inspect}"
+      command = line.lchop("  $ ")
+      refute command.strip.empty?, "an example should not be empty after '$ '"
+
+      command
+    end
   end
 end

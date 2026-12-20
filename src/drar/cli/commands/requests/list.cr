@@ -10,6 +10,15 @@ module Drar
       getter action : String = "list"
       getter summary : String = "List the requests available to the account"
 
+      def examples : Array(String)
+        [
+          "drarctl requests list",
+          "drarctl requests list --type=soldering --limit=10",
+          "drarctl requests list --query=\"enclosure\" --sort=created_at",
+          "drarctl requests list --region=kharkiv --special",
+        ]
+      end
+
       # `GET /api/requests` clamps per_page to 50.
       def max_limit : Int32?
         50

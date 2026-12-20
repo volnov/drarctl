@@ -46,6 +46,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   README testing guide.
 - `rake fmt`, `rake lint`, `rake test:all` and `rake build`, plus a GitHub
   Actions workflow.
+- Action help shows an `EXAMPLES` section with copy-pasteable invocations for
+  the commands that declare them (the list commands and `auth login`); a
+  command without examples omits the section.
 
 ### Changed
 

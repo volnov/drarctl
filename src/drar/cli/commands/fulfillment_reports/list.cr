@@ -10,6 +10,14 @@ module Drar
       getter action : String = "list"
       getter summary : String = "List the account's fulfillment reports"
 
+      def examples : Array(String)
+        [
+          "drarctl fulfillment-reports list",
+          "drarctl fulfillment-reports list --day-start=2024-01-01 --day-finish=2024-01-31",
+          "drarctl fulfillment-reports list --query=TTN123",
+        ]
+      end
+
       def web_path(options : Options) : String
         "/my-tasks/fulfillment-reports"
       end

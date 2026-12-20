@@ -12,6 +12,13 @@ module Drar
       getter action : String = "login"
       getter summary : String = "Sign in with the OAuth device flow"
 
+      def examples : Array(String)
+        [
+          "drarctl auth login",
+          "drarctl auth login --scope=\"user read:requests read:printers\"",
+        ]
+      end
+
       def run(options : Options, output : IO) : Int32
         formatter = options.formatter
         client_id = resolve_client_id(options)
