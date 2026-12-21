@@ -44,7 +44,7 @@ class CLICommandsFulfillmentReportsTest < Minitest::Test
   def test_list_asks_for_the_page_it_was_given
     with_server do |server|
       code, _output, _error = run_cli(
-        ["fulfillment-reports", "list", "--page=2", "--per-page=10"],
+        ["fulfillment-reports", "list", "--page=2", "--limit=10"],
         api_env(server),
       )
 

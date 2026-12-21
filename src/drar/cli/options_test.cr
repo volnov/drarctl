@@ -121,6 +121,18 @@ class CLIOptionsTest < Minitest::Test
     assert_match "unknown flag --scope", error.message.to_s
   end
 
+  def test_the_per_page_flag_is_unknown_to_a_list_command
+    error = assert_raises(Drar::CLI::UsageError) do
+      options(
+        ["requests", "list", "--per-page=5"],
+        Hash(String, String).new,
+        Drar::CLI::RequestsList.new,
+      )
+    end
+
+    assert_match "unknown flag --per-page", error.message.to_s
+  end
+
   def test_the_scope_flag_is_unknown_without_a_command
     error = assert_raises(Drar::CLI::UsageError) do
       options(["auth", "login", "--scope=flag:scope"])
@@ -190,20 +202,20 @@ class CLIOptionsTest < Minitest::Test
 
   def test_a_commands_own_flag_reaches_its_flags
     chosen = options(
-      ["requests", "list", "--page=3", "--per-page=5"],
+      ["requests", "list", "--page=3", "--limit=5"],
       Hash(String, String).new,
       Drar::CLI::RequestsList.new,
     )
 
     assert_equal "3", chosen.flags["page"]
-    assert_equal "5", chosen.flags["per-page"]
+    assert_equal "5", chosen.flags["limit"]
   end
 
   def test_a_flag_that_was_not_passed_is_missing
     chosen = options(["requests", "list"], Hash(String, String).new, Drar::CLI::RequestsList.new)
 
     assert_nil chosen.flags["page"]
-    assert_nil chosen.flags["per-page"]
+    assert_nil chosen.flags["limit"]
   end
 
   def test_verbose_is_off_unless_it_is_asked_for
@@ -289,7 +301,7 @@ class CLIOptionsTest < Minitest::Test
   end
 
   def test_positional_names_the_resource_and_action_even_with_a_commands_flag
-    words = Drar::CLI::Options.positional(["requests", "list", "--per-page=5"])
+    words = Drar::CLI::Options.positional(["requests", "list", "--limit=5"])
 
     assert_equal "requests", words[0]?
     assert_equal "list", words[1]?

@@ -124,8 +124,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - List output no longer prints a `page X of Y` footer; each list shows only the
   requested page and looks like a flat result.
 - `requests list`, `fulfillment-requests list` and `fulfillment-reports list`
-  share gh-style list flags: `--limit` for the fetch size (default 30, with
-  `--per-page` kept as its alias), `--page` and
+  share gh-style list flags: `--limit` for the fetch size (default 30),
+  `--page` and
   `--web` (opens the matching web-app
   page, or prints its URL when the output is not a terminal; `DRAR_WEB_URL`
   moves the app). They also take the filters their API supports. Requests take
@@ -141,6 +141,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Invalid values are usage errors before the API is called, and the
   `Drar::Client` list methods accept a trailing `filters` hash. `printers list`
   gains `--web` without page flags.
+- List commands no longer accept `--per-page`: `--limit` is the only fetch-size
+  flag. API requests still send the `per_page` query parameter.
 - The list methods of `Drar::Client` and `Drar::Page.parse` default to 30
   records per page (was 25), matching the CLI's `--limit` default.
 - `text` output gained gh-style ANSI color: styled/underlined headers and

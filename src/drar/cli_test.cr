@@ -83,6 +83,14 @@ class CLITest < Minitest::Test
     assert_match "--colour", error
   end
 
+  def test_the_per_page_flag_is_an_unknown_flag_for_a_list
+    code, output, error = run_cli(["requests", "list", "--per-page=5"], no_env)
+
+    assert_equal 2, code
+    assert_empty output
+    assert_includes error, "unknown flag --per-page"
+  end
+
   def test_the_scope_flag_is_only_for_auth_login
     code, output, error = run_cli(["requests", "list", "--scope=user"], no_env)
 
@@ -254,7 +262,8 @@ class CLITest < Minitest::Test
     assert_includes output, "Usage: drarctl requests list [flags]"
     assert_includes output, "List the requests available to the account"
     assert_includes output, "--page=N"
-    assert_includes output, "--per-page=N"
+    assert_includes output, "--limit=N"
+    refute_includes output, "--per-page"
     assert_includes output, "--api-url=URL"
   end
 
@@ -633,7 +642,6 @@ class CLITest < Minitest::Test
     [
       "--page=N",
       "--limit=N",
-      "--per-page=N",
       "--web",
       "--query=TEXT",
       "--search=TEXT",

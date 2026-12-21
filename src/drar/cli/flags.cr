@@ -5,7 +5,7 @@ require "./flag"
 module Drar
   module CLI
     # The flags one command declared, as one run passed them, under the long
-    # name without the dashes: `--per-page` is `"per-page"`.
+    # name without the dashes: `--page` is `"page"`.
     #
     # The bag belongs to the run — `Options#flags` — so a flag one run passed
     # does not reach the next.

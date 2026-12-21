@@ -5,7 +5,7 @@ module Drar
     # Lists the printers registered on the account.
     #
     # `GET /api/user_printers` answers with every printer in one array, so there
-    # is no page to ask for; `--page` and `--per-page` would be a lie.
+    # is no page to ask for; `--page` would be a lie.
     class PrintersList < ListCommand
       getter resource : String = "printers"
       getter action : String = "list"

@@ -77,7 +77,7 @@ class CLICommandsRequestsTest < Minitest::Test
   def test_list_asks_for_the_page_it_was_given
     with_server do |server|
       code, output, _error = run_cli(
-        ["requests", "list", "--page=2", "--per-page=1"],
+        ["requests", "list", "--page=2", "--limit=1"],
         api_env(server),
       )
 

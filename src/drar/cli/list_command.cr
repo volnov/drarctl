@@ -8,10 +8,10 @@ module Drar
   module CLI
     # A command that reads records from a list endpoint.
     #
-    # It owns the flags every list shares (`--page`, `--limit`, the
-    # `--per-page` alias and `--web`) and the readers that turn flags into API
-    # parameters. A subclass declares its own flags in `#setup`, names its web
-    # page, and builds its filters from them.
+    # It owns the flags every list shares (`--page`, `--limit` and `--web`) and
+    # the readers that turn flags into API parameters. A subclass declares its
+    # own flags in `#setup`, names its web page, and builds its filters from
+    # them.
     abstract class ListCommand < Command
       # The page size a list reads when no flag names one.
       DEFAULT_LIMIT = DEFAULT_PAGE_SIZE
@@ -70,7 +70,6 @@ module Drar
       def setup_pagination(parser : OptionParser, flags : Flags) : Nil
         flags.on parser, "--page=N", "Page to read (default 1)"
         flags.on parser, "--limit=N", "Number of records to fetch (default 30)"
-        flags.on parser, "--per-page=N", "Alias for --limit (default 30)"
       end
 
       # Declares the output flags every list shares.
@@ -95,17 +94,9 @@ module Drar
         positive(options, "page", DEFAULT_PAGE)
       end
 
-      # The page size a list command reads: `--limit`, its `--per-page` alias,
-      # or 30.
+      # The page size a list command reads: `--limit` or 30.
       def page_size(options : Options) : Int32
-        limit = optional_positive(options, "limit", max_limit)
-        per_page = optional_positive(options, "per-page", max_limit)
-
-        if limit && per_page && limit != per_page
-          raise UsageError.new("--limit and --per-page are aliases; pass only one")
-        end
-
-        limit || per_page || DEFAULT_LIMIT
+        optional_positive(options, "limit", max_limit) || DEFAULT_LIMIT
       end
 
       # The value of *name*, or `nil` when it was not passed.

@@ -77,7 +77,7 @@ class CLICommandsListArgumentsTest < Minitest::Test
     {["fulfillment-requests", "list"], "--query"},
     {["fulfillment-requests", "list"], "--search"},
     {["fulfillment-requests", "list"], "--sort"},
-    {["fulfillment-reports", "list"], "--per-page"},
+    {["fulfillment-reports", "list"], "--limit"},
     {["fulfillment-reports", "list"], "--day-start"},
   ]
 
@@ -141,25 +141,21 @@ class CLICommandsListArgumentsTest < Minitest::Test
     end
   end
 
-  def test_per_page_is_an_alias_for_limit
-    PAGINATED_COMMANDS.each do |command|
-      assert_query(command + ["--per-page=5"], defaults({"per_page" => "5"}))
-      assert_query(command + ["--limit=5", "--per-page=5"], defaults({"per_page" => "5"}))
+  def test_per_page_is_rejected_as_an_unknown_flag
+    LIST_COMMANDS.each do |command|
+      assert_usage(command + ["--per-page=5"], "unknown flag --per-page")
     end
   end
 
-  def test_limit_and_per_page_must_agree
+  def test_per_page_is_rejected_even_alongside_limit
     PAGINATED_COMMANDS.each do |command|
-      assert_usage(
-        command + ["--limit=5", "--per-page=6"],
-        "--limit and --per-page are aliases; pass only one",
-      )
+      assert_usage(command + ["--limit=5", "--per-page=5"], "unknown flag --per-page")
     end
   end
 
   def test_page_flags_refuse_a_non_positive_or_non_numeric_value
     PAGINATED_COMMANDS.each do |command|
-      {"--page", "--limit", "--per-page"}.each do |flag|
+      {"--page", "--limit"}.each do |flag|
         {"0", "-1", "abc"}.each do |value|
           assert_usage(command + ["#{flag}=#{value}"], "#{flag} needs a positive number")
         end
@@ -175,7 +171,17 @@ class CLICommandsListArgumentsTest < Minitest::Test
       assert_empty error
       assert_help output, "--page=N", "Page to read (default 1)"
       assert_help output, "--limit=N", "Number of records to fetch (default 30)"
-      assert_help output, "--per-page=N", "Alias for --limit (default 30)"
+      refute_includes output, "--per-page"
+    end
+  end
+
+  def test_every_list_command_help_omits_per_page
+    LIST_COMMANDS.each do |command|
+      code, output, error = run_cli(command + ["--help"], no_env)
+
+      assert_equal 0, code
+      assert_empty error
+      refute_includes output, "--per-page"
     end
   end
 
@@ -597,9 +603,7 @@ class CLICommandsListArgumentsTest < Minitest::Test
   end
 
   def test_requests_refuses_a_page_size_above_the_cap
-    {"--limit", "--per-page"}.each do |flag|
-      assert_usage(["requests", "list", "#{flag}=100"], "#{flag} must be at most 50")
-    end
+    assert_usage(["requests", "list", "--limit=100"], "--limit must be at most 50")
   end
 
   def test_fulfillment_requests_page_size_cap

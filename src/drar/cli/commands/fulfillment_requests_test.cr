@@ -61,7 +61,7 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
   def test_list_asks_for_the_page_it_was_given
     with_server do |server|
       code, _output, _error = run_cli(
-        ["fulfillment-requests", "list", "--page=1", "--per-page=5"],
+        ["fulfillment-requests", "list", "--page=1", "--limit=5"],
         api_env(server),
       )
 

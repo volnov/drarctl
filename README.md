@@ -94,7 +94,7 @@ drarctl printer-manufacturers list [--query=TEXT] [-S TEXT] [--search=TEXT]
 drarctl printer-models list [--manufacturer-id=ID] [--query=TEXT] [-S TEXT]
     [--search=TEXT] [--sort=SORT] [--web]
 
-drarctl requests list [--page=N] [--limit=N] [--per-page=N]
+drarctl requests list [--page=N] [--limit=N]
     [--query=TEXT] [-S TEXT] [--search=TEXT] [--type=TYPE]
     [--request-scope=SCOPE] [--sort=SORT] [--difficulty=LIST]
     [--category=LIST] [--filament-type=LIST] [--printer-type=LIST]
@@ -105,21 +105,20 @@ drarctl requests list [--page=N] [--limit=N] [--per-page=N]
     [--min-product-size=MM] [--max-product-size=MM] [--web]
 drarctl requests get <id>
 
-drarctl fulfillment-requests list [--page=N] [--limit=N] [--per-page=N]
+drarctl fulfillment-requests list [--page=N] [--limit=N]
     [--query=TEXT] [-S TEXT] [--search=TEXT] [--sort=SORT]
     [--archived[=BOOL]] [--state=STATE] [--request-id=ID]
     [--product-code=CODE] [--request-type=TYPE] [--web]
 drarctl fulfillment-requests get <id>
 
-drarctl fulfillment-reports list [--page=N] [--limit=N] [--per-page=N]
+drarctl fulfillment-reports list [--page=N] [--limit=N]
     [--query=TEXT] [-S TEXT] [--search=TEXT] [--sort=SORT]
     [--day-start=DATE] [--day-finish=DATE] [--web]
 drarctl fulfillment-reports get <id>
 ```
 
 Every paginated list reads one page: `--page` picks it (default 1) and
-`--limit` sets its size (default 30); `--per-page` is the older alias for
-`--limit`, and passing both with different values is a usage error.
+`--limit` sets its size (default 30).
 `requests list` takes at most 50 records per page, the API's cap. The other
 flags are the filters the API supports, passed through under the API's names:
 a boolean flag is true when passed alone and takes `=true`/`=false` otherwise,
@@ -133,7 +132,7 @@ Values the API constrains are checked first: `--type` and `--request-type` take 
 `--request-scope` takes `engineering`, `international`, `dummy`, `medical`,
 `veteran` or `special`, `--state` takes `archived`, `active` or `all` (the
 friendly spelling of the fulfillment-requests `archived` filter),
-`--limit`/`--per-page` and the id and size filters need a positive number, and
+`--limit` and the id and size filters need a positive number, and
 `--day-start`/`--day-finish` need a `YYYY-MM-DD` date. A bad value stops with a
 usage error (exit `2`) before the API is called.
 
