@@ -51,7 +51,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   command without examples omits the section.
 - List commands print a gh-style `Showing X of Y <resource>` summary before
   the text table, dimmed when color is on. Paginated endpoints use the
-  page's total count; bare-array endpoints use the records returned.
+  page's total count; local catalog lists use the filtered match count before
+  `--limit`.
 
 ### Changed
 

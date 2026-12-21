@@ -158,8 +158,9 @@ expired. Tokens are shown in full, so run it only in a trusted terminal. It
 reads the session file, so an encrypted one asks for its passphrase.
 
 Lists start with a gh-style summary such as `Showing 2 of 2 requests`: the
-number of records shown and the endpoint's total count, or the number of
-matching records for the bare-array printer and manufacturer endpoints.
+number of records shown and the endpoint's total count, or for local catalog
+lists (`printers`, `printer-models` and `printer-manufacturers`) the number of
+matching records after filters and before `--limit`.
 In `text` output the summary is dimmed when color is on; `json` and
 `markdown` output stay free of it. Lists print the useful columns.
 `requests list` shows a request's `id`,

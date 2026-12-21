@@ -73,6 +73,7 @@ module Drar
       getter request_records : Array(JSON::Any)
       getter request_print_spec_records : Hash(String, Array(JSON::Any))
       getter printer_records : Array(JSON::Any)
+      getter printer_model_records : Array(JSON::Any)
       getter printer_manufacturer_records : Array(JSON::Any)
       getter fulfillment_request_records : Array(JSON::Any)
       getter fulfillment_report_records : Array(JSON::Any)
@@ -91,6 +92,9 @@ module Drar
         @printer_manufacturer_records = [
           JSON.parse(%({"id": 1, "name": "Prusa"})),
           JSON.parse(%({"id": 2, "name": "Elegoo"})),
+        ]
+        @printer_model_records = [
+          JSON.parse(%({"id": 10, "name": "MK4", "printer_type": "FDM", "x_size": 250, "y_size": 210, "z_size": 220})),
         ]
         @printer_records = [
           JSON.parse(%({"id": 7, "name": "Prusa MK4", "custom_name": "Workshop", "x_size": 250, "y_size": 210, "z_size": 220, "printer_type": 0, "status": "working", "moderation_state": "not_required", "image_url": null, "printer_model_id": 3, "printer_model": {"id": 3, "name": "MK4"}, "printer_manufacturer": {"id": 1, "name": "Prusa"}, "filament_size": {"id": 1, "name": "1.75"}})),
@@ -235,7 +239,7 @@ module Drar
 
       private def read_catalog(context : HTTP::Server::Context, request : HTTP::Request, path : String) : Nil
         if path.starts_with?("#{Client::PRINTER_MANUFACTURERS_PATH}/") && path.ends_with?("/models")
-          context.response.print([JSON.parse(%({"id": 10, "name": "MK4", "printer_type": "FDM", "x_size": 250, "y_size": 210, "z_size": 220}))].to_json)
+          context.response.print(printer_model_records.to_json)
         elsif path == Client::PRINTER_MANUFACTURERS_PATH
           context.response.print(printer_manufacturer_records.to_json)
         elsif path == Client::USER_PRINTERS_PATH

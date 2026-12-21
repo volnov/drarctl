@@ -60,6 +60,23 @@ class CLICommandsListPaginationTest < Minitest::Test
     JSON.parse(output).as_a.map(&.["id"].as_s)
   end
 
+  # Appends a working FDM printer made by Prusa with the fields the local
+  # filters read.
+  private def add_printer(server : Drar::Fake::Server, id : Int, name : String) : Nil
+    server.printer_records << JSON.parse({
+      "id"                   => id,
+      "name"                 => name,
+      "custom_name"          => "",
+      "x_size"               => 200,
+      "y_size"               => 200,
+      "z_size"               => 200,
+      "printer_type"         => 0,
+      "status"               => "working",
+      "printer_model"        => {"name" => "Model"},
+      "printer_manufacturer" => {"name" => "Prusa"},
+    }.to_json)
+  end
+
   # Runs the default invocation of *resource* against 35 records and checks
   # that it reads only the first 30, in JSON and text.
   private def assert_default_api_limit(resource : String) : Nil
@@ -396,6 +413,100 @@ class CLICommandsListPaginationTest < Minitest::Test
       parsed = JSON.parse(output).as_a
       assert_equal 1, parsed.size
       assert_equal "Elegoo", parsed.first["name"].as_s
+    end
+  end
+
+  def test_printer_manufacturers_summary_counts_filtered_matches_before_the_limit
+    with_server do |server|
+      server.printer_manufacturer_records << JSON.parse(%({"id": 3, "name": "Prusa Mini"}))
+      server.printer_manufacturer_records << JSON.parse(%({"id": 4, "name": "Prusa XL"}))
+
+      code, output, error = run_cli(
+        ["printer-manufacturers", "list", "--query=prusa", "--limit=1"],
+        api_env(server),
+      )
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "Showing 1 of 3 printer-manufacturers", output.lines.first
+
+      code, output, error = run_cli(
+        ["printer-manufacturers", "list", "--query=prusa", "--limit=1", "--format=json"],
+        api_env(server),
+      )
+
+      assert_equal 0, code
+      assert_empty error
+      parsed = JSON.parse(output).as_a
+      assert_equal 1, parsed.size
+      assert_equal "Prusa", parsed.first["name"].as_s
+    end
+  end
+
+  def test_printer_models_summary_counts_filtered_matches_before_the_limit
+    with_server do |server|
+      server.printer_model_records.clear
+      server.printer_model_records << JSON.parse(%({"id": 10, "name": "MK4", "printer_type": "FDM"}))
+      server.printer_model_records << JSON.parse(%({"id": 11, "name": "MK3", "printer_type": "FDM"}))
+      server.printer_model_records << JSON.parse(%({"id": 12, "name": "Mars", "printer_type": "SLA"}))
+
+      {"--type=FDM", "--query=mk"}.each do |filter|
+        code, output, error = run_cli(
+          ["printer-models", "list", "--manufacturer-id=1", filter, "--limit=1"],
+          api_env(server),
+        )
+
+        assert_equal 0, code
+        assert_empty error
+        assert_equal "Showing 1 of 2 printer-models", output.lines.first
+
+        code, output, error = run_cli(
+          ["printer-models", "list", "--manufacturer-id=1", filter, "--limit=1", "--format=json"],
+          api_env(server),
+        )
+
+        assert_equal 0, code
+        assert_empty error
+        parsed = JSON.parse(output).as_a
+        assert_equal 1, parsed.size
+        assert_equal "10", parsed.first["id"].as_s
+      end
+    end
+  end
+
+  def test_printers_summary_counts_filtered_matches_before_the_limit
+    with_server do |server|
+      add_printer(server, 101, "Clone Printer 1")
+      add_printer(server, 102, "Clone Printer 2")
+
+      {
+        "--query=clone"        => {"2", "101"},
+        "--status=working"     => {"3", "7"},
+        "--type=FDM"           => {"3", "7"},
+        "--manufacturer=Prusa" => {"3", "7"},
+      }.each do |filter, expected|
+        total, first_id = expected
+
+        code, output, error = run_cli(
+          ["printers", "list", filter, "--limit=1"],
+          api_env(server),
+        )
+
+        assert_equal 0, code
+        assert_empty error
+        assert_equal "Showing 1 of #{total} printers", output.lines.first
+
+        code, output, error = run_cli(
+          ["printers", "list", filter, "--limit=1", "--format=json"],
+          api_env(server),
+        )
+
+        assert_equal 0, code
+        assert_empty error
+        parsed = JSON.parse(output).as_a
+        assert_equal 1, parsed.size
+        assert_equal first_id, parsed.first["id"].as_s
+      end
     end
   end
 
