@@ -14,8 +14,8 @@ module Drar
 
       def examples : Array(String)
         [
-          "drarctl auth login",
-          "drarctl auth login --scope=\"user read:requests read:printers\"",
+          "drarctl auth login --client-id=<uuid>",
+          "drarctl auth login --client-id=<uuid> --scope=\"user read:requests read:printers\"",
         ]
       end
 

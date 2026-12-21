@@ -2,11 +2,19 @@ require "../../command"
 
 module Drar
   module CLI
+    # Edits a printer's fields, and changes its status when `--status` is given.
     class PrintersUpdate < Command
       getter resource : String = "printers"
       getter action : String = "update"
       getter summary : String = "Update a printer"
       getter arity : Arity = Arity::One
+
+      def examples : Array(String)
+        [
+          %(drarctl printers update 7 --name="Prusa MK4"),
+          "drarctl printers update 7 --status=maintenance",
+        ]
+      end
 
       def setup(parser : OptionParser, flags : Flags) : Nil
         flags.on parser, "--name=NAME", "Printer name"

@@ -125,7 +125,10 @@ drarctl fulfillment-reports get <id>
 Every list command shows at most the first 30 records by default. The
 API-backed lists (`requests`, `fulfillment-requests`, `fulfillment-reports`
 and `printers`) read one page at a time: `--page` picks the starting page
-(default 1) and `--limit` sets how many records to show (default 30).
+(default 1) and `--limit` sets how many records to fetch and show (default
+30). The local catalog lists (`printer-models` and `printer-manufacturers`)
+take `--limit` too, trimming the records they show after filtering (default
+30).
 A request asks for at most 100 records
 per page (50 for `requests list`, the API's cap), and a `--limit` larger than
 that page size is fetched automatically across subsequent pages in the
@@ -146,7 +149,8 @@ Values the API constrains are checked first: `--type` and `--request-type` take 
 `--request-scope` takes `engineering`, `international`, `dummy`, `medical`,
 `veteran` or `special`, `--state` takes `archived`, `active` or `all` (the
 friendly spelling of the fulfillment-requests `archived` filter),
-`--limit` and the id and size filters need a positive number, and
+`--limit` (on every list, local or API-backed) and the id and size filters
+need a positive number, and
 `--day-start`/`--day-finish` need a `YYYY-MM-DD` date. The local catalog lists
 validate too: `printers list` takes `--status` (`working`, `updating`, `broken`
 or `maintenance`), `--type` (`FDM` or `SLA`) and a non-empty `--manufacturer`,
@@ -195,8 +199,9 @@ such as `highlighted`, `request_key`, `plastic_return`, `address_id`,
 `fulfillment-requests get` prints a concise summary of the fulfillment request,
 product, product variant (localized options, variant name, or SKU/slug),
 quantities and timestamps, without dumping the nested request JSON.
-The tool is read-only apart from signing in and out, and the session file a
-refresh writes back.
+Apart from signing in and out, the printer mutations (`printers create`,
+`update`, `status` and `delete`), and the session file a refresh writes back,
+the tool only reads.
 
 An access token is refreshed with `grant_type=refresh_token` when it has
 expired, or when a `401` arrives for a token whose expiry was never learned; a
@@ -214,6 +219,7 @@ revokes the connection.
 | ------------------ | ---------------- | ---------------------------------- | --------------------------------------------- |
 | `--api-url=URL`    | `DRAR_API_URL`   | `https://api.drukarmy.org.ua`      | API base URL                                  |
 | `--client-id=UUID` | `DRAR_CLIENT_ID` | none                               | Public OAuth client id (an `auth login` flag) |
+| `--scope=SCOPES`   | `DRAR_SCOPE`     | `user read:requests read:printers manage:printers` | Scopes `auth login` asks for (an `auth login` flag) |
 | `--format=FORMAT`  | `DRAR_FORMAT`    | `text`                             | `text`, `json` or `markdown`                  |
 | `--web`            | `DRAR_WEB_URL`   | `https://app.drukarmy.org.ua`       | Open a list in the web app (a list flag)      |
 | `--color`          | —                | on a TTY                           | Colorize text output                          |
@@ -231,7 +237,9 @@ Two more variables are not flags: `DRAR_SESSION_FILE` moves the session file,
 and `DRAR_PASSPHRASE` is the passphrase that encrypts it. See
 [the session file](#the-session-file).
 
-A flag beats its environment variable. Without a tty nothing is prompted: a missing `client_id` is a usage error.
+A flag beats its environment variable. `auth login` needs a client id from
+`--client-id` or `DRAR_CLIENT_ID` unless a terminal can prompt for it; without
+a tty a missing one is a usage error. `--scope` is optional.
 
 ## Formatters
 

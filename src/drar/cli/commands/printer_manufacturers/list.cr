@@ -2,10 +2,18 @@ require "../../list_command"
 
 module Drar
   module CLI
+    # Lists printer manufacturers.
     class PrinterManufacturersList < ListCommand
       getter resource : String = "printer-manufacturers"
       getter action : String = "list"
       getter summary : String = "List printer manufacturers"
+
+      def examples : Array(String)
+        [
+          "drarctl printer-manufacturers list",
+          "drarctl printer-manufacturers list --query=Prusa --limit=5",
+        ]
+      end
 
       def web_path(options : Options) : String
         "/profile/equipment/printers"

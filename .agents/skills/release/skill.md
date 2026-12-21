@@ -118,7 +118,7 @@ version line and any deviation to the user.
 - Follow `.agents/agents.md`: no commit, tag or push without the user's explicit
   permission.
 - Never edit an existing release tag or release.
-- Keep the CLI read-only apart from `auth login` and `auth logout`; a release
-  must not add unrelated features.
+- Keep a release to the version bump and the changelog; it must not add
+  unrelated features.
 - If tests, lint or the build fail, stop and report the failure instead of
   forcing the release.

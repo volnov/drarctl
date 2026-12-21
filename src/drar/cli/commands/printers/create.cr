@@ -2,6 +2,8 @@ require "../../command"
 
 module Drar
   module CLI
+    # Adds a printer to the account, validating the required fields before the
+    # API is called.
     class PrintersCreate < Command
       getter resource : String = "printers"
       getter action : String = "create"

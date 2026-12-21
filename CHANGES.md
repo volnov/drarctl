@@ -122,8 +122,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   printed in RFC 3339 instead of as a bare number.
 - The read action is `get` for all three resources:
   `requests get`, `fulfillment-requests get`, `fulfillment-reports get`.
-- `auth login` asks for `user read:requests read:printers` by default, because
-  `printers list` needs `read:printers`. An older session keeps the scope it was
+- `auth login` asks for `user read:requests read:printers manage:printers` by
+  default, because `printers list` needs `read:printers` and the printer
+  mutations need `manage:printers`. An older session keeps the scope it was
   granted; sign in again with `--scope` to widen it.
 - List output no longer prints a `page X of Y` footer; each list shows only the
   requested page and looks like a flat result.
@@ -198,5 +199,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Requests, fulfillment requests and fulfillment reports pass them to the
   API; printers, printer models and printer manufacturers filter and sort
   their records locally.
+- The `printers` resource help now says it adds, edits, changes the status of
+  and deletes printers instead of only listing them, and the printer commands
+  document their actions with examples.
+- `auth login` examples pass `--client-id`, matching the flag the command needs
+  when no terminal can prompt.
+- The README no longer calls the CLI read-only, documents `--scope` next to
+  `--client-id` as an `auth login` flag, and states the shared `--limit`
+  default and positive-number validation for local catalog lists too.
 
 [Unreleased]: https://github.com/volnov/drarctl

@@ -2,10 +2,18 @@ require "../../list_command"
 
 module Drar
   module CLI
+    # Lists known printer models, optionally narrowed to a manufacturer or type.
     class PrinterModelsList < ListCommand
       getter resource : String = "printer-models"
       getter action : String = "list"
       getter summary : String = "List known printer models"
+
+      def examples : Array(String)
+        [
+          "drarctl printer-models list",
+          "drarctl printer-models list --manufacturer-id=1 --type=FDM",
+        ]
+      end
 
       def web_path(options : Options) : String
         "/profile/equipment/printers"

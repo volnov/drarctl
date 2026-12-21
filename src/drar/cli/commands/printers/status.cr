@@ -2,11 +2,19 @@ require "../../command"
 
 module Drar
   module CLI
+    # Changes a printer's status, given as an argument or with `--status`.
     class PrintersStatus < Command
       getter resource : String = "printers"
       getter action : String = "status"
       getter summary : String = "Change a printer's status"
       getter arity : Arity = Arity::List
+
+      def examples : Array(String)
+        [
+          "drarctl printers status 7 working",
+          "drarctl printers status 7 --status=broken",
+        ]
+      end
 
       def setup(parser : OptionParser, flags : Flags) : Nil
         flags.on parser, "--status=STATUS", "Printer status (working, updating, broken)"
