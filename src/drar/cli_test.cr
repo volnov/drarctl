@@ -497,18 +497,24 @@ class CLITest < Minitest::Test
       assert_empty error, "#{name} --help should print nothing to stderr"
       usage = output.lines.find(&.starts_with?("Usage: ")) || flunk("#{name} --help should print a Usage line:\n#{output}")
 
+      refute_includes usage, "<argument>", "#{name} should name what its argument is"
+
       case command.arity
       in .none?
         assert_equal "Usage: drarctl #{name} [flags]", usage
       in .one?
-        assert_equal "Usage: drarctl #{name} <id> [flags]", usage,
-          "#{name} takes one argument, which is expected to be an <id>"
+        assert_equal "Usage: drarctl #{name} #{command.usage_arguments} [flags]", usage,
+          "#{name} takes one argument, declared as #{command.usage_arguments.inspect}"
       in .list?
         assert usage.starts_with?("Usage: drarctl #{name}"),
           "#{name} should name its resource and action in the usage line, got #{usage.inspect}"
         flunk("a List command (#{name}) now exists: its expected placeholder must be added to this test")
       end
     end
+
+    requests_get = Drar::CLI::COMMANDS.find { |command| command.resource == "requests" && command.action == "get" }
+    assert requests_get, "requests get should be registered"
+    assert_equal "<id>", requests_get.not_nil!.usage_arguments
   end
 
   def test_the_action_help_is_reached_before_the_arguments_are_checked

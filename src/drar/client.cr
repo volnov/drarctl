@@ -190,23 +190,26 @@ module Drar
   # Client for the DrukArmy API.
   #
   # It signs in with the OAuth 2.0 Device Authorization Grant and then reads
-  # requests, fulfillment requests and fulfillment reports. Tokens live in a
-  # `Session`, which keeps them in the session file under the temporary
-  # directory when it is given one.
+  # requests, fulfillment requests, fulfillment reports and the account's
+  # notifications. Tokens live in a `Session`, which keeps them in the session
+  # file under the temporary directory when it is given one.
   class Client
-    DEVICE_CODE_PATH           = "/api/oauth/device/code"
-    TOKEN_PATH                 = "/api/oauth/token"
-    REVOKE_PATH                = "/api/oauth/revoke"
-    ME_PATH                    = "/api/oauth/me"
-    REQUESTS_PATH              = "/api/requests"
-    USER_PRINTERS_PATH         = "/api/user_printers"
-    PRINTER_MANUFACTURERS_PATH = "/api/printers/manufacturers"
-    PRINTER_MODELS_PATH        = "/api/printers/models"
-    FULFILLMENT_REQUESTS_PATH  = "/api/fulfillment_requests"
-    FULFILLMENT_REPORTS_PATH   = "/api/fulfillment_reports"
-    DISCUSSION_THREADS_PATH    = "/api/discussion_threads"
-    DISCUSSION_ANSWERS_PATH    = "/api/discussion_answers"
-    DISCUSSION_COMMENTS_PATH   = "/api/discussion_comments"
+    DEVICE_CODE_PATH              = "/api/oauth/device/code"
+    TOKEN_PATH                    = "/api/oauth/token"
+    REVOKE_PATH                   = "/api/oauth/revoke"
+    ME_PATH                       = "/api/oauth/me"
+    REQUESTS_PATH                 = "/api/requests"
+    USER_PRINTERS_PATH            = "/api/user_printers"
+    PRINTER_MANUFACTURERS_PATH    = "/api/printers/manufacturers"
+    PRINTER_MODELS_PATH           = "/api/printers/models"
+    FULFILLMENT_REQUESTS_PATH     = "/api/fulfillment_requests"
+    FULFILLMENT_REPORTS_PATH      = "/api/fulfillment_reports"
+    DISCUSSION_THREADS_PATH       = "/api/discussion_threads"
+    DISCUSSION_ANSWERS_PATH       = "/api/discussion_answers"
+    DISCUSSION_COMMENTS_PATH      = "/api/discussion_comments"
+    MY_NOTIFICATIONS_PATH         = "/api/my/notifications"
+    MY_USER_NOTIFICATIONS_PATH    = "/api/my/user_notifications"
+    MY_NOTIFICATION_SETTINGS_PATH = "/api/my/settings/notifications"
 
     DEVICE_CODE_GRANT = "urn:ietf:params:oauth:grant-type:device_code"
 
@@ -677,6 +680,79 @@ module Drar
       JSON.parse(auth_request("PUT", endpoint).body)
     rescue JSON::ParseException
       JSON.parse(%({"success":true}))
+    end
+
+    # `GET /api/my/notifications`: one page of the account's notifications.
+    def notifications(page : Int32 = 1, per_page : Int32 = DEFAULT_PAGE_SIZE) : Page
+      list(MY_NOTIFICATIONS_PATH, page, per_page)
+    end
+
+    # `GET /api/my/notifications/active`: one page of the unread notifications.
+    def active_notifications(page : Int32 = 1, per_page : Int32 = DEFAULT_PAGE_SIZE) : Page
+      list("#{MY_NOTIFICATIONS_PATH}/active", page, per_page)
+    end
+
+    # `GET /api/my/notifications/:id`.
+    def notification(id : String | Int32) : JSON::Any
+      JSON.parse(auth_request("GET", "#{MY_NOTIFICATIONS_PATH}/#{URI.encode_path_segment(id.to_s)}").body)
+    end
+
+    # `GET /api/my/user_notifications/:id`.
+    def user_notification(id : String | Int32) : JSON::Any
+      JSON.parse(auth_request("GET", "#{MY_USER_NOTIFICATIONS_PATH}/#{URI.encode_path_segment(id.to_s)}").body)
+    end
+
+    # `PATCH /api/my/user_notifications/:id`: marks one notification read.
+    def read_user_notification(id : String | Int32) : JSON::Any
+      body = {"status" => "read"}.to_json
+      response = auth_request("PATCH", "#{MY_USER_NOTIFICATIONS_PATH}/#{URI.encode_path_segment(id.to_s)}", json: body)
+      JSON.parse(response.body)
+    end
+
+    # `POST /api/my/user_notifications/:id/respond`: answers a poll.
+    def respond_user_notification(id : String | Int32, selected_options : Array(Int32)) : JSON::Any
+      body = {"selected_options" => selected_options}.to_json
+      response = auth_request("POST", "#{MY_USER_NOTIFICATIONS_PATH}/#{URI.encode_path_segment(id.to_s)}/respond", json: body)
+      JSON.parse(response.body)
+    end
+
+    # `GET /api/my/settings/notifications`: every topic's channels.
+    def notification_settings : Array(JSON::Any)
+      body = auth_request("GET", MY_NOTIFICATION_SETTINGS_PATH).body
+      json = JSON.parse(body)
+      settings = json.as_a? || json.as_h?.try(&.["results"]?.try(&.as_a?))
+
+      settings || raise Error.new("the API returned no notification settings")
+    rescue JSON::ParseException
+      raise Error.new("the API returned no notification settings")
+    end
+
+    # `GET /api/my/settings/notifications/:topic`.
+    def notification_setting(topic : String) : JSON::Any
+      JSON.parse(auth_request("GET", "#{MY_NOTIFICATION_SETTINGS_PATH}/#{URI.encode_path_segment(topic)}").body)
+    end
+
+    # `PUT /api/my/settings/notifications/:topic`: changes only the channels
+    # given, leaving the others as they are.
+    def update_notification_setting(
+      topic : String,
+      email : Bool? = nil,
+      telegram : Bool? = nil,
+      in_app : Bool? = nil,
+    ) : JSON::Any
+      fields = {} of String => Bool
+      unless email.nil?
+        fields["email"] = email
+      end
+      unless telegram.nil?
+        fields["telegram"] = telegram
+      end
+      unless in_app.nil?
+        fields["in_app"] = in_app
+      end
+
+      response = auth_request("PUT", "#{MY_NOTIFICATION_SETTINGS_PATH}/#{URI.encode_path_segment(topic)}", json: fields.to_json)
+      JSON.parse(response.body)
     end
 
     # Sends an authenticated request, refreshing once when the token expired or

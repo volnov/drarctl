@@ -82,6 +82,9 @@ module Drar
       getter discussion_thread_records : Array(JSON::Any)
       getter discussion_answer_records : Array(JSON::Any)
       getter discussion_comment_records : Array(JSON::Any)
+      getter notification_records : Array(JSON::Any)
+      getter user_notification_records : Array(JSON::Any)
+      getter notification_setting_records : Array(JSON::Any)
 
       @server : HTTP::Server
       @address : Socket::IPAddress?
@@ -120,6 +123,15 @@ module Drar
         ]
         @discussion_comment_records = [
           JSON.parse(%({"id": 501, "commentable_type": "DiscussionThread", "commentable_id": 301, "content": "Same here.", "rating": 5, "pros": "Fast", "cons": "None", "pinned": false, "public": true, "likes_count": 4, "dislikes_count": 1, "created_at": "2026-01-10T13:00:00Z", "updated_at": "2026-01-10T13:00:00Z", "author": {"nickname": "maker-two"}, "replies": []})),
+        ]
+        @notification_records = [
+          JSON.parse(%({"user_notification_id": 42, "notification_id": 1, "notification_type": "poll", "status": "unread", "title_uk": "Оновлення", "title_en": "Update", "snooze_until": null, "created_at": "2026-12-01T10:00:00Z"})),
+        ]
+        @user_notification_records = [
+          JSON.parse(%({"id": 42, "notification_id": 1, "status": "unread", "notification": {"id": 1, "type": "poll", "title_uk": "Оновлення", "title_en": "Update"}, "options": [{"id": 1, "title": "Yes"}, {"id": 3, "title": "No"}], "snooze_until": null, "created_at": "2026-12-01T10:00:00Z"})),
+        ]
+        @notification_setting_records = [
+          JSON.parse(%({"topic": "requests", "email": true, "telegram": false, "in_app": true})),
         ]
         @server = HTTP::Server.new { |context| handle(context) }
       end
@@ -202,6 +214,8 @@ module Drar
           read context, request
         when "POST"
           post_route context, path, body
+        when "PATCH"
+          patch_route context, path, body
         when "PUT"
           put_route context, path, body
         when "DELETE"
@@ -214,8 +228,18 @@ module Drar
       private def post_route(context : HTTP::Server::Context, path : String, body : String?) : Nil
         if path == Client::USER_PRINTERS_PATH
           create_printer context, body
+        elsif path.starts_with?("#{Client::MY_USER_NOTIFICATIONS_PATH}/") && path.ends_with?("/respond")
+          respond_user_notification context, path, body
         elsif discussion_base(path)
           discussion_create context, path, body
+        else
+          error context, HTTP::Status::NOT_FOUND, "unknown endpoint"
+        end
+      end
+
+      private def patch_route(context : HTTP::Server::Context, path : String, body : String?) : Nil
+        if path.starts_with?("#{Client::MY_USER_NOTIFICATIONS_PATH}/")
+          update_user_notification context, path, body
         else
           error context, HTTP::Status::NOT_FOUND, "unknown endpoint"
         end
@@ -230,6 +254,8 @@ module Drar
           discussion_update context, path, body
         elsif path.starts_with?("#{Client::USER_PRINTERS_PATH}/")
           update_printer context, path, body
+        elsif path.starts_with?("#{Client::MY_NOTIFICATION_SETTINGS_PATH}/")
+          update_notification_setting context, path, body
         else
           error context, HTTP::Status::NOT_FOUND, "unknown endpoint"
         end
@@ -267,9 +293,37 @@ module Drar
           list context, request, request_records
         elsif path.ends_with?("/print_specs") && path.starts_with?("#{Client::REQUESTS_PATH}/")
           request_print_specs context, path
+        elsif read_my_notifications context, request, path
+          nil
         else
           read_catalog context, request, path
         end
+      end
+
+      # Answers the `/api/my` notification reads, and says whether *path* was one.
+      private def read_my_notifications(context : HTTP::Server::Context, request : HTTP::Request, path : String) : Bool
+        if path == "#{Client::MY_NOTIFICATIONS_PATH}/active"
+          list context, request, active_notification_records
+        elsif path == Client::MY_NOTIFICATIONS_PATH
+          list context, request, notification_records
+        elsif path.starts_with?("#{Client::MY_NOTIFICATIONS_PATH}/")
+          find_any context, path, Client::MY_NOTIFICATIONS_PATH, notification_records
+        elsif path == Client::MY_NOTIFICATION_SETTINGS_PATH
+          context.response.print(notification_setting_records.to_json)
+        elsif path.starts_with?("#{Client::MY_NOTIFICATION_SETTINGS_PATH}/")
+          find_topic context, path, notification_setting_records
+        elsif path.starts_with?("#{Client::MY_USER_NOTIFICATIONS_PATH}/")
+          find context, path, Client::MY_USER_NOTIFICATIONS_PATH, user_notification_records
+        else
+          return false
+        end
+
+        true
+      end
+
+      # The notifications still waiting for an answer.
+      private def active_notification_records : Array(JSON::Any)
+        notification_records.select { |record| record["status"]?.try(&.as_s?) == "unread" }
       end
 
       private def me(context : HTTP::Server::Context) : Nil
@@ -524,6 +578,31 @@ module Drar
         context.response.print(record.to_json)
       end
 
+      # Finds a record by its `id` or its `user_notification_id`.
+      private def find_any(
+        context : HTTP::Server::Context,
+        path : String,
+        prefix : String,
+        records : Array(JSON::Any),
+      ) : Nil
+        id = path.lchop("#{prefix}/")
+        record = records.find do |entry|
+          entry["id"]?.try(&.as_i?).to_s == id || entry["user_notification_id"]?.try(&.as_i?).to_s == id
+        end
+        return error context, HTTP::Status::NOT_FOUND, "unknown record" unless record
+
+        context.response.print(record.to_json)
+      end
+
+      # Finds a notification setting by its topic.
+      private def find_topic(context : HTTP::Server::Context, path : String, records : Array(JSON::Any)) : Nil
+        topic = path.lchop("#{Client::MY_NOTIFICATION_SETTINGS_PATH}/")
+        record = records.find { |entry| entry["topic"]?.try(&.as_s?) == topic }
+        return error context, HTTP::Status::NOT_FOUND, "unknown record" unless record
+
+        context.response.print(record.to_json)
+      end
+
       private def create_printer(context : HTTP::Server::Context, body : String?) : Nil
         data = begin
           JSON.parse(body || "{}")
@@ -731,6 +810,65 @@ module Drar
       private def delete_printer(context : HTTP::Server::Context, path : String) : Nil
         id = path.lchop("#{Client::USER_PRINTERS_PATH}/")
         printer_records.reject! { |r| r["id"]?.try(&.as_i?).to_s == id }
+        context.response.print({"success" => true, "message" => "Success!"}.to_json)
+      end
+
+      # `PATCH /api/my/user_notifications/:id`: marks read or snoozes one.
+      private def update_user_notification(context : HTTP::Server::Context, path : String, body : String?) : Nil
+        id = path.lchop("#{Client::MY_USER_NOTIFICATIONS_PATH}/")
+        record = user_notification_records.find { |entry| entry["id"]?.try(&.as_i?).to_s == id }
+        return error context, HTTP::Status::NOT_FOUND, "unknown record" unless record
+
+        data = begin
+          JSON.parse(body || "{}")
+        rescue JSON::ParseException
+          return error context, HTTP::Status::UNPROCESSABLE_ENTITY, "invalid payload"
+        end
+        if status = data["status"]?
+          record.as_h["status"] = status
+          record.as_h["snooze_until"] = JSON.parse("null") if status.as_s? == "read"
+        end
+
+        context.response.print({"success" => true, "message" => "Success!"}.to_json)
+      end
+
+      # `POST /api/my/user_notifications/:id/respond`: stores a poll answer.
+      private def respond_user_notification(context : HTTP::Server::Context, path : String, body : String?) : Nil
+        id = path.lchop("#{Client::MY_USER_NOTIFICATIONS_PATH}/").chomp("/respond")
+        record = user_notification_records.find { |entry| entry["id"]?.try(&.as_i?).to_s == id }
+        return error context, HTTP::Status::NOT_FOUND, "unknown record" unless record
+
+        data = begin
+          JSON.parse(body || "{}")
+        rescue JSON::ParseException
+          return error context, HTTP::Status::UNPROCESSABLE_ENTITY, "invalid payload"
+        end
+        if selected = data["selected_options"]?
+          record.as_h["response"] = JSON.parse(%({"selected_options":#{selected.to_json}}))
+          record.as_h["status"] = JSON::Any.new("read")
+        end
+
+        context.response.status = HTTP::Status::CREATED
+        context.response.print({"success" => true, "message" => "Success!"}.to_json)
+      end
+
+      # `PUT /api/my/settings/notifications/:topic`: changes the given channels.
+      private def update_notification_setting(context : HTTP::Server::Context, path : String, body : String?) : Nil
+        topic = path.lchop("#{Client::MY_NOTIFICATION_SETTINGS_PATH}/")
+        record = notification_setting_records.find { |entry| entry["topic"]?.try(&.as_s?) == topic }
+        return error context, HTTP::Status::NOT_FOUND, "unknown record" unless record
+
+        data = begin
+          JSON.parse(body || "{}")
+        rescue JSON::ParseException
+          return error context, HTTP::Status::UNPROCESSABLE_ENTITY, "invalid payload"
+        end
+        hash = record.as_h
+        {"email", "telegram", "in_app"}.each do |field|
+          value = data[field]?
+          hash[field] = value if value
+        end
+
         context.response.print({"success" => true, "message" => "Success!"}.to_json)
       end
 

@@ -58,6 +58,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `--limit`.
 - `printer-models list` shows `manufacturer` and `filament_size` columns with
   each model's manufacturer and filament size names, like `printers list`.
+- `notifications list|get|read` reads the account's notifications (scope
+  `notifications`). `list` keeps only unread notifications without a poll
+  response.
 
 ### Changed
 
