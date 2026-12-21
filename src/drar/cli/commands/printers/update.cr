@@ -20,9 +20,6 @@ module Drar
       # What the API accepts for a printer's type.
       TYPES = %w[FDM SLA]
 
-      # The statuses a printer can be in.
-      STATUSES = %w[working updating broken maintenance]
-
       # The JSON field each flag sets, in request order.
       FIELDS = [
         {"name", "name"},
@@ -48,13 +45,13 @@ module Drar
         flags.on parser, "--printer-model-id=N", "Printer model id"
         flags.on parser, "--filament-size-id=N", "Filament size id"
         flags.on parser, "--image-url=URL", "Printer image URL"
-        flags.on parser, "--status=STATUS", "Printer status (#{STATUSES.join(", ")})"
+        flags.on parser, "--status=STATUS", "Printer status (#{PrinterStatus::STATUSES.join(", ")})"
       end
 
       def run(options : Options, output : IO) : Int32
         id = id_argument(options)
         fields = collect_fields(options)
-        status = status_value(options)
+        status = PrinterStatus.read(options)
         raise UsageError.new("printers update needs at least one field") if fields.empty? && status.nil?
         options.client.update_printer(id, fields) unless fields.empty?
         options.client.printer_status(id, status) if status
@@ -74,16 +71,6 @@ module Drar
           fields[key] = typed_value(key, flag, value)
         end
         fields
-      end
-
-      # The status `--status` names, refusing an empty or unknown one.
-      private def status_value(options : Options) : String?
-        return unless options.flags.set?("status")
-        value = options.flags["status"].to_s
-        raise UsageError.new("--status needs a value") if value.empty?
-        return value if STATUSES.includes?(value)
-
-        raise UsageError.new("--status must be one of #{STATUSES.join(", ")}")
       end
 
       private def typed_value(key : String, flag : String, value : String) : String

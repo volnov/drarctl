@@ -815,6 +815,78 @@ class CLICommandsPrintersTest < Minitest::Test
     assert_includes output, "Usage: drarctl printers update <id> [flags]"
   end
 
+  def test_update_rejects_an_unknown_status_before_the_api_call
+    {"bogus", "online"}.each do |status|
+      with_server do |server|
+        code, output, error = run_cli(["printers", "update", "7", "--status=#{status}"], api_env(server))
+
+        assert_equal 2, code
+        assert_empty output
+        assert_includes error, "--status must be one of working, updating, broken, maintenance"
+        assert_empty server.calls
+      end
+    end
+  end
+
+  def test_update_rejects_an_empty_status_before_the_api_call
+    with_server do |server|
+      code, output, error = run_cli(["printers", "update", "7", "--status="], api_env(server))
+
+      assert_equal 2, code
+      assert_empty output
+      assert_includes error, "--status needs a value"
+      assert_empty server.calls
+    end
+  end
+
+  def test_update_help_documents_every_status
+    code, output, error = run_cli(["printers", "update", "--help"], no_env)
+
+    assert_equal 0, code
+    assert_empty error
+    assert_includes output, "--status=STATUS"
+    assert_includes output, "working, updating, broken, maintenance"
+  end
+
+  # The status values a `--status=STATUS` help line advertises.
+  private def advertised_statuses(output : String) : Array(String)
+    line = output.lines.find(&.includes?("--status=STATUS")).not_nil!
+    open = line.index("(").not_nil!
+    close = line.rindex(")").not_nil!
+    line[open + 1...close].split(", ")
+  end
+
+  def test_list_and_update_help_advertise_the_same_statuses
+    code, list_output, error = run_cli(["printers", "list", "--help"], no_env)
+
+    assert_equal 0, code
+    assert_empty error
+
+    update_code, update_output, update_error = run_cli(["printers", "update", "--help"], no_env)
+
+    assert_equal 0, update_code
+    assert_empty update_error
+
+    statuses = Drar::CLI::PrinterStatus::STATUSES
+    assert_equal statuses, advertised_statuses(list_output)
+    assert_equal statuses, advertised_statuses(update_output)
+  end
+
+  def test_update_with_maintenance_status_calls_the_status_endpoint
+    with_server do |server|
+      code, _output, error = run_cli(["printers", "update", "7", "--status=maintenance"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+
+      call = server.calls.last
+      assert_equal "PUT", call.method
+      assert_equal "#{Drar::Client::USER_PRINTERS_PATH}/status/7", call.path
+      body = JSON.parse(call.body.not_nil!)
+      assert_equal "maintenance", body["status"].as_s
+    end
+  end
+
   def test_delete_sends_a_delete_request
     with_server do |server|
       code, _output, error = run_cli(["printers", "delete", "7"], api_env(server))

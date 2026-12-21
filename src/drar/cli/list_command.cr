@@ -28,9 +28,6 @@ module Drar
       # The values `--state` takes for archived fulfillment requests.
       ARCHIVE_STATES = %w[archived active all]
 
-      # The statuses a printer can be in.
-      PRINTER_STATUSES = %w[working updating broken maintenance]
-
       # The printer types the catalog names.
       PRINTER_TYPES = %w[FDM SLA]
 

@@ -49,7 +49,7 @@ module Drar
       def validate(options : Options) : Nil
         page_number(options)
         page_size(options)
-        choice(options, "status", PRINTER_STATUSES)
+        PrinterStatus.read(options)
         choice(options, "type", PRINTER_TYPES)
         text(options, "manufacturer")
       end
@@ -58,7 +58,7 @@ module Drar
         setup_pagination parser, flags
         setup_output parser, flags
         setup_search parser, flags
-        flags.on parser, "--status=STATUS", "Filter by status (#{PRINTER_STATUSES.join(", ")})"
+        flags.on parser, "--status=STATUS", "Filter by status (#{PrinterStatus::STATUSES.join(", ")})"
         flags.on parser, "--type=TYPE", "Filter by printer type (#{PRINTER_TYPES.join(" or ")})"
         flags.on parser, "--manufacturer=NAME", "Filter by manufacturer name"
       end
