@@ -141,6 +141,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Invalid values are usage errors before the API is called, and the
   `Drar::Client` list methods accept a trailing `filters` hash. `printers list`
   gains `--web` without page flags.
+- Every list command shows the first 30 records by default, including
+  `printers list`, which trims its unpaginated printer array locally. The
+  API-backed lists keep `--page` and `--limit`; a `--limit`
+  larger than the endpoint's maximum page size (100 records per page for the
+  fulfillment lists, 50 for `requests list`) now fetches subsequent pages
+  automatically in the background until the requested count or available
+  total is reached, stopping early on partial or empty pages and respecting
+  the API's totals, instead of rejecting the flag as a usage error.
 - List commands no longer accept `--per-page`: `--limit` is the only fetch-size
   flag. API requests still send the `per_page` query parameter.
 - The list methods of `Drar::Client` and `Drar::Page.parse` default to 30

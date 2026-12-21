@@ -83,16 +83,16 @@ drarctl auth logout
 
 drarctl info
 
-drarctl printers list [--query=TEXT] [-S TEXT] [--search=TEXT] [--sort=SORT]
-    [--web]
+drarctl printers list [--limit=N] [--query=TEXT] [-S TEXT] [--search=TEXT]
+    [--sort=SORT] [--web]
 drarctl printers create [flags]
 drarctl printers update <id> [flags]
 drarctl printers status <id> [STATUS]
 drarctl printers delete <id>
-drarctl printer-manufacturers list [--query=TEXT] [-S TEXT] [--search=TEXT]
-    [--sort=SORT] [--web]
-drarctl printer-models list [--manufacturer-id=ID] [--query=TEXT] [-S TEXT]
+drarctl printer-manufacturers list [--limit=N] [--query=TEXT] [-S TEXT]
     [--search=TEXT] [--sort=SORT] [--web]
+drarctl printer-models list [--limit=N] [--manufacturer-id=ID] [--query=TEXT]
+    [-S TEXT] [--search=TEXT] [--sort=SORT] [--web]
 
 drarctl requests list [--page=N] [--limit=N]
     [--query=TEXT] [-S TEXT] [--search=TEXT] [--type=TYPE]
@@ -117,10 +117,19 @@ drarctl fulfillment-reports list [--page=N] [--limit=N]
 drarctl fulfillment-reports get <id>
 ```
 
-Every paginated list reads one page: `--page` picks it (default 1) and
-`--limit` sets its size (default 30).
-`requests list` takes at most 50 records per page, the API's cap. The other
-flags are the filters the API supports, passed through under the API's names:
+Every list command shows at most the first 30 records by default. The
+API-backed lists (`requests`, `fulfillment-requests` and
+`fulfillment-reports`) read one page at a time: `--page` picks the starting
+page (default 1) and `--limit` sets how many records to show (default 30).
+A request asks for at most 100 records
+per page (50 for `requests list`, the API's cap), and a `--limit` larger than
+that page size is fetched automatically across subsequent pages in the
+background until the requested number of records or the endpoint's available
+total is reached. Pagination stops early on a partial or empty page and
+respects the API's reported total pages and count. `printers list` reads the
+account's whole array in one request and shows the first 30 records unless
+`--limit` overrides it; it has no page flags. The other flags are the
+filters the API supports, passed through under the API's names:
 a boolean flag is true when passed alone and takes `=true`/`=false` otherwise,
 and list filters are comma separated. `-S` is the short form of `--search`,
 which is itself an alias for `--query`. Every list command takes `--query` and
@@ -139,7 +148,8 @@ usage error (exit `2`) before the API is called.
 `--web` opens the matching page in
 the DrukArmy web app on a terminal, and prints the URL otherwise;
 `DRAR_WEB_URL` moves the web app from `https://app.drukarmy.org.ua`.
-`printers list` answers with the whole list at once, so it has no page flags;
+`printers list` answers with the whole printer array at once, so it has no
+`--page` flag; `--limit` trims that list (default 30), and
 it still takes `--web`.
 
 `info` prints the current session without making a request: the API URL,
@@ -148,8 +158,8 @@ expired. Tokens are shown in full, so run it only in a trusted terminal. It
 reads the session file, so an encrypted one asks for its passphrase.
 
 Lists start with a gh-style summary such as `Showing 2 of 2 requests`: the
-number of records on this page and the endpoint's total count, or the number
-of records returned for the bare-array printer and manufacturer endpoints.
+number of records shown and the endpoint's total count, or the number of
+matching records for the bare-array printer and manufacturer endpoints.
 In `text` output the summary is dimmed when color is on; `json` and
 `markdown` output stay free of it. Lists print the useful columns.
 `requests list` shows a request's `id`,

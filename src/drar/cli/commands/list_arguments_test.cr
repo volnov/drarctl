@@ -164,13 +164,22 @@ class CLICommandsListArgumentsTest < Minitest::Test
   end
 
   def test_page_flags_are_documented
-    PAGINATED_COMMANDS.each do |command|
+    [
+      {["requests", "list"], "50"},
+      {["fulfillment-requests", "list"], "100"},
+      {["fulfillment-reports", "list"], "100"},
+    ].each do |command, max|
       code, output, error = run_cli(command + ["--help"], no_env)
 
       assert_equal 0, code
       assert_empty error
       assert_help output, "--page=N", "Page to read (default 1)"
-      assert_help output, "--limit=N", "Number of records to fetch (default 30)"
+
+      limit_line = output.lines.find(&.includes?("--limit=N"))
+      assert limit_line, "the help does not list --limit=N"
+      assert_includes limit_line.not_nil!, "default 30"
+      assert_includes limit_line.not_nil!, "max #{max}"
+      assert_match /paginate/i, limit_line.not_nil!
       refute_includes output, "--per-page"
     end
   end
@@ -602,18 +611,70 @@ class CLICommandsListArgumentsTest < Minitest::Test
     )
   end
 
-  def test_requests_refuses_a_page_size_above_the_cap
-    assert_usage(["requests", "list", "--limit=100"], "--limit must be at most 50")
+  def test_requests_page_size_cap_paginates
+    with_server do |server|
+      server.request_records.clear
+      60.times { |index| server.request_records << JSON.parse(%({"id": #{index + 1}})) }
+
+      code, output, error = run_cli(["requests", "list", "--limit=50", "--format=json"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal 50, JSON.parse(output).as_a.size
+      assert_equal ["page=1&per_page=50"], server.calls.map { |call| call.query || "" }
+
+      server.calls.clear
+      code, output, error = run_cli(["requests", "list", "--limit=51", "--format=json"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal 51, JSON.parse(output).as_a.size
+      assert_equal ["page=1&per_page=50", "page=2&per_page=50"], server.calls.map { |call| call.query || "" }
+    end
   end
 
-  def test_fulfillment_requests_page_size_cap
-    assert_query(["fulfillment-requests", "list", "--limit=100"], defaults({"per_page" => "100"}))
-    assert_usage(["fulfillment-requests", "list", "--limit=101"], "--limit must be at most 100")
+  def test_fulfillment_requests_page_size_cap_paginates
+    with_server do |server|
+      server.fulfillment_request_records.clear
+      120.times { |index| server.fulfillment_request_records << JSON.parse(%({"id": #{index + 1}})) }
+
+      code, output, error = run_cli(["fulfillment-requests", "list", "--limit=100", "--format=json"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal 100, JSON.parse(output).as_a.size
+      assert_equal ["page=1&per_page=100"], server.calls.map { |call| call.query || "" }
+
+      server.calls.clear
+      code, output, error = run_cli(["fulfillment-requests", "list", "--limit=101", "--format=json"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal 101, JSON.parse(output).as_a.size
+      assert_equal ["page=1&per_page=100", "page=2&per_page=100"], server.calls.map { |call| call.query || "" }
+    end
   end
 
-  def test_fulfillment_reports_page_size_cap
-    assert_query(["fulfillment-reports", "list", "--limit=100"], defaults({"per_page" => "100"}))
-    assert_usage(["fulfillment-reports", "list", "--limit=101"], "--limit must be at most 100")
+  def test_fulfillment_reports_page_size_cap_paginates
+    with_server do |server|
+      server.fulfillment_report_records.clear
+      120.times { |index| server.fulfillment_report_records << JSON.parse(%({"id": #{index + 1}})) }
+
+      code, output, error = run_cli(["fulfillment-reports", "list", "--limit=100", "--format=json"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal 100, JSON.parse(output).as_a.size
+      assert_equal ["page=1&per_page=100"], server.calls.map { |call| call.query || "" }
+
+      server.calls.clear
+      code, output, error = run_cli(["fulfillment-reports", "list", "--limit=101", "--format=json"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal 101, JSON.parse(output).as_a.size
+      assert_equal ["page=1&per_page=100", "page=2&per_page=100"], server.calls.map { |call| call.query || "" }
+    end
   end
 
   def test_a_bare_boolean_does_not_swallow_the_next_flag
