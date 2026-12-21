@@ -444,7 +444,8 @@ module Drar
         hash = data.as_h
         errors = Hash(String, Array(Tuple(String, String))).new
 
-        add_printer_string_error(errors, hash, "name", required: true)
+        model = hash["printer_model_id"]?
+        add_printer_string_error(errors, hash, "name", required: model.nil? || model.raw.nil?)
         add_printer_string_error(errors, hash, "custom_name", required: false)
         add_printer_string_error(errors, hash, "image_url", required: false)
         add_printer_printer_type_error(errors, hash)

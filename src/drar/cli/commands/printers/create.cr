@@ -26,7 +26,8 @@ module Drar
         {"image_url", "image-url"},
       ]
 
-      # The fields every create must send, and the flag that sets each.
+      # The fields every create must send, and the flag that sets each. `name`
+      # is required only when no printer model is given.
       REQUIRED = [
         {"name", "name"},
         {"x_size", "x-size"},
@@ -39,19 +40,19 @@ module Drar
       def examples : Array(String)
         [
           %(drarctl printers create --name="Prusa MK4" --x-size=250 --y-size=210 --z-size=220 --printer-type=FDM --printer-manufacturer-id=1),
-          %(drarctl printers create --name="Elegoo Mars" --x-size=120 --y-size=68 --z-size=150 --printer-type=SLA --printer-manufacturer-id=2 --printer-model-id=10),
+          %(drarctl printers create --x-size=120 --y-size=68 --z-size=150 --printer-type=SLA --printer-manufacturer-id=2 --printer-model-id=10),
         ]
       end
 
       def setup(parser : OptionParser, flags : Flags) : Nil
-        flags.on parser, "--name=NAME", "Printer name (required)"
+        flags.on parser, "--name=NAME", "Printer name (required unless --printer-model-id is given)"
         flags.on parser, "--custom-name=NAME", "Custom printer name"
         flags.on parser, "--x-size=N", "X build volume in mm (required)"
         flags.on parser, "--y-size=N", "Y build volume in mm (required)"
         flags.on parser, "--z-size=N", "Z build volume in mm (required)"
         flags.on parser, "--printer-type=TYPE", "Printer type: #{TYPES.join(" or ")} (required)"
         flags.on parser, "--printer-manufacturer-id=N", "Printer manufacturer id (required)"
-        flags.on parser, "--printer-model-id=N", "Printer model id"
+        flags.on parser, "--printer-model-id=N", "Printer model id (optional)"
         flags.on parser, "--filament-size-id=N", "Filament size id"
         flags.on parser, "--image-url=URL", "Printer image URL"
       end
@@ -79,10 +80,17 @@ module Drar
         fields
       end
 
+      # Reports every missing required flag at once.
       private def require_fields(raw : Hash(String, String)) : Nil
-        REQUIRED.each do |key, flag|
-          raise UsageError.new("printers create needs --#{flag}") unless raw.has_key?(key)
+        missing = REQUIRED.compact_map do |key, flag|
+          next if key == "name" && raw.has_key?("printer_model_id")
+          next if raw.has_key?(key)
+
+          "--#{flag}"
         end
+        return if missing.empty?
+
+        raise UsageError.new("printers create needs #{missing.join(", ")}")
       end
 
       private def build_fields(raw : Hash(String, String)) : Hash(String, String?)

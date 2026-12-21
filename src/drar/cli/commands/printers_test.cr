@@ -339,15 +339,20 @@ class CLICommandsPrintersTest < Minitest::Test
     end
   end
 
-  # The required flags of `printers create` and a valid value for each.
-  REQUIRED_CREATE_FLAGS = [
-    {"name", "Prusa MK4"},
+  # The flags `printers create` always requires, and a valid value for each.
+  ALWAYS_REQUIRED_CREATE_FLAGS = [
     {"x-size", "250"},
     {"y-size", "210"},
     {"z-size", "220"},
     {"printer-type", "FDM"},
     {"printer-manufacturer-id", "1"},
   ]
+
+  # Every flag `printers create` requires when --printer-model-id is absent,
+  # and a valid value for each. --name is required only in that case.
+  REQUIRED_CREATE_FLAGS = [
+    {"name", "Prusa MK4"},
+  ] + ALWAYS_REQUIRED_CREATE_FLAGS
 
   # Runs `printers create` with every required flag and the values in
   # *replacements*, with optional flags in *replacements* appended.
@@ -365,11 +370,11 @@ class CLICommandsPrintersTest < Minitest::Test
     args
   end
 
-  # Runs `printers create` with every required flag except *missing*.
-  private def create_args_without(missing : String) : Array(String)
+  # Runs `printers create` with every required flag except the *missing* ones.
+  private def create_args_without(*missing : String) : Array(String)
     args = ["printers", "create"]
     REQUIRED_CREATE_FLAGS.each do |flag, value|
-      next if flag == missing
+      next if missing.includes?(flag)
       args << "--#{flag}=#{value}"
     end
     args
@@ -384,6 +389,19 @@ class CLICommandsPrintersTest < Minitest::Test
       assert_equal 2, code
       assert_empty output
       assert_includes error, message
+      assert_empty server.calls
+    end
+  end
+
+  # Asserts *args* fail as a usage error whose whole message is exactly
+  # *message*, before signing in or calling the API.
+  private def assert_create_usage_exactly(args : Array(String), message : String) : Nil
+    with_server do |server|
+      code, output, error = run_cli(args, signed_out_env(server))
+
+      assert_equal 2, code
+      assert_empty output
+      assert_equal "drarctl: #{message}\n", error
       assert_empty server.calls
     end
   end
@@ -412,18 +430,41 @@ class CLICommandsPrintersTest < Minitest::Test
 
   def test_create_requires_every_required_flag_before_the_api_call
     REQUIRED_CREATE_FLAGS.each do |flag, _value|
-      assert_create_usage(create_args_without(flag), "printers create needs --#{flag}")
+      assert_create_usage_exactly(create_args_without(flag), "printers create needs --#{flag}")
     end
   end
 
-  def test_create_reports_the_first_missing_required_flag_in_order
+  def test_create_reports_every_missing_required_flag_at_once
+    assert_create_usage_exactly(
+      ["printers", "create"],
+      "printers create needs --name, --x-size, --y-size, --z-size, --printer-type, --printer-manufacturer-id",
+    )
+  end
+
+  def test_create_reports_missing_required_flags_in_the_documented_order
     [
-      {["--x-size=250", "--y-size=210", "--z-size=220", "--printer-type=FDM", "--printer-manufacturer-id=1"], "name"},
-      {["--name=Prusa MK4", "--y-size=210", "--z-size=220", "--printer-type=FDM", "--printer-manufacturer-id=1"], "x-size"},
-      {["--name=Prusa MK4", "--x-size=250"], "y-size"},
-    ].each do |flags, missing|
-      assert_create_usage(["printers", "create"] + flags, "printers create needs --#{missing}")
+      {
+        ["--name=Prusa MK4"],
+        "printers create needs --x-size, --y-size, --z-size, --printer-type, --printer-manufacturer-id",
+      },
+      {
+        ["--name=Prusa MK4", "--x-size=250", "--printer-type=FDM"],
+        "printers create needs --y-size, --z-size, --printer-manufacturer-id",
+      },
+      {
+        ["--y-size=210", "--printer-manufacturer-id=1"],
+        "printers create needs --name, --x-size, --z-size, --printer-type",
+      },
+    ].each do |flags, message|
+      assert_create_usage_exactly(["printers", "create"] + flags, message)
     end
+  end
+
+  def test_create_does_not_require_a_name_with_a_printer_model_id
+    assert_create_usage_exactly(
+      ["printers", "create", "--printer-model-id=10"],
+      "printers create needs --x-size, --y-size, --z-size, --printer-type, --printer-manufacturer-id",
+    )
   end
 
   def test_create_rejects_empty_flag_values_before_the_api_call
@@ -537,6 +578,25 @@ class CLICommandsPrintersTest < Minitest::Test
     end
   end
 
+  def test_create_succeeds_without_a_name_when_a_printer_model_id_is_given
+    with_server do |server|
+      args = create_args_without("name") + ["--printer-model-id=10"]
+      code, output, error = run_cli(args, api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_match /id\s+10/, output
+
+      call = server.calls.last
+      assert_equal "POST", call.method
+      assert_equal Drar::Client::USER_PRINTERS_PATH, call.path
+
+      body = JSON.parse(call.body.not_nil!)
+      assert_equal 10, body["printer_model_id"].as_i
+      refute body.as_h.has_key?("name")
+    end
+  end
+
   def test_create_reports_a_422_validation_error_from_the_api
     with_server do |server|
       long_name = "a" * 256
@@ -569,6 +629,41 @@ class CLICommandsPrintersTest < Minitest::Test
       )
       assert_equal "POST", server.calls.last.method
       assert_equal Drar::Client::USER_PRINTERS_PATH, server.calls.last.path
+    end
+  end
+
+  def test_client_create_printer_accepts_a_model_without_a_name
+    Drar::Fake::Server.run do |server|
+      created = server.client.create_printer({
+        "x_size"                  => 200,
+        "y_size"                  => 200,
+        "z_size"                  => 200,
+        "printer_type"            => "FDM",
+        "printer_manufacturer_id" => 1,
+        "printer_model_id"        => 10,
+      })
+
+      assert_equal 10, created["id"].as_i
+      record = server.printer_records.last
+      assert_equal 10, record["printer_model_id"].as_i
+      refute record.as_h.has_key?("name")
+    end
+  end
+
+  def test_client_create_printer_without_a_name_or_model_reports_name
+    Drar::Fake::Server.run do |server|
+      error = assert_raises(Drar::ClientError) do
+        server.client.create_printer({
+          "x_size"                  => 200,
+          "y_size"                  => 200,
+          "z_size"                  => 200,
+          "printer_type"            => "FDM",
+          "printer_manufacturer_id" => 1,
+        })
+      end
+
+      assert_equal 422, error.response.try(&.status_code)
+      assert_match "name is missing", error.message.to_s
     end
   end
 
@@ -624,21 +719,34 @@ class CLICommandsPrintersTest < Minitest::Test
 
     assert_equal 0, code
     assert_empty error
-    REQUIRED_CREATE_FLAGS.each do |flag, _value|
+    ALWAYS_REQUIRED_CREATE_FLAGS.each do |flag, _value|
       line = output.lines.find(&.strip.starts_with?("--#{flag}"))
       assert line, "the help does not list --#{flag}"
       assert_includes line.not_nil!, "(required)"
     end
+
+    name_line = output.lines.find(&.strip.starts_with?("--name"))
+    assert name_line, "the help does not list --name"
+    assert_includes name_line.not_nil!, "--printer-model-id"
+    assert_match /required unless/i, name_line.not_nil!
+    refute_match /\(required\)\s*$/, name_line.not_nil!
+
+    model_line = output.lines.find(&.strip.starts_with?("--printer-model-id"))
+    assert model_line, "the help does not list --printer-model-id"
+    assert_match /optional/i, model_line.not_nil!
+
     assert_includes output, "FDM"
     assert_includes output, "SLA"
 
     examples = output.lines.select(&.starts_with?("  $ "))
     refute_empty examples
     examples.each do |example|
-      REQUIRED_CREATE_FLAGS.each do |flag, _value|
+      ALWAYS_REQUIRED_CREATE_FLAGS.each do |flag, _value|
         assert_includes example, "--#{flag}"
       end
     end
+    assert examples.any? { |example| example.includes?("--printer-model-id") && !example.includes?("--name") },
+      "no example uses --printer-model-id without --name"
   end
 
   def test_update_sends_a_put_with_only_the_provided_fields
@@ -1701,15 +1809,8 @@ class CLICommandsPrintersTest < Minitest::Test
     end
   end
 
-  def test_create_without_a_name_is_a_usage_error
-    with_server do |server|
-      code, output, error = run_cli(["printers", "create"], api_env(server))
-
-      assert_equal 2, code
-      assert_empty output
-      assert_match "printers create needs --name", error
-      assert_empty server.calls
-    end
+  def test_create_without_a_name_or_model_is_a_usage_error
+    assert_create_usage_exactly(create_args_without("name"), "printers create needs --name")
   end
 
   def test_update_without_fields_is_a_usage_error
