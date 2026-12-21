@@ -167,6 +167,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `--printer-type` and `--printer-manufacturer-id`, validates positive sizes
   and ids and rejects empty flag values before calling the API. `--printer-type`
   accepts `FDM` or `SLA` in any case and sends the uppercase value.
+- `printers update` validates its flags like `printers create`: sizes and ids
+  are positive integers, `--printer-type` accepts `FDM` or `SLA` in any case,
+  `--status` takes a known status and empty values are refused before the API
+  is called.
 - Validation errors with a `null` code name the missing field, for example
   `x_size is missing`.
 - `Drar::Fake::Server` validates `POST /api/user_printers` like the API and

@@ -163,6 +163,8 @@ usage error (exit `2`) before the API is called or `--web` opens.
 `--printer-manufacturer-id`. Sizes and ids must be positive integers and no flag
 takes an empty value. A bad value stops with a usage error (exit `2`) before the
 API is called; the API's `422` validation errors are reported as errors.
+`printers update` validates the values it is given the same way, and
+`--status` takes `working`, `updating`, `broken` or `maintenance`.
 
 `--web` opens the matching page in
 the DrukArmy web app on a terminal, and prints the URL otherwise;
