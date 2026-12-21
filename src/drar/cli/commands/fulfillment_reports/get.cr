@@ -8,6 +8,7 @@ module Drar
       getter action : String = "get"
       getter summary : String = "Get one fulfillment report"
       getter arity : Arity = Arity::One
+      getter usage_arguments : String = "<id>"
 
       def run(options : Options, output : IO) : Int32
         id = id_argument(options)

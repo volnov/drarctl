@@ -106,7 +106,10 @@ module Drar
       # Writes *command*'s summary and the flags it takes: its own first, then
       # the global ones.
       def action(io : IO, command : Command) : Nil
-        io.puts "Usage: drarctl #{command.resource} #{command.action}#{arguments(command.arity)} [flags]"
+        usage = "Usage: drarctl #{command.resource} #{command.action}"
+        arguments = command.usage_arguments
+        usage += " #{arguments}" unless arguments.empty?
+        io.puts "#{usage} [flags]"
         io.puts
         io.puts command.summary
 
@@ -127,15 +130,6 @@ module Drar
           io.puts
           io.puts "EXAMPLES"
           examples.each { |example| io.puts "  $ #{example}" }
-        end
-      end
-
-      # What the usage line says about the arguments.
-      def arguments(arity : Command::Arity) : String
-        case arity
-        in .none? then ""
-        in .one?  then " <argument>"
-        in .list? then " <argument>..."
         end
       end
 

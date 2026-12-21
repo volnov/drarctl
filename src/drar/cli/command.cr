@@ -26,6 +26,18 @@ module Drar
         Arity::None
       end
 
+      # The arguments the usage line shows after the action, flags aside.
+      #
+      # Empty when the command takes none. A command that names what it takes
+      # overrides this with the bare text, such as `<id>`.
+      def usage_arguments : String
+        case arity
+        in .none? then ""
+        in .one?  then "<argument>"
+        in .list? then "<argument>..."
+        end
+      end
+
       # Does the work and returns the exit code.
       abstract def run(options : Options, output : IO) : Int32
 

@@ -691,6 +691,22 @@ class CLICommandsPrintersTest < Minitest::Test
     end
   end
 
+  def test_delete_help_names_the_id_argument
+    code, output, error = run_cli(["printers", "delete", "--help"], no_env)
+
+    assert_equal 0, code
+    assert_empty error
+    assert_includes output, "Usage: drarctl printers delete <id> [flags]"
+  end
+
+  def test_update_help_names_the_id_argument
+    code, output, error = run_cli(["printers", "update", "--help"], no_env)
+
+    assert_equal 0, code
+    assert_empty error
+    assert_includes output, "Usage: drarctl printers update <id> [flags]"
+  end
+
   def test_delete_sends_a_delete_request
     with_server do |server|
       code, _output, error = run_cli(["printers", "delete", "7"], api_env(server))

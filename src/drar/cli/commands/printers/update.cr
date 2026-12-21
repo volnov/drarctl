@@ -8,6 +8,7 @@ module Drar
       getter action : String = "update"
       getter summary : String = "Update a printer"
       getter arity : Arity = Arity::One
+      getter usage_arguments : String = "<id>"
 
       def examples : Array(String)
         [

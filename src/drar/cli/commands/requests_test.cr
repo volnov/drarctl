@@ -626,7 +626,7 @@ class CLICommandsRequestsTest < Minitest::Test
 
     assert_equal 0, code
     assert_empty error
-    assert_includes output, "Usage: drarctl requests get <argument> [flags]"
+    assert_includes output, "Usage: drarctl requests get <id> [flags]"
     assert_includes output, "Get one request"
   end
 

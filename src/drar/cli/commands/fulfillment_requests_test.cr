@@ -175,7 +175,7 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
 
     assert_equal 0, code
     assert_empty error
-    assert_includes output, "Usage: drarctl fulfillment-requests get <argument> [flags]"
+    assert_includes output, "Usage: drarctl fulfillment-requests get <id> [flags]"
     assert_includes output, "Get one fulfillment request"
   end
 

@@ -9,6 +9,11 @@ module Drar
         Arity::One
       end
 
+      # A one-record action names the id it takes.
+      def usage_arguments : String
+        arity.one? ? "<id>" : super
+      end
+
       # The id argument, as the positive number the API takes.
       def id(options : Options) : String
         id_argument(options)

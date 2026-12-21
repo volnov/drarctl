@@ -479,12 +479,36 @@ class CLITest < Minitest::Test
     assert_heading output, "GLOBAL OPTIONS"
   end
 
-  def test_the_action_help_says_how_many_arguments_the_command_takes
+  def test_the_action_help_names_the_arguments_the_command_takes
     _code, none, _error = run_cli(["requests", "list", "-h"], no_env)
     _code, one, _error = run_cli(["requests", "get", "-h"], no_env)
 
     assert_includes none, "Usage: drarctl requests list [flags]"
-    assert_includes one, "Usage: drarctl requests get <argument> [flags]"
+    assert_includes one, "Usage: drarctl requests get <id> [flags]"
+  end
+
+  def test_action_help_never_shows_the_generic_argument_placeholder
+    Drar::CLI::COMMANDS.each do |command|
+      name = "#{command.resource} #{command.action}"
+
+      code, output, error = run_cli([command.resource, command.action, "--help"], no_env)
+
+      assert_equal 0, code, "#{name} --help should succeed"
+      assert_empty error, "#{name} --help should print nothing to stderr"
+      usage = output.lines.find(&.starts_with?("Usage: ")) || flunk("#{name} --help should print a Usage line:\n#{output}")
+
+      case command.arity
+      in .none?
+        assert_equal "Usage: drarctl #{name} [flags]", usage
+      in .one?
+        assert_equal "Usage: drarctl #{name} <id> [flags]", usage,
+          "#{name} takes one argument, which is expected to be an <id>"
+      in .list?
+        assert usage.starts_with?("Usage: drarctl #{name}"),
+          "#{name} should name its resource and action in the usage line, got #{usage.inspect}"
+        flunk("a List command (#{name}) now exists: its expected placeholder must be added to this test")
+      end
+    end
   end
 
   def test_the_action_help_is_reached_before_the_arguments_are_checked
@@ -492,7 +516,7 @@ class CLITest < Minitest::Test
 
     assert_equal 0, code
     assert_empty error
-    assert_includes output, "Usage: drarctl requests get <argument> [flags]"
+    assert_includes output, "Usage: drarctl requests get <id> [flags]"
   end
 
   def test_help_reads_out_a_topic

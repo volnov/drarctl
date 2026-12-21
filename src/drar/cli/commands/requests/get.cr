@@ -8,6 +8,7 @@ module Drar
       getter action : String = "get"
       getter summary : String = "Get one request"
       getter arity : Arity = Arity::One
+      getter usage_arguments : String = "<id>"
 
       PRINT_SPEC_DETAIL_FIELDS = %w[
         print_weight supports color filament_type_ids nozzle_diameters
