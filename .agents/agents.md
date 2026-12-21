@@ -11,6 +11,10 @@ Start here, then read the document for the task:
 
 - Work on every feature in a dedicated git branch and worktree, never on
   `master` or the shared `todo` branch, to avoid conflicts with other agents.
+- Before starting work, check the current branch/worktree. If it is `master`,
+  `todo`, or already occupied by another agent's task, stop and ask the user to
+  create or switch to a dedicated worktree before proceeding. Never silently
+  continue in a shared or foreign worktree.
 - Commit, tag and push only in that branch/worktree, and only when the user
   explicitly asks.
 - Tests for an implementation you wrote are written by a separate agent. Do not
