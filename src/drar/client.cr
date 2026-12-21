@@ -444,7 +444,8 @@ module Drar
     # `GET /api/printers/manufacturers`: the printer manufacturers catalog.
     def printer_manufacturers : Array(JSON::Any)
       body = auth_request("GET", PRINTER_MANUFACTURERS_PATH).body
-      manufacturers = JSON.parse(body).as_a?
+      json = JSON.parse(body)
+      manufacturers = json.as_a? || json["results"]?.try(&.as_a?)
 
       manufacturers || raise Error.new("the API returned no manufacturer list")
     rescue JSON::ParseException

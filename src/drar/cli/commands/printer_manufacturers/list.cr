@@ -19,9 +19,9 @@ module Drar
       end
 
       def setup(parser : OptionParser, flags : Flags) : Nil
-        setup_pagination parser, flags
         setup_output parser, flags
         setup_search parser, flags
+        flags.on parser, "--limit=N", "Number of records to show"
       end
 
       def records_for(options : Options) : Array(Record)
@@ -35,7 +35,8 @@ module Drar
         full = records.size
         records = narrow(records, options)
         remember_total(full)
-        records.first(page_size(options))
+        limit = (options.flags.set?("limit") ? options.flags["limit"] : nil).try(&.to_i?) || 30
+        records.first(limit)
       end
     end
 

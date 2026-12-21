@@ -19,9 +19,10 @@ module Drar
       end
 
       def setup(parser : OptionParser, flags : Flags) : Nil
-        setup_pagination parser, flags
         setup_output parser, flags
         setup_search parser, flags
+        flags.on parser, "--limit=N", "Number of records to show"
+        flags.on parser, "--type=TYPE", "Filter by printer type (FDM or SLA)"
         flags.on parser, "--manufacturer-id=ID", "Filter by manufacturer id"
         flags.on parser, "--manufacture-id=ID", "Filter by manufacturer id"
       end
@@ -38,19 +39,31 @@ module Drar
                   else
                     options.client.printer_manufacturers.flat_map do |manufacturer|
                       id = Fields.value(manufacturer, "id")
-                      id ? options.client.printer_models(id) : [] of JSON::Any
+                      next [] of JSON::Any unless id
+                      begin
+                        options.client.printer_models(id)
+                      rescue
+                        [] of JSON::Any
+                      end
                     end
                   end
 
         mapped = records.map do |json|
+          size = [Fields.value(json, "x_size"), Fields.value(json, "y_size"), Fields.value(json, "z_size")].compact
           Record{
             "id"   => Fields.value(json, "id"),
             "name" => Fields.value(json, "name"),
             "type" => Fields.value(json, "printer_type"),
-            "x"    => Fields.value(json, "x_size"),
-            "y"    => Fields.value(json, "y_size"),
-            "z"    => Fields.value(json, "z_size"),
+            "size" => size.empty? ? nil : size.join("x"),
           }
+        end
+
+        if type = text(options, "type")
+          mapped = mapped.select { |r| r["type"]?.to_s.downcase == type.downcase }
+        end
+
+        if type = text(options, "type")
+          mapped = mapped.select { |r| r["type"]?.to_s.downcase == type.downcase }
         end
 
         if query = search_query(options)
@@ -73,7 +86,8 @@ module Drar
 
         full = mapped.size
         remember_total(full)
-        mapped.first(page_size(options))
+        limit = (options.flags.set?("limit") ? options.flags["limit"] : nil).try(&.to_i?) || 30
+        mapped.first(limit)
       end
     end
 
