@@ -99,6 +99,14 @@ class CLITest < Minitest::Test
     assert_match "unknown flag --scope", error
   end
 
+  def test_the_client_id_flag_is_only_for_auth_login
+    code, output, error = run_cli(["requests", "list", "--client-id=client-42"], no_env)
+
+    assert_equal 2, code
+    assert_empty output
+    assert_match "unknown flag --client-id", error
+  end
+
   def test_the_program_help_lists_the_resources_and_the_topics
     code, output, error = run_cli(["help"], no_env)
 
@@ -125,8 +133,8 @@ class CLITest < Minitest::Test
 
     assert_includes output, "--api-url=URL"
     assert_includes output, "DRAR_API_URL"
-    assert_includes output, "--client-id=UUID"
-    assert_includes output, "DRAR_CLIENT_ID"
+    refute_includes output, "--client-id=UUID"
+    refute_includes output, "DRAR_CLIENT_ID"
     refute_includes output, "--scope=SCOPES"
     refute_includes output, "DRAR_SCOPE"
     assert_includes output, "--format=FORMAT"
@@ -171,6 +179,27 @@ class CLITest < Minitest::Test
     assert_empty error
     refute_includes output, "--scope"
     refute_includes output, "DRAR_SCOPE"
+  end
+
+  def test_auth_login_help_lists_the_client_id_flag_under_its_own_heading
+    code, output, error = run_cli(["auth", "login", "--help"], no_env)
+
+    assert_equal 0, code
+    assert_empty error
+    assert_heading output, "AUTH LOGIN OPTIONS"
+    assert_includes output, "--client-id=UUID"
+    assert_includes output, "DRAR_CLIENT_ID"
+    assert flag_line_index(output, "--client-id=UUID") > flag_line_index(output, "AUTH LOGIN OPTIONS")
+    assert flag_line_index(output, "--client-id=UUID") < flag_line_index(output, "GLOBAL OPTIONS")
+  end
+
+  def test_requests_list_help_does_not_list_the_client_id_flag
+    code, output, error = run_cli(["requests", "list", "--help"], no_env)
+
+    assert_equal 0, code
+    assert_empty error
+    refute_includes output, "--client-id"
+    refute_includes output, "DRAR_CLIENT_ID"
   end
 
   def test_the_insecure_flag_leaves_an_http_request_working
@@ -669,7 +698,6 @@ class CLITest < Minitest::Test
   private def global_flags : Array(String)
     [
       "--api-url=URL",
-      "--client-id=UUID",
       "--format=FORMAT",
       "--color",
       "--no-color",

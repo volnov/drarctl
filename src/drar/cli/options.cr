@@ -22,8 +22,14 @@ module Drar
       # The web app base URL `--web` opens, from `DRAR_WEB_URL` or the public one.
       getter web_url : String
 
-      # The public OAuth client id, from `--client-id` or `DRAR_CLIENT_ID`.
-      getter client_id : String?
+      # The public OAuth client id `auth login` uses, from its `--client-id`
+      # flag or `DRAR_CLIENT_ID`.
+      def client_id : String?
+        value = @flags["client-id"]?
+        return value.presence if value
+
+        @env[ENV_CLIENT_ID]?.presence
+      end
 
       # The scopes `auth login` asks for, from its `--scope` flag,
       # `DRAR_SCOPE` or the default.
@@ -84,7 +90,6 @@ module Drar
         @insecure = false
         @api_url = @env[ENV_API_URL]?.presence || DEFAULT_API_URL
         @web_url = (@env[ENV_WEB_URL]?.presence || DEFAULT_WEB_URL).rstrip("/")
-        @client_id = @env[ENV_CLIENT_ID]?.presence
         @format = @env[ENV_FORMAT]?.presence || Formatter::DEFAULT
         @color = nil
         @session = session || Session.from_env(@env)
@@ -157,9 +162,6 @@ module Drar
       private def setup_global(parser : OptionParser) : Nil
         parser.on("--api-url=URL", "API base URL (#{ENV_API_URL})") do |value|
           @api_url = value.presence || DEFAULT_API_URL
-        end
-        parser.on("--client-id=UUID", "OAuth client id (#{ENV_CLIENT_ID})") do |value|
-          @client_id = value.presence
         end
         parser.on("--format=FORMAT", "Render the records as #{Formatter.names.join(", ")} (#{ENV_FORMAT})") do |value|
           @format = value

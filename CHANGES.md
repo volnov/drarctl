@@ -56,6 +56,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `--client-id` is an `auth login` flag only: other commands refuse it instead
+  of accepting and ignoring it, and the program help no longer advertises it.
+  `DRAR_CLIENT_ID` and the prompt are unchanged.
 - `--scope` is an `auth login` flag only: other commands refuse it instead of
   accepting and ignoring it, and the program help no longer advertises it.
   `DRAR_SCOPE` and the default scope are unchanged.

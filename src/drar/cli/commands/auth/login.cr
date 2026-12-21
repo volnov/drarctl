@@ -20,6 +20,7 @@ module Drar
       end
 
       def setup(parser : OptionParser, flags : Flags) : Nil
+        flags.on parser, Flag.new("--client-id=UUID", "OAuth client id", env: Options::ENV_CLIENT_ID)
         flags.on parser, Flag.new("--scope=SCOPES", "Scopes auth login asks for", env: Options::ENV_SCOPE)
       end
 

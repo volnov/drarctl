@@ -30,10 +30,11 @@ verification link on stderr, and polls `POST /api/oauth/token` until the user
 approves the code in the DrukArmy cabinet. On success it saves the tokens to the
 session file and prints the `auth me` record.
 
-`auth login` takes `--scope=SCOPES` (or `DRAR_SCOPE`) to choose the scopes it
+`auth login` takes `--client-id=UUID` (or `DRAR_CLIENT_ID`) for the public
+OAuth client id, and `--scope=SCOPES` (or `DRAR_SCOPE`) to choose the scopes it
 asks for; the default is
 `user read:requests read:printers manage:printers`. No other command takes
-`--scope`.
+`--client-id` or `--scope`.
 
 The sign-in survives the process: the next run reads it back. An open
 `drarctl>` shell also picks up changes from another terminal. With no command
@@ -201,7 +202,7 @@ revokes the connection.
 | Flag               | Environment      | Default                            | Meaning                                       |
 | ------------------ | ---------------- | ---------------------------------- | --------------------------------------------- |
 | `--api-url=URL`    | `DRAR_API_URL`   | `https://api.drukarmy.org.ua`      | API base URL                                  |
-| `--client-id=UUID` | `DRAR_CLIENT_ID` | none                               | Public OAuth client id                        |
+| `--client-id=UUID` | `DRAR_CLIENT_ID` | none                               | Public OAuth client id (an `auth login` flag) |
 | `--format=FORMAT`  | `DRAR_FORMAT`    | `text`                             | `text`, `json` or `markdown`                  |
 | `--web`            | `DRAR_WEB_URL`   | `https://app.drukarmy.org.ua`       | Open a list in the web app (a list flag)      |
 | `--color`          | —                | on a TTY                           | Colorize text output                          |

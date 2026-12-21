@@ -48,10 +48,21 @@ class CLIOptionsTest < Minitest::Test
     assert_equal "env-client", chosen.client_id
   end
 
+  def test_the_client_id_flag_is_read_for_auth_login
+    chosen = options(
+      ["auth", "login", "--client-id=flag-client"],
+      Hash(String, String).new,
+      Drar::CLI::AuthLogin.new,
+    )
+
+    assert_equal "flag-client", chosen.client_id
+  end
+
   def test_the_client_id_flag_beats_the_environment
     chosen = options(
       ["auth", "login", "--client-id=flag-client"],
       {"DRAR_CLIENT_ID" => "env-client"},
+      Drar::CLI::AuthLogin.new,
     )
 
     assert_equal "flag-client", chosen.client_id
@@ -61,9 +72,30 @@ class CLIOptionsTest < Minitest::Test
     chosen = options(
       ["auth", "login", "--client-id="],
       {"DRAR_CLIENT_ID" => "env-client"},
+      Drar::CLI::AuthLogin.new,
     )
 
     assert_nil chosen.client_id
+  end
+
+  def test_the_client_id_flag_is_unknown_to_another_command
+    error = assert_raises(Drar::CLI::UsageError) do
+      options(
+        ["requests", "list", "--client-id=flag-client"],
+        Hash(String, String).new,
+        Drar::CLI::RequestsList.new,
+      )
+    end
+
+    assert_match "unknown flag --client-id", error.message.to_s
+  end
+
+  def test_the_client_id_flag_is_unknown_without_a_command
+    error = assert_raises(Drar::CLI::UsageError) do
+      options(["auth", "login", "--client-id=flag-client"])
+    end
+
+    assert_match "unknown flag --client-id", error.message.to_s
   end
 
   def test_the_scope_is_the_default_one_by_default
