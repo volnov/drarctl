@@ -87,7 +87,9 @@ drarctl info
 drarctl printers list [--page=N] [--limit=N] [--status=STATUS] [--type=TYPE]
     [--manufacturer=NAME] [--query=TEXT] [-S TEXT] [--search=TEXT]
     [--sort=SORT] [--web]
-drarctl printers create [flags]
+drarctl printers create --name=NAME --x-size=N --y-size=N --z-size=N
+    --printer-type=TYPE --printer-manufacturer-id=ID [--custom-name=NAME]
+    [--printer-model-id=ID] [--filament-size-id=ID] [--image-url=URL]
 drarctl printers update <id> [flags]
 drarctl printers status <id> [STATUS]
 drarctl printers delete <id>
@@ -151,6 +153,12 @@ or `maintenance`), `--type` (`FDM` or `SLA`) and a non-empty `--manufacturer`,
 and `printer-models list` takes the same `--type` values and a positive
 `--manufacturer-id` (or its `--manufacture-id` alias). A bad value stops with a
 usage error (exit `2`) before the API is called or `--web` opens.
+
+`printers create` requires `--name`, `--x-size`, `--y-size`, `--z-size`,
+`--printer-type` (`FDM` or `SLA`, case-insensitive) and
+`--printer-manufacturer-id`. Sizes and ids must be positive integers and no flag
+takes an empty value. A bad value stops with a usage error (exit `2`) before the
+API is called; the API's `422` validation errors are reported as errors.
 
 `--web` opens the matching page in
 the DrukArmy web app on a terminal, and prints the URL otherwise;

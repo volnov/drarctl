@@ -90,4 +90,23 @@ class ErrorTest < Minitest::Test
 
     assert_equal "must be positive", Drar::Error.explanation(body)
   end
+
+  def test_a_null_field_error_explains_the_fields_as_missing
+    body = <<-JSON
+      {"success":false,"error":{"fields":{"x_size":[{"code":"null","message":"This field cannot be null."}],"y_size":[{"code":"null","message":"This field cannot be null."}]}}}
+      JSON
+
+    assert_equal "x_size is missing; y_size is missing", Drar::Error.explanation(body)
+  end
+
+  def test_a_null_field_error_names_the_missing_fields_in_a_response
+    error = Drar::Error.from_response(response(422, <<-JSON)).not_nil!
+      {"success":false,"error":{"fields":{"x_size":[{"code":"null","message":"This field cannot be null."}],"y_size":[{"code":"null","message":"This field cannot be null."}]}}}
+      JSON
+
+    assert_instance_of Drar::ClientError, error
+    assert_match "422 Unprocessable Entity", error.message.to_s
+    assert_match "x_size is missing", error.message.to_s
+    assert_match "y_size is missing", error.message.to_s
+  end
 end

@@ -88,8 +88,11 @@ module Drar
 
     private def self.field_error_message(field : String, entry : JSON::Any) : String?
       if hash = entry.as_h?
-        if hash["code"]?.try(&.as_s?) == "invalid"
+        case hash["code"]?.try(&.as_s?)
+        when "invalid"
           return "#{field} is not valid"
+        when "null"
+          return "#{field} is missing"
         end
       end
 

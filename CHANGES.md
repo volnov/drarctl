@@ -162,6 +162,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `printers list` validates `--status`, `--type` and `--manufacturer`, and
   `printer-models list` validates `--type` and its manufacturer id before the
   API is called or `--web` opens.
+- `printers create` requires `--name`, `--x-size`, `--y-size`, `--z-size`,
+  `--printer-type` and `--printer-manufacturer-id`, validates positive sizes
+  and ids and rejects empty flag values before calling the API. `--printer-type`
+  accepts `FDM` or `SLA` in any case and sends the uppercase value.
+- Validation errors with a `null` code name the missing field, for example
+  `x_size is missing`.
+- `Drar::Fake::Server` validates `POST /api/user_printers` like the API and
+  answers `422` with field errors.
 - The list methods of `Drar::Client` and `Drar::Page.parse` default to 30
   records per page (was 25), matching the CLI's `--limit` default.
 - `text` output gained gh-style ANSI color: styled/underlined headers and

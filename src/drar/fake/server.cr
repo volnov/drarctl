@@ -311,15 +311,148 @@ module Drar
       end
 
       private def create_printer(context : HTTP::Server::Context, body : String?) : Nil
-        data = JSON.parse(body || "{}")
+        data = begin
+          JSON.parse(body || "{}")
+        rescue JSON::ParseException
+          return error(context, HTTP::Status::BAD_REQUEST, "invalid_payload")
+        end
+        return error(context, HTTP::Status::BAD_REQUEST, "invalid_payload") unless data.as_h?
+
+        errors = create_printer_errors(data)
+        return invalid(context, errors) unless errors.empty?
+
+        hash = data.as_h
         new_id = (printer_records.max_of? { |r| r["id"]?.try(&.as_i?) || 0 } || 0) + 1
         record = JSON.parse(%({"id":#{new_id}}))
-        if hash = data.as_h?
-          hash.each { |k, v| record.as_h[k] = v }
+        hash.each do |key, value|
+          record.as_h[key] = value if PRINTER_CREATE_FIELDS.includes?(key)
         end
+        record.as_h["printer_type"] = JSON::Any.new(printer_type(hash["printer_type"]?))
+        record.as_h["status"] = JSON::Any.new("working")
+        record.as_h["moderation_state"] = JSON::Any.new(moderation_state(hash["printer_model_id"]?))
         printer_records << record
         context.response.status = HTTP::Status::CREATED
         context.response.print({"success" => true, "message" => "Success!", "id" => new_id}.to_json)
+      end
+
+      # The fields `POST /api/user_printers` accepts.
+      PRINTER_CREATE_FIELDS = %w[
+        name custom_name x_size y_size z_size printer_type
+        printer_manufacturer_id printer_model_id filament_size_id image_url
+      ]
+
+      # The validations the API runs before it creates a printer.
+      private def create_printer_errors(data : JSON::Any) : Hash(String, Array(Tuple(String, String)))
+        hash = data.as_h
+        errors = Hash(String, Array(Tuple(String, String))).new
+
+        add_printer_string_error(errors, hash, "name", required: true)
+        add_printer_string_error(errors, hash, "custom_name", required: false)
+        add_printer_string_error(errors, hash, "image_url", required: false)
+        add_printer_printer_type_error(errors, hash)
+        {"x_size", "y_size", "z_size", "printer_manufacturer_id"}.each do |field|
+          add_printer_required_error(errors, hash, field)
+        end
+
+        errors
+      end
+
+      private def add_printer_printer_type_error(
+        errors : Hash(String, Array(Tuple(String, String))),
+        hash : Hash(String, JSON::Any),
+      ) : Nil
+        value = hash["printer_type"]?
+        return if value.nil? || value.raw.nil? || value.as_s?
+
+        add_printer_error(errors, "printer_type", "invalid", "This field is not valid.")
+      end
+
+      private def printer_type(value : JSON::Any?) : String
+        case value.try(&.as_s?).try(&.upcase)
+        when "SLA" then "SLA"
+        else            "FDM"
+        end
+      end
+
+      private def moderation_state(model_id : JSON::Any?) : String
+        id = model_id.try(&.as_i64?) || 0
+        id == 0 ? "pending" : "not_required"
+      end
+
+      private def add_printer_string_error(
+        errors : Hash(String, Array(Tuple(String, String))),
+        hash : Hash(String, JSON::Any),
+        field : String,
+        required : Bool,
+      ) : Nil
+        value = hash[field]?
+        if value.nil? || value.raw.nil?
+          add_printer_error(errors, field, "null", "This field cannot be null.") if required
+          return
+        end
+
+        text = value.as_s?
+        if text.nil?
+          add_printer_error(errors, field, "invalid", "This field is not valid.")
+        elsif text.empty? && required
+          add_printer_error(errors, field, "blank", "This field cannot be blank.")
+        elsif text.size > 255
+          add_printer_error(errors, field, "too_long", "is too long (maximum is 255 characters)")
+        end
+      end
+
+      private def add_printer_required_error(
+        errors : Hash(String, Array(Tuple(String, String))),
+        hash : Hash(String, JSON::Any),
+        field : String,
+      ) : Nil
+        value = hash[field]?
+        if value.nil? || value.raw.nil?
+          add_printer_error(errors, field, "null", "This field cannot be null.")
+        elsif value.as_i64?.nil?
+          add_printer_error(errors, field, "invalid", "This field is not valid.")
+        end
+      end
+
+      private def add_printer_error(
+        errors : Hash(String, Array(Tuple(String, String))),
+        field : String,
+        code : String,
+        message : String,
+      ) : Nil
+        errors[field] ||= [] of Tuple(String, String)
+        errors[field] << {code, message}
+      end
+
+      private def invalid(context : HTTP::Server::Context, errors : Hash(String, Array(Tuple(String, String)))) : Nil
+        content = JSON.build do |json|
+          json.object do
+            json.field "success", false
+            json.field "error" do
+              json.object do
+                json.field "fields" do
+                  json.object do
+                    errors.each do |field, entries|
+                      json.field field do
+                        json.array do
+                          entries.each do |code, message|
+                            json.object do
+                              json.field "code", code
+                              json.field "message", message
+                            end
+                          end
+                        end
+                      end
+                    end
+                  end
+                end
+              end
+            end
+          end
+        end
+
+        context.response.status = HTTP::Status::UNPROCESSABLE_ENTITY
+        context.response.print(content)
       end
 
       private def update_printer(context : HTTP::Server::Context, path : String, body : String?) : Nil

@@ -339,21 +339,305 @@ class CLICommandsPrintersTest < Minitest::Test
     end
   end
 
+  # The required flags of `printers create` and a valid value for each.
+  REQUIRED_CREATE_FLAGS = [
+    {"name", "Prusa MK4"},
+    {"x-size", "250"},
+    {"y-size", "210"},
+    {"z-size", "220"},
+    {"printer-type", "FDM"},
+    {"printer-manufacturer-id", "1"},
+  ]
+
+  # Runs `printers create` with every required flag and the values in
+  # *replacements*, with optional flags in *replacements* appended.
+  private def create_args(
+    replacements : Hash(String, String) = Hash(String, String).new,
+  ) : Array(String)
+    args = ["printers", "create"]
+    REQUIRED_CREATE_FLAGS.each do |flag, value|
+      args << "--#{flag}=#{replacements.fetch(flag, value)}"
+    end
+    replacements.each do |flag, value|
+      next if REQUIRED_CREATE_FLAGS.any? { |name, _| name == flag }
+      args << "--#{flag}=#{value}"
+    end
+    args
+  end
+
+  # Runs `printers create` with every required flag except *missing*.
+  private def create_args_without(missing : String) : Array(String)
+    args = ["printers", "create"]
+    REQUIRED_CREATE_FLAGS.each do |flag, value|
+      next if flag == missing
+      args << "--#{flag}=#{value}"
+    end
+    args
+  end
+
+  # Asserts *args* fail as a usage error carrying *message*, before signing in
+  # or calling the API.
+  private def assert_create_usage(args : Array(String), message : String) : Nil
+    with_server do |server|
+      code, output, error = run_cli(args, signed_out_env(server))
+
+      assert_equal 2, code
+      assert_empty output
+      assert_includes error, message
+      assert_empty server.calls
+    end
+  end
+
   def test_create_sends_a_post_with_the_provided_fields
     with_server do |server|
-      code, _output, error = run_cli(["printers", "create", "--name=Foo", "--printer-type=FDM", "--x-size=100"], api_env(server))
+      code, output, error = run_cli(create_args, api_env(server))
 
       assert_equal 0, code
       assert_empty error
+      assert_match /id\s+10/, output
 
       call = server.calls.last
       assert_equal "POST", call.method
       assert_equal Drar::Client::USER_PRINTERS_PATH, call.path
 
       body = JSON.parse(call.body.not_nil!)
-      assert_equal "Foo", body["name"].as_s
+      assert_equal "Prusa MK4", body["name"].as_s
       assert_equal "FDM", body["printer_type"].as_s
-      assert_equal 100, body["x_size"].as_i
+      assert_equal 250, body["x_size"].as_i
+      assert_equal 210, body["y_size"].as_i
+      assert_equal 220, body["z_size"].as_i
+      assert_equal 1, body["printer_manufacturer_id"].as_i
+    end
+  end
+
+  def test_create_requires_every_required_flag_before_the_api_call
+    REQUIRED_CREATE_FLAGS.each do |flag, _value|
+      assert_create_usage(create_args_without(flag), "printers create needs --#{flag}")
+    end
+  end
+
+  def test_create_reports_the_first_missing_required_flag_in_order
+    [
+      {["--x-size=250", "--y-size=210", "--z-size=220", "--printer-type=FDM", "--printer-manufacturer-id=1"], "name"},
+      {["--name=Prusa MK4", "--y-size=210", "--z-size=220", "--printer-type=FDM", "--printer-manufacturer-id=1"], "x-size"},
+      {["--name=Prusa MK4", "--x-size=250"], "y-size"},
+    ].each do |flags, missing|
+      assert_create_usage(["printers", "create"] + flags, "printers create needs --#{missing}")
+    end
+  end
+
+  def test_create_rejects_empty_flag_values_before_the_api_call
+    REQUIRED_CREATE_FLAGS.each do |flag, _value|
+      assert_create_usage(create_args({flag => ""}), "--#{flag} needs a value")
+    end
+
+    ["custom-name", "printer-model-id", "filament-size-id", "image-url"].each do |flag|
+      assert_create_usage(create_args({flag => ""}), "--#{flag} needs a value")
+    end
+  end
+
+  def test_create_rejects_non_positive_or_overflow_sizes_before_the_api_call
+    ["x-size", "y-size", "z-size"].each do |flag|
+      ["0", "-1", "abc", "1.5", "2147483648"].each do |value|
+        assert_create_usage(create_args({flag => value}), "--#{flag} needs a positive number")
+      end
+    end
+  end
+
+  def test_create_rejects_non_positive_or_overflow_ids_before_the_api_call
+    ["printer-manufacturer-id", "printer-model-id", "filament-size-id"].each do |flag|
+      ["0", "-1", "abc", "1.5", "9223372036854775808"].each do |value|
+        assert_create_usage(create_args({flag => value}), "--#{flag} needs a positive number")
+      end
+    end
+  end
+
+  def test_create_accepts_fdm_and_sla_in_any_case_and_normalizes_them
+    {
+      "FDM" => "FDM",
+      "fdm" => "FDM",
+      "Fdm" => "FDM",
+      "SLA" => "SLA",
+      "sla" => "SLA",
+      "Sla" => "SLA",
+    }.each do |value, expected|
+      with_server do |server|
+        code, _output, error = run_cli(create_args({"printer-type" => value}), api_env(server))
+
+        assert_equal 0, code
+        assert_empty error
+        body = JSON.parse(server.calls.last.body.not_nil!)
+        assert_equal expected, body["printer_type"].as_s
+      end
+    end
+  end
+
+  def test_create_rejects_an_unknown_printer_type_before_the_api_call
+    ["resin", "bogus"].each do |value|
+      assert_create_usage(create_args({"printer-type" => value}), "--printer-type must be one of FDM, SLA")
+    end
+  end
+
+  def test_create_sends_every_optional_flag_with_json_types
+    with_server do |server|
+      args = create_args({
+        "name"                    => "Prusa MK4",
+        "custom-name"             => "Workshop",
+        "x-size"                  => "250",
+        "y-size"                  => "210",
+        "z-size"                  => "220",
+        "printer-type"            => "SLA",
+        "printer-manufacturer-id" => "1",
+        "printer-model-id"        => "10",
+        "filament-size-id"        => "3",
+        "image-url"               => "https://example.test/prusa-mk4.png",
+      })
+      code, output, error = run_cli(args, api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_match /id\s+10/, output
+
+      call = server.calls.last
+      assert_equal "POST", call.method
+      assert_equal Drar::Client::USER_PRINTERS_PATH, call.path
+
+      body = JSON.parse(call.body.not_nil!)
+      assert_equal %w[
+        custom_name filament_size_id image_url name printer_manufacturer_id
+        printer_model_id printer_type x_size y_size z_size
+      ], body.as_h.keys.sort!
+      assert_equal "Prusa MK4", body["name"].as_s
+      assert_equal "Workshop", body["custom_name"].as_s
+      assert_equal "SLA", body["printer_type"].as_s
+      assert_equal "https://example.test/prusa-mk4.png", body["image_url"].as_s
+      assert_equal 250, body["x_size"].as_i
+      assert_equal 210, body["y_size"].as_i
+      assert_equal 220, body["z_size"].as_i
+      assert_equal 1, body["printer_manufacturer_id"].as_i
+      assert_equal 10, body["printer_model_id"].as_i
+      assert_equal 3, body["filament_size_id"].as_i
+    end
+  end
+
+  def test_create_omits_optional_fields_that_were_not_passed
+    with_server do |server|
+      code, _output, error = run_cli(create_args, api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      body = JSON.parse(server.calls.last.body.not_nil!)
+
+      assert_equal %w[
+        name printer_manufacturer_id printer_type x_size y_size z_size
+      ], body.as_h.keys.sort!
+      ["custom_name", "image_url", "printer_model_id", "filament_size_id"].each do |field|
+        refute body.as_h.has_key?(field)
+      end
+    end
+  end
+
+  def test_create_reports_a_422_validation_error_from_the_api
+    with_server do |server|
+      long_name = "a" * 256
+      code, output, error = run_cli(create_args({"name" => long_name}), api_env(server))
+
+      assert_equal 1, code
+      assert_empty output
+      assert_includes error, "422 Unprocessable Entity: is too long (maximum is 255 characters)"
+      assert_equal 1, server.calls.size
+
+      call = server.calls.last
+      assert_equal "POST", call.method
+      assert_equal Drar::Client::USER_PRINTERS_PATH, call.path
+      body = JSON.parse(call.body.not_nil!)
+      assert_equal 256, body["name"].as_s.size
+    end
+  end
+
+  def test_client_create_printer_reports_missing_required_fields_from_the_api
+    Drar::Fake::Server.run do |server|
+      error = assert_raises(Drar::ClientError) do
+        server.client.create_printer({"name" => "Prusa MK4"})
+      end
+
+      assert_instance_of Drar::ClientError, error
+      assert_equal 422, error.response.try(&.status_code)
+      assert_equal(
+        "422 Unprocessable Entity: x_size is missing; y_size is missing; z_size is missing; printer_manufacturer_id is missing",
+        error.message.to_s,
+      )
+      assert_equal "POST", server.calls.last.method
+      assert_equal Drar::Client::USER_PRINTERS_PATH, server.calls.last.path
+    end
+  end
+
+  def test_create_stores_defaults_and_ignores_unknown_fields
+    Drar::Fake::Server.run do |server|
+      created = server.client.create_printer({
+        "name"                    => "Defaulted FDM",
+        "x_size"                  => 200,
+        "y_size"                  => 200,
+        "z_size"                  => 200,
+        "printer_manufacturer_id" => 1,
+        "unknown_field"           => "ignored",
+        "status"                  => "broken",
+      })
+
+      assert_equal 10, created["id"].as_i
+      record = server.printer_records.last
+      assert_equal "working", record["status"].as_s
+      assert_equal "FDM", record["printer_type"].as_s
+      assert_equal "pending", record["moderation_state"].as_s
+      refute record.as_h.has_key?("unknown_field")
+    end
+  end
+
+  def test_create_normalizes_sla_and_requires_no_moderation_with_a_model
+    Drar::Fake::Server.run do |server|
+      created = server.client.create_printer({
+        "name"                    => "Resin Printer",
+        "x_size"                  => 120,
+        "y_size"                  => 68,
+        "z_size"                  => 150,
+        "printer_type"            => "sLa",
+        "printer_manufacturer_id" => 1,
+        "printer_model_id"        => 10,
+      })
+
+      assert_equal 10, created["id"].as_i
+      record = server.printer_records.last
+      assert_equal "working", record["status"].as_s
+      assert_equal "SLA", record["printer_type"].as_s
+      assert_equal "not_required", record["moderation_state"].as_s
+
+      page = server.client.printers
+      fetched = page.records.find { |entry| entry["id"]?.try(&.as_i?) == 10 }.not_nil!
+      assert_equal "working", fetched["status"].as_s
+      assert_equal "SLA", fetched["printer_type"].as_s
+      assert_equal "not_required", fetched["moderation_state"].as_s
+    end
+  end
+
+  def test_create_help_documents_required_flags_and_printer_types
+    code, output, error = run_cli(["printers", "create", "--help"], no_env)
+
+    assert_equal 0, code
+    assert_empty error
+    REQUIRED_CREATE_FLAGS.each do |flag, _value|
+      line = output.lines.find(&.strip.starts_with?("--#{flag}"))
+      assert line, "the help does not list --#{flag}"
+      assert_includes line.not_nil!, "(required)"
+    end
+    assert_includes output, "FDM"
+    assert_includes output, "SLA"
+
+    examples = output.lines.select(&.starts_with?("  $ "))
+    refute_empty examples
+    examples.each do |example|
+      REQUIRED_CREATE_FLAGS.each do |flag, _value|
+        assert_includes example, "--#{flag}"
+      end
     end
   end
 
