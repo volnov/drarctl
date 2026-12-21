@@ -15,6 +15,16 @@ class CLICommandsListArgumentsTest < Minitest::Test
     ["fulfillment-reports", "list"],
   ]
 
+  # Every list command: the API-backed lists and the local catalogs.
+  LIST_COMMANDS = [
+    ["requests", "list"],
+    ["fulfillment-requests", "list"],
+    ["fulfillment-reports", "list"],
+    ["printers", "list"],
+    ["printer-models", "list"],
+    ["printer-manufacturers", "list"],
+  ]
+
   # A flag, the query parameter it stands for, and the value it sends.
   REQUEST_FILTERS = [
     {"--query=Tourniquet", "query", "Tourniquet"},
@@ -54,6 +64,8 @@ class CLICommandsListArgumentsTest < Minitest::Test
     {["requests", "list", "--type=soldering"], "/soldering-tasks"},
     {["fulfillment-requests", "list"], "/my-tasks/active"},
     {["fulfillment-reports", "list"], "/my-tasks/fulfillment-reports"},
+    {["printer-models", "list"], "/profile/equipment/printers"},
+    {["printer-manufacturers", "list"], "/profile/equipment/printers"},
   ]
 
   # A command and a flag it declares, passed with an empty value.
@@ -463,6 +475,27 @@ class CLICommandsListArgumentsTest < Minitest::Test
       assert_empty error
       assert_includes output, "-S"
       assert_includes output, "--search=TEXT"
+    end
+  end
+
+  def test_every_list_command_documents_the_shared_search_flags
+    LIST_COMMANDS.each do |command|
+      code, output, error = run_cli(command + ["--help"], no_env)
+
+      assert_equal 0, code
+      assert_empty error
+      assert_help output, "--query=TEXT", "Search query"
+      assert_help output, "--sort=SORT", "Sort order (field, optionally asc or desc)"
+      assert_includes output, "--search=TEXT"
+      assert_includes output, "-S"
+    end
+  end
+
+  def test_every_list_command_refuses_empty_search_flags
+    LIST_COMMANDS.each do |command|
+      {"--query", "--search", "--sort"}.each do |flag|
+        assert_usage(command + ["#{flag}="], "#{flag} needs a value")
+      end
     end
   end
 

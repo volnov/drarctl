@@ -377,6 +377,354 @@ class CLICommandsPrintersTest < Minitest::Test
     end
   end
 
+  # Asserts *before* is listed above *after* in *output*.
+  private def assert_ordered(output : String, before : String, after : String) : Nil
+    first = output.index(before)
+    second = output.index(after)
+
+    assert first, "the output does not list #{before}"
+    assert second, "the output does not list #{after}"
+    assert first.not_nil! < second.not_nil!, "#{before} should be listed above #{after}"
+  end
+
+  # Appends a printer with *id*, *name* and *status* to the fake server.
+  private def add_printer(
+    server : Drar::Fake::Server,
+    id : Int,
+    name : String,
+    status : String = "working",
+  ) : Nil
+    server.printer_records << JSON.parse({
+      "id"     => id,
+      "name"   => name,
+      "status" => status,
+    }.to_json)
+  end
+
+  # The ids of a JSON list output, in the order they are listed.
+  private def listed_ids(output : String) : Array(String)
+    JSON.parse(output).as_a.map { |record| record["id"].as_s }
+  end
+
+  # How *ids* are ordered relative to each other in a JSON list output.
+  private def relative_order(output : String, ids : Array(String)) : Array(String)
+    listed_ids(output).select { |id| ids.includes?(id) }
+  end
+
+  def test_list_can_be_searched_case_insensitively
+    with_server do |server|
+      code, output, error = run_cli(["printers", "list", "--query=elegoo"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_includes output, "Elegoo Mars"
+      refute_includes output, "Workshop"
+    end
+  end
+
+  def test_list_sorts_by_name
+    with_server do |server|
+      code, output, error = run_cli(["printers", "list", "--sort=name"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_ordered output, "Elegoo Mars", "Workshop"
+    end
+  end
+
+  def test_list_sorts_by_name_descending
+    with_server do |server|
+      add_printer(server, 40, "Zebra")
+
+      # The sort value is one argument: a column, optionally followed by desc.
+      ["--sort=name desc", "--sort=-name"].each do |flag|
+        code, output, error = run_cli(["printers", "list", "--format=json", flag], api_env(server))
+
+        assert_equal 0, code
+        assert_empty error
+        # Zebra was appended last, so only a real descending sort puts it first.
+        assert_equal ["40", "7", "9"], relative_order(output, ["40", "7", "9"])
+      end
+    end
+  end
+
+  def test_search_and_short_alias_filter_like_query
+    with_server do |server|
+      _query_code, query_output, _query_error = run_cli(["printers", "list", "--query=elegoo"], api_env(server))
+      code, search_output, error = run_cli(["printers", "list", "--search=elegoo"], api_env(server))
+      short_code, short_output, short_error = run_cli(["printers", "list", "-S", "elegoo"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal 0, short_code
+      assert_empty short_error
+      assert_equal query_output, search_output
+      assert_equal query_output, short_output
+      assert_includes query_output, "Elegoo Mars"
+      refute_includes query_output, "Workshop"
+    end
+  end
+
+  def test_query_and_search_with_the_same_value_are_accepted
+    with_server do |server|
+      code, output, error = run_cli(
+        ["printers", "list", "--query=Workshop", "--search=Workshop"],
+        api_env(server),
+      )
+
+      assert_equal 0, code
+      assert_empty error
+      assert_includes output, "Workshop"
+    end
+  end
+
+  def test_query_and_search_with_different_values_are_a_usage_error
+    with_server do |server|
+      code, output, error = run_cli(
+        ["printers", "list", "--query=Workshop", "--search=Elegoo"],
+        api_env(server),
+      )
+
+      assert_equal 2, code
+      assert_empty output
+      assert_includes error, "--query and --search are aliases; pass only one"
+      assert_empty server.calls
+    end
+  end
+
+  def test_sort_refuses_an_unknown_field
+    with_server do |server|
+      code, output, error = run_cli(["printers", "list", "--sort=nope"], api_env(server))
+
+      assert_equal 2, code
+      assert_empty output
+      assert_includes error, %(--sort has no field "nope")
+    end
+  end
+
+  def test_sort_refuses_an_unknown_direction
+    with_server do |server|
+      code, output, error = run_cli(["printers", "list", "--sort=name sideways"], api_env(server))
+
+      assert_equal 2, code
+      assert_empty output
+      assert_includes error, %(--sort direction must be asc or desc, not "sideways")
+    end
+  end
+
+  def test_sort_is_numeric_when_both_values_are_numbers
+    with_server do |server|
+      add_printer(server, 10, "Ten")
+      add_printer(server, 2, "Two")
+
+      code, output, error = run_cli(["printers", "list", "--format=json", "--sort=id"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal ["2", "10"], relative_order(output, ["2", "10"])
+    end
+  end
+
+  def test_sort_ignores_case
+    with_server do |server|
+      add_printer(server, 30, "apple")
+      add_printer(server, 31, "Zebra")
+
+      code, output, error = run_cli(["printers", "list", "--format=json", "--sort=name"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal ["30", "31"], relative_order(output, ["30", "31"])
+    end
+  end
+
+  def test_sort_keeps_the_original_order_of_ties_in_both_directions
+    with_server do |server|
+      add_printer(server, 20, "Tie A", "tie")
+      add_printer(server, 21, "Tie B", "tie")
+      add_printer(server, 22, "Tie C", "tie")
+
+      ["--sort=status", "--sort=status desc"].each do |flag|
+        code, output, error = run_cli(["printers", "list", "--format=json", flag], api_env(server))
+
+        assert_equal 0, code
+        assert_empty error
+        assert_equal ["20", "21", "22"], relative_order(output, ["20", "21", "22"])
+      end
+    end
+  end
+
+  def test_sort_validates_before_signing_in
+    with_server do |server|
+      code, output, error = run_cli(["printers", "list", "--sort=bogus"], signed_out_env(server))
+
+      assert_equal 2, code
+      assert_empty output
+      assert_includes error, %(--sort has no field "bogus")
+      assert_empty server.calls
+    end
+  end
+
+  def test_sort_validates_before_an_empty_search_result
+    with_server do |server|
+      code, output, error = run_cli(["printers", "list", "--query=zzz", "--sort=bogus"], api_env(server))
+
+      assert_equal 2, code
+      assert_empty output
+      assert_includes error, %(--sort has no field "bogus")
+      assert_empty server.calls
+    end
+  end
+
+  def test_sort_validates_before_web
+    with_server do |server|
+      code, output, error = run_cli(["printers", "list", "--web", "--sort=bogus"], api_env(server))
+
+      assert_equal 2, code
+      assert_empty output
+      assert_includes error, %(--sort has no field "bogus")
+      assert_empty server.calls
+    end
+  end
+
+  def test_sort_accepts_a_negative_field_with_a_direction
+    with_server do |server|
+      code, output, error = run_cli(["printers", "list", "--sort=-name desc"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_ordered output, "Workshop", "Elegoo Mars"
+    end
+  end
+
+  def test_sort_compares_large_numbers_exactly
+    with_server do |server|
+      add_printer(server, 9007199254740993, "Larger")
+      add_printer(server, 9007199254740992, "Smaller")
+
+      code, output, error = run_cli(["printers", "list", "--format=json", "--sort=id"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal(
+        ["9007199254740992", "9007199254740993"],
+        relative_order(output, ["9007199254740992", "9007199254740993"]),
+      )
+    end
+  end
+
+  def test_equal_numbers_keep_their_original_order_in_both_directions
+    with_server do |server|
+      add_printer(server, 60, "1")
+      add_printer(server, 61, "01")
+
+      ["--sort=name", "--sort=name desc"].each do |flag|
+        code, output, error = run_cli(["printers", "list", "--format=json", flag], api_env(server))
+
+        assert_equal 0, code
+        assert_empty error
+        # "1" and "01" are the same number, so the tie keeps the first one first.
+        assert_equal ["60", "61"], relative_order(output, ["60", "61"])
+      end
+    end
+  end
+
+  def test_exponent_notation_sorts_as_text_without_crashing
+    with_server do |server|
+      add_printer(server, 62, "1e999999999")
+
+      code, output, error = run_cli(["printers", "list", "--sort=name"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_includes output, "1e999999999"
+    end
+  end
+
+  def test_numbers_sort_before_text_in_both_directions
+    with_server do |server|
+      add_printer(server, 63, "9")
+      add_printer(server, 64, "abc")
+
+      code, output, error = run_cli(["printers", "list", "--format=json", "--sort=name"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal ["63", "64"], relative_order(output, ["63", "64"])
+
+      code, output, error = run_cli(["printers", "list", "--format=json", "--sort=name desc"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal ["64", "63"], relative_order(output, ["63", "64"])
+    end
+  end
+
+  def test_api_list_refuses_an_unknown_sort_direction_before_the_request
+    with_server do |server|
+      code, output, error = run_cli(["requests", "list", "--sort=created_at sideways"], api_env(server))
+
+      assert_equal 2, code
+      assert_empty output
+      assert_includes error, %(--sort direction must be asc or desc, not "sideways")
+      assert_empty server.calls
+    end
+  end
+
+  def test_models_list_refuses_an_unknown_sort_field
+    with_server do |server|
+      code, output, error = run_cli(["printer-models", "list", "--sort=bogus"], api_env(server))
+
+      assert_equal 2, code
+      assert_empty output
+      assert_includes error, %(--sort has no field "bogus")
+      assert_empty server.calls
+    end
+  end
+
+  def test_manufacturers_list_can_be_searched
+    with_server do |server|
+      code, output, error = run_cli(["printer-manufacturers", "list", "--query=eleg"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_includes output, "Elegoo"
+      refute_includes output, "Prusa"
+    end
+  end
+
+  def test_manufacturers_list_sorts_by_name_descending
+    with_server do |server|
+      server.printer_manufacturer_records << JSON.parse(%({"id": 50, "name": "Zebra"}))
+
+      code, output, error = run_cli(
+        ["printer-manufacturers", "list", "--format=json", "--sort=name desc"],
+        api_env(server),
+      )
+
+      assert_equal 0, code
+      assert_empty error
+      # Zebra was appended last, so only a real descending sort puts it first.
+      assert_equal ["50", "1", "2"], relative_order(output, ["50", "1", "2"])
+    end
+  end
+
+  def test_models_list_can_be_searched_and_says_when_nothing_matches
+    with_server do |server|
+      code, output, error = run_cli(["printer-models", "list", "--query=fdm"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_includes output, "MK4"
+
+      code, output, error = run_cli(["printer-models", "list", "--query=nope"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "Showing 0 of 0 printer-models\nNo records.\n", output
+    end
+  end
+
   def test_create_without_a_name_is_a_usage_error
     with_server do |server|
       code, output, error = run_cli(["printers", "create"], api_env(server))

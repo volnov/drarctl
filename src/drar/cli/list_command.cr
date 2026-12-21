@@ -1,3 +1,4 @@
+require "big"
 require "option_parser"
 require "time"
 
@@ -43,6 +44,7 @@ module Drar
       # the API is read, so a bad value never costs a request.
       def run(options : Options, output : IO) : Int32
         validate(options)
+        validate_search(options)
         return open_web(options, output) if web?(options)
 
         formatter = options.formatter
@@ -74,6 +76,18 @@ module Drar
       # Declares the output flags every list shares.
       def setup_output(parser : OptionParser, flags : Flags) : Nil
         flags.on parser, "--web", "Open this list in the DrukArmy web app"
+      end
+
+      # Declares the search and sort flags every list shares.
+      def setup_search(parser : OptionParser, flags : Flags) : Nil
+        flags.on parser, "--query=TEXT", "Search query"
+        flags.on parser, "-S TEXT", "--search=TEXT", "Alias for --query", name: "search"
+        flags.on parser, "--sort=SORT", "Sort order (field, optionally asc or desc)"
+      end
+
+      # The fields `--sort` accepts on a list that sorts locally, or `nil` when
+      # the API does the sorting.
+      def sortable_fields : Array(String)?
       end
 
       # The page a list command reads, from `--page` or one.
@@ -111,6 +125,99 @@ module Drar
         return value if value == other
 
         raise UsageError.new("--#{name} and --#{alias_name} are aliases; pass only one")
+      end
+
+      # The search query `--query` or its `--search` alias names.
+      def search_query(options : Options) : String?
+        aliased(options, "query", "search")
+      end
+
+      # The sort order `--sort` names.
+      def sort_order(options : Options) : String?
+        text(options, "sort")
+      end
+
+      # Checks the shared search flags before the API is read.
+      def validate_search(options : Options) : Nil
+        search_query(options)
+        sort = sort_order(options)
+        return unless sort
+
+        field, _descending = sort_field(sort)
+        fields = sortable_fields
+        return unless fields
+        return if fields.includes?(field)
+
+        raise UsageError.new("--sort has no field #{field.inspect}: pick one of #{fields.join(", ")}")
+      end
+
+      # Adds the search and sort the flags name to *filters*.
+      def add_search(filters : Hash(String, String), options : Options) : Nil
+        add filters, "query", search_query(options)
+        add filters, "sort", sort_order(options)
+      end
+
+      # Narrows *records* to the ones matching `--query`, then orders them by
+      # `--sort`: a field name, optionally followed by `asc`/`desc` or prefixed
+      # with `-` for descending. Ties keep their original order in both
+      # directions.
+      def narrow(records : Array(Record), options : Options) : Array(Record)
+        if query = search_query(options)
+          needle = query.downcase
+          records = records.select do |record|
+            record.each_value.any?(&.to_s.downcase.includes?(needle))
+          end
+        end
+
+        sort = sort_order(options)
+        return records unless sort
+        return records if records.empty?
+
+        field, descending = sort_field(sort)
+        keyed = records.map_with_index { |record, index| {sort_key(record[field]?.to_s), index, record} }
+        keyed.sort! do |left, right|
+          order = (left[0] <=> right[0]) || 0
+          order = -order if descending
+          order = (left[1] <=> right[1]) || 0 if order == 0
+          order
+        end
+        keyed.map { |entry| entry[2] }
+      end
+
+      # The comparable key of a cell: numbers order by exact value, everything
+      # else case-insensitively. A number leaves its text key blank, so two
+      # spellings of the same value (`1` and `01`) tie and keep their order.
+      private def sort_key(value : String) : Tuple(Int32, BigDecimal, String)
+        number = decimal(value)
+        {number ? 0 : 1, number || BigDecimal.new("0"), number ? "" : value.downcase}
+      end
+
+      # The number in *value* when it is a plain decimal. Exponent notation is
+      # left as text, so a value like `1e1000000` cannot ask for a huge number.
+      private def decimal(value : String) : BigDecimal?
+        return unless value.size <= 32 && value.matches?(/\A-?[0-9]+(?:\.[0-9]+)?\z/)
+
+        begin
+          BigDecimal.new(value)
+        rescue InvalidBigDecimalException | ArgumentError
+          nil
+        end
+      end
+
+      # The field and direction `--sort` names: `name`, `name desc`, `name asc`
+      # or `-name`.
+      private def sort_field(value : String) : {String, Bool}
+        value = value.strip
+        negative = value.starts_with?('-')
+        value = value.lchop('-').strip if negative
+
+        field, _, direction = value.partition(' ')
+        direction = direction.strip.downcase
+        unless direction.empty? || direction == "asc" || direction == "desc"
+          raise UsageError.new("--sort direction must be asc or desc, not #{direction.inspect}")
+        end
+
+        {field, direction.empty? ? negative : direction == "desc"}
       end
 
       # The positive number *name* was passed as, or *default*.
