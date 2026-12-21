@@ -1,19 +1,32 @@
-require "../../command"
+require "../../list_command"
 
 module Drar
   module CLI
-    class PrinterModelsList < Command
+    class PrinterModelsList < ListCommand
       getter resource : String = "printer-models"
       getter action : String = "list"
       getter summary : String = "List known printer models"
       getter arity : Arity = Arity::None
 
+      def web_path(options : Options) : String
+        "/profile/equipment/printers"
+      end
+
+      def sortable_fields : Array(String)?
+        %w[id name type x y z]
+      end
+
+      def validate(options : Options) : Nil
+      end
+
       def setup(parser : OptionParser, flags : Flags) : Nil
+        setup_output parser, flags
+        setup_search parser, flags
         flags.on parser, "--manufacturer-id=ID", "Filter by manufacturer id"
         flags.on parser, "--manufacture-id=ID", "Filter by manufacturer id"
       end
 
-      def run(options : Options, output : IO) : Int32
+      def records_for(options : Options) : Array(Record)
         manufacturer_id = if options.flags.set?("manufacturer-id")
                             options.flags["manufacturer-id"]
                           elsif options.flags.set?("manufacture-id")
@@ -40,10 +53,7 @@ module Drar
           }
         end
 
-        options.formatter.summary output, records.size, records.size, resource
-        options.formatter.list output, records
-
-        EXIT_SUCCESS
+        narrow(records, options)
       end
     end
 

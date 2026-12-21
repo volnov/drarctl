@@ -82,13 +82,16 @@ drarctl auth logout
 
 drarctl info
 
-drarctl printers list [--web]
+drarctl printers list [--query=TEXT] [-S TEXT] [--search=TEXT] [--sort=SORT]
+    [--web]
 drarctl printers create [flags]
 drarctl printers update <id> [flags]
 drarctl printers status <id> [STATUS]
 drarctl printers delete <id>
-drarctl printer-manufacturers list
-drarctl printer-models list [--manufacturer-id=ID]
+drarctl printer-manufacturers list [--query=TEXT] [-S TEXT] [--search=TEXT]
+    [--sort=SORT] [--web]
+drarctl printer-models list [--manufacturer-id=ID] [--query=TEXT] [-S TEXT]
+    [--search=TEXT] [--sort=SORT] [--web]
 
 drarctl requests list [--page=N] [--limit=N] [--per-page=N]
     [--query=TEXT] [-S TEXT] [--search=TEXT] [--type=TYPE]
@@ -120,8 +123,12 @@ Every paginated list reads one page: `--page` picks it (default 1) and
 flags are the filters the API supports, passed through under the API's names:
 a boolean flag is true when passed alone and takes `=true`/`=false` otherwise,
 and list filters are comma separated. `-S` is the short form of `--search`,
-which is itself an alias for `--query`. Values the API constrains are checked
-first: `--type` and `--request-type` take `print` or `soldering`,
+which is itself an alias for `--query`. Every list command takes `--query` and
+`--sort`: the API-backed lists pass them to the API, while `printers`,
+`printer-models` and `printer-manufacturers` filter and sort their records
+locally (`--sort` takes a column name, optionally followed by `asc`/`desc`,
+or prefixed with `-` for descending).
+Values the API constrains are checked first: `--type` and `--request-type` take `print` or `soldering`,
 `--request-scope` takes `engineering`, `international`, `dummy`, `medical`,
 `veteran` or `special`, `--state` takes `archived`, `active` or `all` (the
 friendly spelling of the fulfillment-requests `archived` filter),

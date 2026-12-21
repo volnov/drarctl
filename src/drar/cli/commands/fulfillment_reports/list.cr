@@ -36,10 +36,8 @@ module Drar
       def setup(parser : OptionParser, flags : Flags) : Nil
         setup_pagination parser, flags
         setup_output parser, flags
+        setup_search parser, flags
 
-        flags.on parser, "--query=TEXT", "Search query (TTN)"
-        flags.on parser, "-S TEXT", "--search=TEXT", "Alias for --query", name: "search"
-        flags.on parser, "--sort=SORT", "Sort order the API understands (default id asc)"
         flags.on parser, "--day-start=DATE", "Start date, YYYY-MM-DD"
         flags.on parser, "--day-finish=DATE", "End date, YYYY-MM-DD"
       end
@@ -64,8 +62,7 @@ module Drar
       private def filters(options : Options) : Hash(String, String)
         filters = Hash(String, String).new
 
-        add filters, "query", aliased(options, "query", "search")
-        add filters, "sort", text(options, "sort")
+        add_search filters, options
         add filters, "day_start", date(options, "day-start")
         # The endpoint declares `day_finish`, but its date-range helper reads
         # `day_end` (the name the API's own specs pass). Send both so the

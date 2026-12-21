@@ -25,11 +25,16 @@ module Drar
       # What the API calls each printer type, by its number.
       TYPES = {"0" => "FDM", "1" => "SLA"}
 
+      def sortable_fields : Array(String)?
+        %w[id name model manufacturer type size status]
+      end
+
       def validate(options : Options) : Nil
       end
 
       def setup(parser : OptionParser, flags : Flags) : Nil
         setup_output parser, flags
+        setup_search parser, flags
         flags.on parser, "--status=STATUS", "Filter by status (working, updating, broken, maintenance)"
         flags.on parser, "--type=TYPE", "Filter by printer type (FDM or SLA)"
         flags.on parser, "--manufacturer=NAME", "Filter by manufacturer name"
@@ -40,13 +45,13 @@ module Drar
         records = options.client.printers.map do |json|
           size = [Fields.value(json, "x_size"), Fields.value(json, "y_size"), Fields.value(json, "z_size")].compact
           Record{
-            "id"         => Fields.value(json, "id"),
-            "name"       => name(json),
-            "model"      => Fields.value(json, "printer_model", "name") || "Other",
+            "id"           => Fields.value(json, "id"),
+            "name"         => name(json),
+            "model"        => Fields.value(json, "printer_model", "name") || "Other",
             "manufacturer" => Fields.value(json, "printer_manufacturer", "name"),
-            "type"       => printer_type(json),
-            "size"       => size.empty? ? nil : size.join("x"),
-            "status"     => Fields.value(json, "status"),
+            "type"         => printer_type(json),
+            "size"         => size.empty? ? nil : size.join("x"),
+            "status"       => Fields.value(json, "status"),
           }
         end
         if status = (options.flags.set?("status") ? options.flags["status"] : nil)
@@ -58,6 +63,7 @@ module Drar
         if mname = (options.flags.set?("manufacturer") ? options.flags["manufacturer"] : nil)
           records = records.select { |r| r["manufacturer"]?.to_s.downcase == mname.downcase }
         end
+        records = narrow(records, options)
         limit_str = options.flags.set?("limit") ? options.flags["limit"] : nil
         if limit = limit_str.try(&.to_i?)
           records = records.first(limit)

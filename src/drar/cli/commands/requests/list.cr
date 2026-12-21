@@ -38,12 +38,10 @@ module Drar
       def setup(parser : OptionParser, flags : Flags) : Nil
         setup_pagination parser, flags
         setup_output parser, flags
+        setup_search parser, flags
 
-        flags.on parser, "--query=TEXT", "Search query"
-        flags.on parser, "-S TEXT", "--search=TEXT", "Alias for --query", name: "search"
         flags.on parser, "--type=TYPE", "Request type: #{REQUEST_TYPES.join(" or ")} (default print)"
         flags.on parser, "--request-scope=SCOPE", "Request scope: #{REQUEST_SCOPES.join(", ")} (default engineering)"
-        flags.on parser, "--sort=SORT", "Sort order the API understands"
         flags.on parser, "--difficulty=LIST", "Difficulty values, comma separated"
         flags.on parser, "--category=LIST", "Category ids, comma separated"
         flags.on parser, "--filament-type=LIST", "Filament type ids, comma separated"
@@ -72,10 +70,9 @@ module Drar
       private def filters(options : Options) : Hash(String, String)
         filters = Hash(String, String).new
 
-        add filters, "query", aliased(options, "query", "search")
+        add_search filters, options
         add filters, "type", choice(options, "type", REQUEST_TYPES)
         add filters, "scope", choice(options, "request-scope", REQUEST_SCOPES)
-        add filters, "sort", text(options, "sort")
         add filters, "difficulty", text(options, "difficulty")
         add filters, "category", text(options, "category")
         add filters, "filament_type", text(options, "filament-type")

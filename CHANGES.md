@@ -163,5 +163,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   under `<RESOURCE> <ACTION> OPTIONS` and the shared ones under
   `GLOBAL OPTIONS`, and the program and resource help use `GLOBAL OPTIONS`
   too. Flag order, wording and alignment are unchanged within each group.
+- Every list command shares `--query`/`--search` (`-S`) and `--sort`.
+  Requests, fulfillment requests and fulfillment reports pass them to the
+  API; printers, printer models and printer manufacturers filter and sort
+  their records locally.
 
 [Unreleased]: https://github.com/volnov/drarctl
