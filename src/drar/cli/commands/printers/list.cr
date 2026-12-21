@@ -30,6 +30,7 @@ module Drar
       end
 
       def validate(options : Options) : Nil
+        limit(options)
       end
 
       def setup(parser : OptionParser, flags : Flags) : Nil
@@ -38,7 +39,7 @@ module Drar
         flags.on parser, "--status=STATUS", "Filter by status (working, updating, broken, maintenance)"
         flags.on parser, "--type=TYPE", "Filter by printer type (FDM or SLA)"
         flags.on parser, "--manufacturer=NAME", "Filter by manufacturer name"
-        flags.on parser, "--limit=N", "Number of records to show"
+        flags.on parser, "--limit=N", "Number of records to show (default 30)"
       end
 
       def records_for(options : Options) : Array(Record)
@@ -64,11 +65,12 @@ module Drar
           records = records.select { |r| r["manufacturer"]?.to_s.downcase == mname.downcase }
         end
         records = narrow(records, options)
-        limit_str = options.flags.set?("limit") ? options.flags["limit"] : nil
-        if limit = limit_str.try(&.to_i?)
-          records = records.first(limit)
-        end
-        records
+        remember_total(records.size)
+        records.first(limit(options))
+      end
+
+      private def limit(options : Options) : Int32
+        optional_positive(options, "limit") || DEFAULT_LIMIT
       end
 
       # The label the account gave the printer, or its catalog name.

@@ -23,9 +23,9 @@ module Drar
         "/my-tasks/active"
       end
 
-      # `FulfillmentRequestsSearch` inherits a maximum of 100 per page.
+      # `GET /api/fulfillment_requests` inherits a maximum of 100 per page.
       def max_limit : Int32?
-        100
+        MAX_PAGE_SIZE
       end
 
       def validate(options : Options) : Nil
@@ -47,10 +47,12 @@ module Drar
       end
 
       def records_for(options : Options) : Array(Record)
-        page = options.client.fulfillment_requests(page_number(options), page_size(options), filters(options))
-        remember_total(page.total_count)
+        filters = filters(options)
+        records = fetch_pages(options) do |page, per_page|
+          options.client.fulfillment_requests(page, per_page, filters)
+        end
 
-        page.records.map do |json|
+        records.map do |json|
           Record{
             "id"         => Fields.value(json, "id"),
             "state"      => Fields.value(json, "state"),
