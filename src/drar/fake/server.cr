@@ -99,7 +99,7 @@ module Drar
           JSON.parse(%({"id": 2, "name": "Elegoo"})),
         ]
         @printer_model_records = [
-          JSON.parse(%({"id": 10, "name": "MK4", "printer_type": "FDM", "x_size": 250, "y_size": 210, "z_size": 220})),
+          JSON.parse(%({"id": 10, "name": "MK4", "printer_type": "FDM", "x_size": 250, "y_size": 210, "z_size": 220, "printer_manufacturer_id": 1, "printer_manufacturer": {"id": 1, "name": "Prusa"}})),
         ]
         @printer_records = [
           JSON.parse(%({"id": 7, "name": "Prusa MK4", "custom_name": "Workshop", "x_size": 250, "y_size": 210, "z_size": 220, "printer_type": 0, "status": "working", "moderation_state": "not_required", "image_url": null, "printer_model_id": 3, "printer_model": {"id": 3, "name": "MK4"}, "printer_manufacturer": {"id": 1, "name": "Prusa"}, "filament_size": {"id": 1, "name": "1.75"}})),
@@ -283,7 +283,9 @@ module Drar
       end
 
       private def read_catalog(context : HTTP::Server::Context, request : HTTP::Request, path : String) : Nil
-        if path.starts_with?("#{Client::PRINTER_MANUFACTURERS_PATH}/") && path.ends_with?("/models")
+        if path == Client::PRINTER_MODELS_PATH
+          printer_models context, request
+        elsif path.starts_with?("#{Client::PRINTER_MANUFACTURERS_PATH}/") && path.ends_with?("/models")
           context.response.print(printer_model_records.to_json)
         elsif path == Client::PRINTER_MANUFACTURERS_PATH
           context.response.print(printer_manufacturer_records.to_json)
@@ -291,6 +293,120 @@ module Drar
           list context, request, sorted_printer_records(request)
         else
           read_account context, request, path
+        end
+      end
+
+      # The sortable columns of `GET /api/printers/models`.
+      PRINTER_MODEL_SORTABLE_FIELDS = %w[
+        id name printer_manufacturer_id printer_type x_size y_size z_size
+        filament_size_id discussion_comments_count created_at updated_at
+        legacy_image_url
+      ]
+
+      # `GET /api/printers/models`: the global model catalog, filtered by
+      # `since`, `manufacturer` and `q`, then sorted and cut to `limit`.
+      private def printer_models(context : HTTP::Server::Context, request : HTTP::Request) : Nil
+        params = URI::Params.parse(request.query || "")
+        parsed = printer_model_params(context, params)
+        return unless parsed
+        since, limit, manufacturer_id, query = parsed
+
+        records = printer_model_records_for(since, manufacturer_id, query)
+        records = sort_records(records, printer_model_sort(params["sort"]?))
+        total_count = records.size
+        total_pages = [(total_count / limit.to_f).ceil.to_i, 1].max
+
+        context.response.print({
+          "total_pages" => total_pages,
+          "total_count" => total_count,
+          "results"     => records.first(limit),
+        }.to_json)
+      end
+
+      # The `since`, `limit`, `manufacturer` and `q` of a printer-model
+      # request, or nil after answering a non-numeric manufacturer.
+      private def printer_model_params(
+        context : HTTP::Server::Context,
+        params : URI::Params,
+      ) : {Int64, Int32, Int64?, String?}?
+        since = params["since"]?.try(&.to_i64?) || 0_i64
+        since = 0_i64 if since < 0
+        raw_limit = params["limit"]? || params["per_page"]?
+        limit = (raw_limit.try(&.to_i?) || 100).clamp(1, 100)
+
+        manufacturer = params["manufacturer"]?.try(&.strip)
+        manufacturer_id : Int64? = nil
+        if manufacturer && !manufacturer.empty?
+          manufacturer_id = manufacturer.to_i64?
+          unless manufacturer_id
+            error context, HTTP::Status::UNPROCESSABLE_ENTITY, "manufacturer is not a number"
+            return
+          end
+        end
+
+        query = (params["q"]? || params["query"]?).try(&.strip)
+        query = nil if query.nil? || query.empty?
+
+        {since, limit, manufacturer_id, query}
+      end
+
+      private def printer_model_records_for(
+        since : Int64,
+        manufacturer_id : Int64?,
+        query : String?,
+      ) : Array(JSON::Any)
+        printer_model_records.select do |record|
+          printer_model_match?(record, since, manufacturer_id, query)
+        end
+      end
+
+      private def printer_model_match?(
+        record : JSON::Any,
+        since : Int64,
+        manufacturer_id : Int64?,
+        query : String?,
+      ) : Bool
+        id = record["id"]?.try(&.as_i64?) || 0_i64
+        return false if id <= since
+        return false if manufacturer_id && printer_model_manufacturer_id(record) != manufacturer_id
+        return false if query && !printer_model_matches?(record, query)
+
+        true
+      end
+
+      # The Marten sort a printer-model request asks for, falling back to id.
+      private def printer_model_sort(value : String?) : String
+        sort = value.try(&.strip)
+        return "id" if sort.nil? || sort.empty?
+
+        descending = sort.starts_with?('-')
+        sort = sort.lchop('-') if descending
+        field, _, direction = sort.partition(' ')
+        direction = direction.strip
+        return "id" unless direction.empty? || direction == "asc" || direction == "desc"
+        descending = true if direction == "desc"
+        field = "id" unless PRINTER_MODEL_SORTABLE_FIELDS.includes?(field)
+        descending ? "-#{field}" : field
+      end
+
+      private def printer_model_manufacturer_id(record : JSON::Any) : Int64?
+        record["printer_manufacturer_id"]?.try(&.as_i64?) ||
+          record["printer_manufacturer"]?.try(&.["id"]?.try(&.as_i64?))
+      end
+
+      private def printer_model_matches?(record : JSON::Any, query : String) : Bool
+        needle = query.downcase
+        name = record["name"]?.try(&.as_s?)
+        return true if name && name.downcase.includes?(needle)
+
+        manufacturer = printer_model_manufacturer_id(record)
+        return false unless manufacturer
+
+        printer_manufacturer_records.any? do |entry|
+          next false unless entry["id"]?.try(&.as_i64?) == manufacturer
+
+          manufacturer_name = entry["name"]?.try(&.as_s?)
+          manufacturer_name ? manufacturer_name.downcase.includes?(needle) : false
         end
       end
 

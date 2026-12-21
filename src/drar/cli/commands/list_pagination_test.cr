@@ -504,7 +504,7 @@ class CLICommandsListPaginationTest < Minitest::Test
   def test_printer_models_accepts_a_valid_limit
     with_server do |server|
       code, output, error = run_cli(
-        ["printer-models", "list", "--manufacturer-id=1", "--limit=1", "--format=json"],
+        ["printer-models", "list", "--manufacturer=1", "--limit=1", "--format=json"],
         api_env(server),
       )
 
@@ -518,7 +518,7 @@ class CLICommandsListPaginationTest < Minitest::Test
       assert_equal "250x210x220", parsed[0]["size"].as_s
 
       code, output, error = run_cli(
-        ["printer-models", "list", "--manufacturer-id=1", "--limit=1"],
+        ["printer-models", "list", "--manufacturer=1", "--limit=1"],
         api_env(server),
       )
 
@@ -583,13 +583,13 @@ class CLICommandsListPaginationTest < Minitest::Test
   def test_printer_models_summary_counts_filtered_matches_before_the_limit
     with_server do |server|
       server.printer_model_records.clear
-      server.printer_model_records << JSON.parse(%({"id": 10, "name": "MK4", "printer_type": "FDM"}))
-      server.printer_model_records << JSON.parse(%({"id": 11, "name": "MK3", "printer_type": "FDM"}))
-      server.printer_model_records << JSON.parse(%({"id": 12, "name": "Mars", "printer_type": "SLA"}))
+      server.printer_model_records << JSON.parse(%({"id": 10, "name": "MK4", "printer_type": "FDM", "printer_manufacturer_id": 1, "printer_manufacturer": {"id": 1, "name": "Prusa"}}))
+      server.printer_model_records << JSON.parse(%({"id": 11, "name": "MK3", "printer_type": "FDM", "printer_manufacturer_id": 1, "printer_manufacturer": {"id": 1, "name": "Prusa"}}))
+      server.printer_model_records << JSON.parse(%({"id": 12, "name": "Mars", "printer_type": "SLA", "printer_manufacturer_id": 1, "printer_manufacturer": {"id": 1, "name": "Prusa"}}))
 
       {"--type=FDM", "--query=mk"}.each do |filter|
         code, output, error = run_cli(
-          ["printer-models", "list", "--manufacturer-id=1", filter, "--limit=1"],
+          ["printer-models", "list", "--manufacturer=1", filter, "--limit=1"],
           api_env(server),
         )
 
@@ -598,7 +598,7 @@ class CLICommandsListPaginationTest < Minitest::Test
         assert_equal "Showing 1 of 2 printer-models", output.lines.first
 
         code, output, error = run_cli(
-          ["printer-models", "list", "--manufacturer-id=1", filter, "--limit=1", "--format=json"],
+          ["printer-models", "list", "--manufacturer=1", filter, "--limit=1", "--format=json"],
           api_env(server),
         )
 
@@ -967,17 +967,28 @@ class CLICommandsListPaginationTest < Minitest::Test
   end
 
   def test_local_catalog_help_documents_the_shared_default_limit_without_page_flags
-    ["printer-models", "printer-manufacturers"].each do |resource|
-      code, output, error = run_cli([resource, "list", "--help"], no_env)
+    code, output, error = run_cli(["printer-manufacturers", "list", "--help"], no_env)
 
-      assert_equal 0, code
-      assert_empty error
+    assert_equal 0, code
+    assert_empty error
 
-      limit_line = output.lines.find(&.includes?("--limit=N"))
-      assert limit_line, "the help does not list --limit=N for #{resource}"
-      assert_match /--limit=N\s+Number of records to show \(default 30\)$/, limit_line.not_nil!
-      refute_includes output, "--page"
-      refute_includes output, "--per-page"
-    end
+    limit_line = output.lines.find(&.includes?("--limit=N"))
+    assert limit_line, "the help does not list --limit=N for printer-manufacturers"
+    assert_match /--limit=N\s+Number of records to show \(default 30\)$/, limit_line.not_nil!
+    refute_includes output, "--page"
+    refute_includes output, "--per-page"
+
+    code, output, error = run_cli(["printer-models", "list", "--help"], no_env)
+
+    assert_equal 0, code
+    assert_empty error
+
+    limit_line = output.lines.find(&.includes?("--limit=N"))
+    assert limit_line, "the help does not list --limit=N for printer-models"
+    assert_includes limit_line.not_nil!, "default 30"
+    assert_includes limit_line.not_nil!, "max 100"
+    assert_match /paginate/i, limit_line.not_nil!
+    refute_includes output, "--page"
+    refute_includes output, "--per-page"
   end
 end

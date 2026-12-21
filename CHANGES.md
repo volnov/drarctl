@@ -59,6 +59,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `printer-models list` reads the global `GET /api/printers/models` endpoint
+  and forwards `--limit`, `--since`, `--query`/`--search` and `--sort`.
+- `printer-models list` takes one `--manufacturer=ID|NAME` filter instead of
+  `--manufacturer-id` and its `--manufacture-id` alias. A name is resolved to
+  its id through the manufacturers catalog.
 - Action help names a command's arguments, such as `<id>`, instead of the
   generic `<argument>`.
 - `--client-id` is an `auth login` flag only: other commands refuse it instead

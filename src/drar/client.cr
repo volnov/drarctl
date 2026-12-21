@@ -201,6 +201,7 @@ module Drar
     REQUESTS_PATH              = "/api/requests"
     USER_PRINTERS_PATH         = "/api/user_printers"
     PRINTER_MANUFACTURERS_PATH = "/api/printers/manufacturers"
+    PRINTER_MODELS_PATH        = "/api/printers/models"
     FULFILLMENT_REQUESTS_PATH  = "/api/fulfillment_requests"
     FULFILLMENT_REPORTS_PATH   = "/api/fulfillment_reports"
     DISCUSSION_THREADS_PATH    = "/api/discussion_threads"
@@ -458,11 +459,25 @@ module Drar
       raise Error.new("the API returned no manufacturer list")
     end
 
-    def printer_models(manufacturer_id : String | Int32) : Array(JSON::Any)
-      body = auth_request("GET", "#{PRINTER_MANUFACTURERS_PATH}/#{URI.encode_path_segment(manufacturer_id.to_s)}/models").body
-      models = JSON.parse(body).as_a?
+    # `GET /api/printers/models`: one page of the printer model catalog.
+    # *since* is an anchor ID (only models with a larger id are returned),
+    # *limit* is the page size, and *filters* carries the API's own parameters
+    # (`manufacturer`, `q`, `sort`).
+    def printer_models(
+      since : Int64 = 0_i64,
+      limit : Int32 = DEFAULT_PAGE_SIZE,
+      filters : Hash(String, String) = {} of String => String,
+    ) : Page
+      params = {"limit" => limit.to_s}
+      params["since"] = since.to_s unless since == 0
+      filters.each do |name, value|
+        next if name == "limit" || name == "since"
 
-      models || raise Error.new("the API returned no model list")
+        params[name] = value
+      end
+
+      response = auth_request("GET", PRINTER_MODELS_PATH, params: params)
+      Page.parse(response.body, 1, limit)
     rescue JSON::ParseException
       raise Error.new("the API returned no model list")
     end

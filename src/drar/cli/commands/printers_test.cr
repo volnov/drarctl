@@ -941,12 +941,332 @@ class CLICommandsPrintersTest < Minitest::Test
 
   def test_models_list_can_be_filtered_by_manufacturer
     with_server do |server|
-      code, output, error = run_cli(["printer-models", "list", "--manufacturer-id=1"], api_env(server))
+      server.printer_model_records.clear
+      add_model(server, 10, "MK4", "FDM", 1, "Prusa")
+      add_model(server, 11, "Mars", "SLA", 2, "Elegoo")
+
+      code, output, error = run_cli(["printer-models", "list", "--manufacturer=1"], api_env(server))
 
       assert_equal 0, code
       assert_empty error
       assert_equal "Showing 1 of 1 printer-models", output.lines.first
       assert_includes output, "MK4"
+      refute_includes output, "Mars"
+      # An id is used as-is: the manufacturers catalog is never read.
+      assert_equal [Drar::Client::PRINTER_MODELS_PATH], server.calls.map(&.path)
+      assert_equal "1", last_params(server)["manufacturer"]?
+    end
+  end
+
+  def test_models_list_normalizes_numeric_manufacturer_ids
+    {"01", "+1"}.each do |value|
+      with_server do |server|
+        server.printer_model_records.clear
+        add_model(server, 10, "MK4", "FDM", 1, "Prusa")
+
+        code, output, error = run_cli(["printer-models", "list", "--manufacturer=#{value}"], api_env(server))
+
+        assert_equal 0, code, value
+        assert_empty error, value
+        assert_equal "Showing 1 of 1 printer-models", output.lines.first, value
+        assert_includes output, "MK4", value
+        assert_equal "1", URI::Params.parse(server.calls.last.query || "")["manufacturer"], value
+      end
+    end
+  end
+
+  def test_models_list_strips_a_manufacturer_name_before_resolving_it
+    with_server do |server|
+      server.printer_model_records.clear
+      add_model(server, 10, "MK4", "FDM", 1, "Prusa")
+
+      code, output, error = run_cli(["printer-models", "list", "--manufacturer= Prusa "], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "Showing 1 of 1 printer-models", output.lines.first
+      assert_includes output, "MK4"
+      assert_equal [
+        Drar::Client::PRINTER_MANUFACTURERS_PATH,
+        Drar::Client::PRINTER_MODELS_PATH,
+      ], server.calls.map(&.path)
+      assert_equal "1", URI::Params.parse(server.calls.last.query || "")["manufacturer"]
+    end
+  end
+
+  def test_models_list_resolves_a_manufacturer_name_case_insensitively
+    {"Prusa", "prusa", "PRUSA"}.each do |name|
+      with_server do |server|
+        server.printer_model_records.clear
+        add_model(server, 10, "MK4", "FDM", 1, "Prusa")
+
+        code, output, error = run_cli(["printer-models", "list", "--manufacturer=#{name}"], api_env(server))
+
+        assert_equal 0, code, name
+        assert_empty error, name
+        assert_equal "Showing 1 of 1 printer-models", output.lines.first, name
+        assert_includes output, "MK4", name
+        assert_equal [
+          Drar::Client::PRINTER_MANUFACTURERS_PATH,
+          Drar::Client::PRINTER_MODELS_PATH,
+        ], server.calls.map(&.path), name
+        assert_equal "1", last_params(server)["manufacturer"]?, name
+      end
+    end
+  end
+
+  def test_models_list_resolves_another_manufacturer_name_to_its_id
+    with_server do |server|
+      server.printer_model_records.clear
+      add_model(server, 11, "Mars", "SLA", 2, "Elegoo")
+
+      code, output, error = run_cli(["printer-models", "list", "--manufacturer=Elegoo"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_includes output, "Mars"
+      assert_equal [
+        Drar::Client::PRINTER_MANUFACTURERS_PATH,
+        Drar::Client::PRINTER_MODELS_PATH,
+      ], server.calls.map(&.path)
+      assert_equal "2", last_params(server)["manufacturer"]?
+    end
+  end
+
+  def test_models_list_treats_an_unknown_manufacturer_name_as_no_match
+    with_server do |server|
+      code, output, error = run_cli(["printer-models", "list", "--manufacturer=Nope"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "Showing 0 of 0 printer-models", output.lines.first
+      refute_includes output, "MK4"
+      # The catalog is read, but no /models path is called for an unknown name.
+      assert_equal [Drar::Client::PRINTER_MANUFACTURERS_PATH], server.calls.map(&.path)
+    end
+  end
+
+  def test_models_list_treats_a_non_numeric_manufacturer_as_a_name
+    with_server do |server|
+      code, output, error = run_cli(["printer-models", "list", "--manufacturer=abc"], api_env(server))
+
+      # `abc` is a name, not an invalid id: it is simply not in the catalog.
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "Showing 0 of 0 printer-models", output.lines.first
+      assert_equal [Drar::Client::PRINTER_MANUFACTURERS_PATH], server.calls.map(&.path)
+    end
+  end
+
+  def test_models_list_rejects_an_empty_manufacturer_before_the_api_call
+    with_server do |server|
+      code, output, error = run_cli(["printer-models", "list", "--manufacturer="], api_env(server))
+
+      assert_equal 2, code
+      assert_empty output
+      assert_includes error, "--manufacturer needs a value"
+      assert_empty server.calls
+    end
+  end
+
+  def test_models_list_rejects_non_positive_or_overflow_manufacturer_ids_before_the_api_call
+    ["0", "-1", "9223372036854775808"].each do |value|
+      with_server do |server|
+        code, output, error = run_cli(["printer-models", "list", "--manufacturer=#{value}"], api_env(server))
+
+        assert_equal 2, code, value
+        assert_empty output, value
+        assert_includes error, "--manufacturer needs a positive number", value
+        assert_empty server.calls, value
+      end
+    end
+  end
+
+  def test_models_list_no_longer_accepts_the_old_manufacturer_id_flags
+    ["--manufacturer-id=1", "--manufacture-id=1"].each do |flag|
+      with_server do |server|
+        code, output, error = run_cli(["printer-models", "list", flag], api_env(server))
+
+        assert_equal 2, code, flag
+        assert_empty output, flag
+        assert_includes error, flag.split('=').first, flag
+        assert_empty server.calls, flag
+      end
+    end
+  end
+
+  def test_models_list_search_matches_the_manufacturer_name
+    {"--query=Prusa", "--search=Prusa", "--query=prusa"}.each do |flag|
+      with_server do |server|
+        server.printer_model_records.clear
+        add_model(server, 10, "MK4", "FDM", 1, "Prusa")
+
+        code, output, error = run_cli(["printer-models", "list", flag], api_env(server))
+
+        assert_equal 0, code, flag
+        assert_empty error, flag
+        assert_equal "Showing 1 of 1 printer-models", output.lines.first, flag
+        assert_includes output, "MK4", flag
+        assert_equal flag.split('=').last, last_params(server)["q"]?, flag
+      end
+    end
+  end
+
+  def test_models_list_search_matches_another_manufacturer_name
+    with_server do |server|
+      server.printer_model_records.clear
+      add_model(server, 11, "Mars", "SLA", 2, "Elegoo")
+
+      code, output, error = run_cli(["printer-models", "list", "--query=Elegoo"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "Showing 1 of 1 printer-models", output.lines.first
+      assert_equal "Elegoo", last_params(server)["q"]?
+    end
+  end
+
+  def test_models_list_search_still_matches_the_model_name
+    with_server do |server|
+      server.printer_model_records.clear
+      add_model(server, 10, "MK4", "FDM", 1, "Prusa")
+      add_model(server, 11, "Mars", "SLA", 2, "Elegoo")
+
+      code, output, error = run_cli(["printer-models", "list", "--query=MK4"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "Showing 1 of 1 printer-models", output.lines.first
+      assert_includes output, "MK4"
+      refute_includes output, "Mars"
+      assert_equal "MK4", last_params(server)["q"]?
+    end
+  end
+
+  def test_models_list_search_matches_the_manufacturer_name_with_a_numeric_filter
+    with_server do |server|
+      server.printer_model_records.clear
+      add_model(server, 10, "MK4", "FDM", 1, "Prusa")
+      add_model(server, 11, "Mars", "SLA", 2, "Elegoo")
+
+      code, output, error = run_cli(
+        ["printer-models", "list", "--manufacturer=1", "--query=Prusa"],
+        api_env(server),
+      )
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "Showing 1 of 1 printer-models", output.lines.first
+      params = last_params(server)
+      assert_equal "1", params["manufacturer"]?
+      assert_equal "Prusa", params["q"]?
+    end
+  end
+
+  def test_models_list_search_does_not_match_another_manufacturer_with_a_numeric_filter
+    with_server do |server|
+      server.printer_model_records.clear
+      add_model(server, 10, "MK4", "FDM", 1, "Prusa")
+      add_model(server, 11, "Mars", "SLA", 2, "Elegoo")
+
+      code, output, error = run_cli(
+        ["printer-models", "list", "--manufacturer=1", "--query=Elegoo"],
+        api_env(server),
+      )
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "Showing 0 of 0 printer-models", output.lines.first
+    end
+  end
+
+  def test_models_list_search_matches_the_manufacturer_name_when_filtering_by_name
+    with_server do |server|
+      server.printer_model_records.clear
+      add_model(server, 11, "Mars", "SLA", 2, "Elegoo")
+
+      code, output, error = run_cli(
+        ["printer-models", "list", "--manufacturer=Elegoo", "--query=Elegoo"],
+        api_env(server),
+      )
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "Showing 1 of 1 printer-models", output.lines.first
+      assert_equal "2", last_params(server)["manufacturer"]?
+      assert_equal "Elegoo", last_params(server)["q"]?
+    end
+  end
+
+  def test_models_list_with_an_explicit_manufacturer_requires_credentials
+    ["--manufacturer=1", "--manufacturer=Prusa"].each do |flag|
+      code, output, error = run_cli(["printer-models", "list", flag], no_env)
+
+      assert_equal 4, code, flag
+      assert_empty output, flag
+      refute_empty error, flag
+    end
+  end
+
+  def test_models_list_does_not_expose_the_manufacturer_used_for_searching
+    with_server do |server|
+      server.printer_model_records.clear
+      add_model(server, 10, "MK4", "FDM", 1, "Prusa")
+
+      code, output, error = run_cli(
+        ["printer-models", "list", "--manufacturer=1", "--format=json"],
+        api_env(server),
+      )
+
+      assert_equal 0, code
+      assert_empty error
+      first = JSON.parse(output).as_a.first.as_h
+      assert_equal %w[id name type size], first.keys
+      refute first.has_key?("manufacturer")
+
+      code, output, error = run_cli(["printer-models", "list", "--manufacturer=1"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      refute_includes output.lines[1], "MANUFACTURER"
+    end
+  end
+
+  def test_models_list_query_reads_the_global_endpoint
+    with_server do |server|
+      server.printer_model_records.clear
+      add_model(server, 10, "MK4", "FDM", 1, "Prusa")
+
+      code, output, error = run_cli(["printer-models", "list", "--query=Prusa"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "Showing 1 of 1 printer-models", output.lines.first
+      assert_equal [Drar::Client::PRINTER_MODELS_PATH], server.calls.map(&.path)
+      assert_equal "Prusa", last_params(server)["q"]?
+    end
+  end
+
+  def test_models_list_name_and_type_filters_read_only_the_matching_manufacturer
+    with_server do |server|
+      server.printer_model_records.clear
+      add_model(server, 10, "MK4", "FDM", 1, "Prusa")
+
+      code, output, error = run_cli(
+        ["printer-models", "list", "--manufacturer=Prusa", "--type=FDM"],
+        api_env(server),
+      )
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "Showing 1 of 1 printer-models", output.lines.first
+      assert_equal [
+        Drar::Client::PRINTER_MANUFACTURERS_PATH,
+        Drar::Client::PRINTER_MODELS_PATH,
+      ], server.calls.map(&.path)
+      params = last_params(server)
+      assert_equal "1", params["manufacturer"]?
+      refute params.has_key?("type")
     end
   end
 
@@ -988,26 +1308,74 @@ class CLICommandsPrintersTest < Minitest::Test
 
   def test_models_list_can_be_filtered_by_type
     with_server do |server|
+      server.printer_model_records.clear
+      add_model(server, 10, "MK4", "FDM")
+      add_model(server, 11, "Mini", "FDM")
+      add_model(server, 12, "Mars", "SLA")
+
+      code, output, error = run_cli(["printer-models", "list", "--type=FDM"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      # The endpoint has no type parameter: the filter runs here, and the
+      # summary counts the matches instead of the endpoint's total.
+      assert_equal "Showing 2 of 2 printer-models", output.lines.first
+      assert_includes output, "MK4"
+      assert_includes output, "Mini"
+      refute_includes output, "Mars"
+      assert_equal [Drar::Client::PRINTER_MODELS_PATH], server.calls.map(&.path)
+      refute last_params(server).has_key?("type")
+
+      server.calls.clear
+      code, output, error = run_cli(["printer-models", "list", "--type=SLA"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "Showing 1 of 1 printer-models", output.lines.first
+      assert_includes output, "Mars"
+      refute_includes output, "MK4"
+      assert_equal [Drar::Client::PRINTER_MODELS_PATH], server.calls.map(&.path)
+      refute last_params(server).has_key?("type")
+    end
+  end
+
+  def test_models_list_type_filter_maps_numeric_enums_and_ignores_case
+    with_server do |server|
+      server.printer_model_records.clear
+      server.printer_model_records << JSON.parse(%({"id": 10, "name": "MK4", "printer_type": 0}))
+      server.printer_model_records << JSON.parse(%({"id": 11, "name": "Mars", "printer_type": 1}))
+      server.printer_model_records << JSON.parse(%({"id": 12, "name": "Mini", "printer_type": "fdm"}))
+
       code, output, error = run_cli(["printer-models", "list", "--type=FDM"], api_env(server))
 
       assert_equal 0, code
       assert_empty error
       assert_equal "Showing 2 of 2 printer-models", output.lines.first
       assert_includes output, "MK4"
-    end
+      assert_includes output, "Mini"
+      refute_includes output, "Mars"
 
-    with_server do |server|
       code, output, error = run_cli(["printer-models", "list", "--type=SLA"], api_env(server))
 
       assert_equal 0, code
       assert_empty error
-      assert_equal "Showing 0 of 0 printer-models", output.lines.first
+      assert_equal "Showing 1 of 1 printer-models", output.lines.first
+      assert_includes output, "Mars"
       refute_includes output, "MK4"
-      assert_equal [
-        Drar::Client::PRINTER_MANUFACTURERS_PATH,
-        "#{Drar::Client::PRINTER_MANUFACTURERS_PATH}/1/models",
-        "#{Drar::Client::PRINTER_MANUFACTURERS_PATH}/2/models",
-      ], server.calls.map(&.path)
+      refute_includes output, "Mini"
+    end
+  end
+
+  def test_models_list_type_filter_with_no_match_is_empty
+    with_server do |server|
+      server.printer_model_records.clear
+      add_model(server, 10, "MK4", "FDM")
+
+      code, output, error = run_cli(["printer-models", "list", "--type=SLA"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "Showing 0 of 0 printer-models\nNo records.\n", output
     end
   end
 
@@ -1088,74 +1456,6 @@ class CLICommandsPrintersTest < Minitest::Test
     end
   end
 
-  def test_models_list_accepts_a_manufacturer_id_and_its_alias
-    [
-      ["--manufacturer-id=1"],
-      ["--manufacture-id=1"],
-      ["--manufacturer-id=1", "--manufacture-id=1"],
-    ].each do |flags|
-      with_server do |server|
-        code, output, error = run_cli(["printer-models", "list"] + flags, api_env(server))
-
-        assert_equal 0, code
-        assert_empty error
-        assert_equal "Showing 1 of 1 printer-models", output.lines.first
-        assert_includes output, "MK4"
-        assert_equal ["#{Drar::Client::PRINTER_MANUFACTURERS_PATH}/1/models"], server.calls.map(&.path)
-      end
-    end
-  end
-
-  def test_models_list_rejects_empty_manufacturer_id_flags_before_the_api_call
-    [
-      {"--manufacturer-id=", "--manufacturer-id needs a value"},
-      {"--manufacture-id=", "--manufacture-id needs a value"},
-    ].each do |flag, message|
-      with_server do |server|
-        code, output, error = run_cli(["printer-models", "list", flag], api_env(server))
-
-        assert_equal 2, code
-        assert_empty output
-        assert_includes error, message
-        assert_empty server.calls
-      end
-    end
-  end
-
-  def test_models_list_rejects_invalid_manufacturer_ids_before_the_api_call
-    {
-      "--manufacturer-id" => "--manufacturer-id needs a positive number",
-      "--manufacture-id"  => "--manufacture-id needs a positive number",
-    }.each do |flag, message|
-      {"0", "-1", "abc"}.each do |value|
-        with_server do |server|
-          code, output, error = run_cli(["printer-models", "list", "#{flag}=#{value}"], api_env(server))
-
-          assert_equal 2, code
-          assert_empty output
-          assert_includes error, message
-          assert_empty server.calls
-        end
-      end
-    end
-  end
-
-  def test_models_list_rejects_conflicting_manufacturer_id_aliases_before_the_api_call
-    [
-      ["--manufacturer-id=1", "--manufacture-id=2"],
-      ["--manufacture-id=2", "--manufacturer-id=1"],
-    ].each do |flags|
-      with_server do |server|
-        code, output, error = run_cli(["printer-models", "list"] + flags, api_env(server))
-
-        assert_equal 2, code
-        assert_empty output
-        assert_includes error, "--manufacturer-id and --manufacture-id are aliases; pass only one"
-        assert_empty server.calls
-      end
-    end
-  end
-
   def test_catalog_filter_errors_are_rejected_with_web
     [
       {["printers", "list", "--status=bogus"], "--status must be one of working, updating, broken, maintenance"},
@@ -1165,13 +1465,10 @@ class CLICommandsPrintersTest < Minitest::Test
       {["printers", "list", "--manufacturer="], "--manufacturer needs a value"},
       {["printer-models", "list", "--type=resin"], "--type must be one of FDM, SLA"},
       {["printer-models", "list", "--type="], "--type needs a value"},
-      {["printer-models", "list", "--manufacturer-id="], "--manufacturer-id needs a value"},
-      {["printer-models", "list", "--manufacture-id="], "--manufacture-id needs a value"},
-      {["printer-models", "list", "--manufacturer-id=0"], "--manufacturer-id needs a positive number"},
-      {["printer-models", "list", "--manufacture-id=-1"], "--manufacture-id needs a positive number"},
-      {["printer-models", "list", "--manufacturer-id=abc"], "--manufacturer-id needs a positive number"},
-      {["printer-models", "list", "--manufacture-id=abc"], "--manufacture-id needs a positive number"},
-      {["printer-models", "list", "--manufacturer-id=1", "--manufacture-id=2"], "--manufacturer-id and --manufacture-id are aliases; pass only one"},
+      {["printer-models", "list", "--manufacturer="], "--manufacturer needs a value"},
+      {["printer-models", "list", "--manufacturer=0"], "--manufacturer needs a positive number"},
+      {["printer-models", "list", "--manufacturer=-1"], "--manufacturer needs a positive number"},
+      {["printer-models", "list", "--manufacturer=9223372036854775808"], "--manufacturer needs a positive number"},
     ].each do |args, message|
       with_server do |server|
         code, output, error = run_cli(args + ["--web"], api_env(server))
@@ -1202,8 +1499,18 @@ class CLICommandsPrintersTest < Minitest::Test
     assert_empty error
     assert_includes output, "--type=TYPE"
     assert_includes output, "FDM or SLA"
-    assert_includes output, "--manufacturer-id=ID"
-    assert_includes output, "--manufacture-id=ID"
+    assert_includes output, "--manufacturer=ID|NAME"
+    assert_includes output, "Filter by manufacturer id or name"
+    assert_includes output, "--query=TEXT"
+    assert_includes output, "--search=TEXT"
+    assert_includes output, "-S"
+    assert_includes output, "--sort=SORT"
+    assert_includes output, "--since=ID"
+    assert_includes output, "--limit=N"
+    assert_includes output, "--web"
+    refute_includes output, "--page"
+    refute_includes output, "--manufacturer-id"
+    refute_includes output, "--manufacture-id"
   end
 
   def test_local_filters_find_a_printer_on_a_later_api_page
@@ -1532,6 +1839,36 @@ class CLICommandsPrintersTest < Minitest::Test
     }.to_json)
   end
 
+  # Appends a printer model with *id*, *name* and *type*, optionally made by the
+  # manufacturer *manufacturer_id* named *manufacturer_name*.
+  private def add_model(
+    server : Drar::Fake::Server,
+    id : Int,
+    name : String,
+    type : String = "FDM",
+    manufacturer_id : Int32? = nil,
+    manufacturer_name : String? = nil,
+  ) : Nil
+    record = JSON.parse({
+      "id"           => id,
+      "name"         => name,
+      "printer_type" => type,
+      "x_size"       => 250,
+      "y_size"       => 210,
+      "z_size"       => 220,
+    }.to_json)
+
+    if manufacturer_id
+      record.as_h["printer_manufacturer_id"] = JSON::Any.new(manufacturer_id.to_i64)
+      record.as_h["printer_manufacturer"] = JSON.parse({
+        "id"   => manufacturer_id,
+        "name" => manufacturer_name,
+      }.to_json)
+    end
+
+    server.printer_model_records << record
+  end
+
   # Replaces the fake server's printers with *count* working Prusa FDM
   # printers whose ids are 1 through *count*.
   private def seed_printer_pages(server : Drar::Fake::Server, count : Int32) : Nil
@@ -1569,6 +1906,11 @@ class CLICommandsPrintersTest < Minitest::Test
   # The query string of every call the fake server answered.
   private def queries(server : Drar::Fake::Server) : Array(String)
     server.calls.map { |call| call.query || "" }
+  end
+
+  # The query parameters of the last call the fake server answered.
+  private def last_params(server : Drar::Fake::Server) : Hash(String, String)
+    URI::Params.parse(server.calls.last.query || "").to_h
   end
 
   # The ids of a JSON list output, in the order they are listed.
@@ -1867,17 +2209,19 @@ class CLICommandsPrintersTest < Minitest::Test
 
   def test_models_list_can_be_searched_and_says_when_nothing_matches
     with_server do |server|
-      code, output, error = run_cli(["printer-models", "list", "--query=fdm"], api_env(server))
+      code, output, error = run_cli(["printer-models", "list", "--query=mk4"], api_env(server))
 
       assert_equal 0, code
       assert_empty error
       assert_includes output, "MK4"
+      assert_equal "mk4", last_params(server)["q"]?
 
       code, output, error = run_cli(["printer-models", "list", "--query=nope"], api_env(server))
 
       assert_equal 0, code
       assert_empty error
       assert_equal "Showing 0 of 0 printer-models\nNo records.\n", output
+      assert_equal "nope", last_params(server)["q"]?
     end
   end
 

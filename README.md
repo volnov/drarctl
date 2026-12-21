@@ -95,8 +95,8 @@ drarctl printers update <id> [--status=STATUS] [flags]
 drarctl printers delete <id>
 drarctl printer-manufacturers list [--limit=N] [--query=TEXT] [-S TEXT]
     [--search=TEXT] [--sort=SORT] [--web]
-drarctl printer-models list [--limit=N] [--manufacturer-id=ID]
-    [--manufacture-id=ID] [--type=TYPE] [--query=TEXT] [-S TEXT]
+drarctl printer-models list [--limit=N] [--since=ID]
+    [--manufacturer=ID|NAME] [--type=TYPE] [--query=TEXT] [-S TEXT]
     [--search=TEXT] [--sort=SORT] [--web]
 
 drarctl requests list [--page=N] [--limit=N]
@@ -153,12 +153,13 @@ drarctl discussion-comments dislike <id>
 ```
 
 Every list command shows at most the first 30 records by default. The
-API-backed lists (`requests`, `fulfillment-requests`, `fulfillment-reports`
-and `printers`) read one page at a time: `--page` picks the starting page
-(default 1) and `--limit` sets how many records to fetch and show (default
-30). The local catalog lists (`printer-models` and `printer-manufacturers`)
-take `--limit` too, trimming the records they show after filtering (default
-30).
+API-backed lists (`requests`, `fulfillment-requests`, `fulfillment-reports`,
+`printers` and `printer-models`) read one page at a time: `--page` picks the
+starting page (default 1) where the endpoint has pages, and `--limit` sets how
+many records to fetch and show (default 30). `printer-models` uses the
+endpoint's `since` cursor instead of `--page`: `--since=ID` starts after that
+model id. The local catalog list (`printer-manufacturers`) takes `--limit`
+too, trimming the records it shows after filtering (default 30).
 A request asks for at most 100 records
 per page (50 for `requests list`, the API's cap), and a `--limit` larger than
 that page size is fetched automatically across subsequent pages in the
@@ -169,10 +170,14 @@ filters the API supports, passed through under the API's names:
 a boolean flag is true when passed alone and takes `=true`/`=false` otherwise,
 and list filters are comma separated. `-S` is the short form of `--search`,
 which is itself an alias for `--query`. Every list command takes `--query` and
-`--sort`. `requests`, `fulfillment-requests` and `fulfillment-reports` pass
-both to the API. `printers` passes `--sort` to the API but filters `--query`
-locally. `printer-models` and `printer-manufacturers` filter and sort their
-records locally. `--sort` takes a column name, optionally followed by
+`--sort`. `requests`, `fulfillment-requests`, `fulfillment-reports` and
+`printer-models` pass both to the API. `printers` passes `--sort` to the API but
+filters `--query` locally. `printer-manufacturers` filters and sorts its
+records locally. `printer-models` reads the global catalog and forwards
+`--query` as `q`, plus `--sort`, `--limit` and `--since`; its `q` matches model
+and manufacturer names, `--manufacturer` sends a numeric id (a name is resolved
+through the manufacturers catalog) and `--type` is filtered locally. `--sort`
+takes a column name, optionally followed by
 `asc`/`desc`, or prefixed with `-` for descending. `printers list` sorts on the
 API with the keys `id`, `name`, `model`, `manufacturer`, `type` and `status`;
 its filters read every page before applying `--page` and `--limit`.
@@ -182,12 +187,13 @@ Values the API constrains are checked first: `--type` and `--request-type` take 
 friendly spelling of the fulfillment-requests `archived` filter),
 `--limit` (on every list, local or API-backed), the id and size filters and
 the `<id>` of `get`, `delete` and `update` need a positive number, and
-`--day-start`/`--day-finish` need a `YYYY-MM-DD` date. The local catalog lists
+`--day-start`/`--day-finish` need a `YYYY-MM-DD` date. The list filters
 validate too: `printers list` takes `--status` (`working`, `updating`, `broken`
 or `maintenance`), `--type` (`FDM` or `SLA`) and a non-empty `--manufacturer`,
-and `printer-models list` takes the same `--type` values and a positive
-`--manufacturer-id` (or its `--manufacture-id` alias). A bad value stops with a
-usage error (exit `2`) before the API is called or `--web` opens.
+and `printer-models list` takes the same `--type` values, a `--manufacturer`
+that is a positive id or a manufacturer name, and a non-negative `--since`.
+A name that matches no manufacturer shows an empty list. A bad value stops
+with a usage error (exit `2`) before the API is called or `--web` opens.
 
 `printers create` requires `--x-size`, `--y-size`, `--z-size`,
 `--printer-type` (`FDM` or `SLA`, case-insensitive) and
@@ -219,9 +225,9 @@ expired. Tokens are shown in full, so run it only in a trusted terminal. It
 reads the session file, so an encrypted one asks for its passphrase.
 
 Lists start with a gh-style summary such as `Showing 2 of 2 requests`: the
-number of records shown and the endpoint's total count, or for local catalog
-lists (`printers`, `printer-models` and `printer-manufacturers`) the number of
-matching records after filters and before `--limit`.
+number of records shown and the endpoint's total count, or when a list filters
+locally (`printers`, `printer-manufacturers`, or `printer-models` with
+`--type`) the number of matching records after filters and before `--limit`.
 In `text` output the summary is dimmed when color is on; `json` and
 `markdown` output stay free of it. Lists print the useful columns.
 `requests list` shows a request's `id`,

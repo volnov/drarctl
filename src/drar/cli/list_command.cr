@@ -180,13 +180,6 @@ module Drar
         raise UsageError.new("--#{name} and --#{alias_name} are aliases; pass only one")
       end
 
-      # The positive number *name* or its *alias_name* was passed as, or `nil`.
-      def aliased_positive(options : Options, name : String, alias_name : String) : String?
-        return unless aliased(options, name, alias_name)
-        flag = options.flags.given?(name) ? name : alias_name
-        optional_positive(options, flag).try(&.to_s)
-      end
-
       # The search query `--query` or its `--search` alias names.
       def search_query(options : Options) : String?
         aliased(options, "query", "search")
