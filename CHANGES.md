@@ -56,6 +56,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the text table, dimmed when color is on. Paginated endpoints use the
   page's total count; local catalog lists use the filtered match count before
   `--limit`.
+- `printer-models list` shows `manufacturer` and `filament_size` columns with
+  each model's manufacturer and filament size names.
 
 ### Changed
 

@@ -99,7 +99,7 @@ module Drar
           JSON.parse(%({"id": 2, "name": "Elegoo"})),
         ]
         @printer_model_records = [
-          JSON.parse(%({"id": 10, "name": "MK4", "printer_type": "FDM", "x_size": 250, "y_size": 210, "z_size": 220, "printer_manufacturer_id": 1, "printer_manufacturer": {"id": 1, "name": "Prusa"}})),
+          JSON.parse(%({"id": 10, "name": "MK4", "printer_type": "FDM", "x_size": 250, "y_size": 210, "z_size": 220, "printer_manufacturer_id": 1, "printer_manufacturer": {"id": 1, "name": "Prusa"}, "filament_size_id": 1, "filament_size": {"id": 1, "name": "1.75"}})),
         ]
         @printer_records = [
           JSON.parse(%({"id": 7, "name": "Prusa MK4", "custom_name": "Workshop", "x_size": 250, "y_size": 210, "z_size": 220, "printer_type": 0, "status": "working", "moderation_state": "not_required", "image_url": null, "printer_model_id": 3, "printer_model": {"id": 3, "name": "MK4"}, "printer_manufacturer": {"id": 1, "name": "Prusa"}, "filament_size": {"id": 1, "name": "1.75"}})),

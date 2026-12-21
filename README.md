@@ -233,7 +233,9 @@ In `text` output the summary is dimmed when color is on; `json` and
 `requests list` shows a request's `id`,
 `type`, `quantity`, `product` (the localized name, with the variant on the
 next line), `progress` (`reserved / printed / shipped`), `deadline_date`,
-`region` and `country`, and `created_at`, in that fixed order. A field
+`region` and `country`, and `created_at`, in that fixed order.
+`printer-models list` shows a model's `id`, `name`, `manufacturer`, `type`,
+`size` and `filament_size`. A field
 the API leaves out is a blank cell (or `null` in JSON), and nested objects
 are never dumped as JSON. `get` renders one record as a key/value table.
 `requests get` groups selected text output into `product` (name, variant and

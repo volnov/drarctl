@@ -1208,27 +1208,64 @@ class CLICommandsPrintersTest < Minitest::Test
     end
   end
 
-  def test_models_list_does_not_expose_the_manufacturer_used_for_searching
+  def test_models_list_shows_each_models_manufacturer_and_filament_size
     with_server do |server|
       server.printer_model_records.clear
-      add_model(server, 10, "MK4", "FDM", 1, "Prusa")
+      add_model(server, 10, "MK4", "FDM", 1, "Prusa", 1, "1.75")
+      add_model(server, 11, "Mars", "SLA", 2, "Elegoo", 2, "2.85")
+
+      code, output, error = run_cli(["printer-models", "list"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      header = output.lines[1]
+      assert_includes header, "MANUFACTURER"
+      assert_includes header, "FILAMENT_SIZE"
+      assert_includes output, "Prusa"
+      assert_includes output, "Elegoo"
+      assert_includes output, "1.75"
+      assert_includes output, "2.85"
 
       code, output, error = run_cli(
-        ["printer-models", "list", "--manufacturer=1", "--format=json"],
+        ["printer-models", "list", "--format=json"],
         api_env(server),
       )
 
       assert_equal 0, code
       assert_empty error
-      first = JSON.parse(output).as_a.first.as_h
-      assert_equal %w[id name type size], first.keys
-      refute first.has_key?("manufacturer")
+      parsed = JSON.parse(output).as_a
+      assert_equal %w[id name manufacturer type size filament_size], parsed.first.as_h.keys
+      assert_equal "Prusa", parsed.first["manufacturer"].as_s
+      assert_equal "Elegoo", parsed.last["manufacturer"].as_s
+      assert_equal "1.75", parsed.first["filament_size"].as_s
+      assert_equal "2.85", parsed.last["filament_size"].as_s
+    end
+  end
 
-      code, output, error = run_cli(["printer-models", "list", "--manufacturer=1"], api_env(server))
+  def test_models_list_leaves_unknown_manufacturer_and_filament_size_blank
+    with_server do |server|
+      server.printer_model_records.clear
+      add_model(server, 10, "MK4")
+
+      code, output, error = run_cli(["printer-models", "list"], api_env(server))
 
       assert_equal 0, code
       assert_empty error
-      refute_includes output.lines[1], "MANUFACTURER"
+      header = output.lines[1]
+      assert_includes header, "MANUFACTURER"
+      assert_includes header, "FILAMENT_SIZE"
+      refute_includes output, "Prusa"
+
+      code, output, error = run_cli(
+        ["printer-models", "list", "--format=json"],
+        api_env(server),
+      )
+
+      assert_equal 0, code
+      assert_empty error
+      first = JSON.parse(output).as_a.first
+      assert_nil first["manufacturer"]
+      assert_nil first["filament_size"]
     end
   end
 
@@ -1840,7 +1877,8 @@ class CLICommandsPrintersTest < Minitest::Test
   end
 
   # Appends a printer model with *id*, *name* and *type*, optionally made by the
-  # manufacturer *manufacturer_id* named *manufacturer_name*.
+  # manufacturer *manufacturer_id* named *manufacturer_name* and taking the
+  # filament size *filament_size_id* named *filament_size_name*.
   private def add_model(
     server : Drar::Fake::Server,
     id : Int,
@@ -1848,6 +1886,8 @@ class CLICommandsPrintersTest < Minitest::Test
     type : String = "FDM",
     manufacturer_id : Int32? = nil,
     manufacturer_name : String? = nil,
+    filament_size_id : Int32? = nil,
+    filament_size_name : String? = nil,
   ) : Nil
     record = JSON.parse({
       "id"           => id,
@@ -1863,6 +1903,14 @@ class CLICommandsPrintersTest < Minitest::Test
       record.as_h["printer_manufacturer"] = JSON.parse({
         "id"   => manufacturer_id,
         "name" => manufacturer_name,
+      }.to_json)
+    end
+
+    if filament_size_id
+      record.as_h["filament_size_id"] = JSON::Any.new(filament_size_id.to_i64)
+      record.as_h["filament_size"] = JSON.parse({
+        "id"   => filament_size_id,
+        "name" => filament_size_name,
       }.to_json)
     end
 

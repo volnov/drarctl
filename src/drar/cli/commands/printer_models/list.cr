@@ -141,10 +141,12 @@ module Drar
       private def record(json : JSON::Any) : Record
         size = [Fields.value(json, "x_size"), Fields.value(json, "y_size"), Fields.value(json, "z_size")].compact
         Record{
-          "id"   => Fields.value(json, "id"),
-          "name" => Fields.value(json, "name"),
-          "type" => Fields.value(json, "printer_type"),
-          "size" => size.empty? ? nil : size.join("x"),
+          "id"            => Fields.value(json, "id"),
+          "name"          => Fields.value(json, "name"),
+          "manufacturer"  => Fields.value(json, "printer_manufacturer", "name"),
+          "type"          => Fields.value(json, "printer_type"),
+          "size"          => size.empty? ? nil : size.join("x"),
+          "filament_size" => Fields.value(json, "filament_size", "name"),
         }
       end
 
