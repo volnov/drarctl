@@ -179,10 +179,10 @@ which is itself an alias for `--query`. Every list command takes `--query` and
 `printer-models` pass both to the API. `printers` passes `--sort` to the API but
 filters `--query` locally. `printer-manufacturers` filters and sorts its
 records locally. `printer-models` reads the global catalog and forwards
-`--query` as `q`, plus `--sort`, `--limit` and `--since`; its `q` matches model
-and manufacturer names, `--manufacturer` sends a numeric id (a name is resolved
-through the manufacturers catalog) and `--type` is filtered locally (records
-are read by id and sorted locally when `--type` filters). `--sort`
+`--query` as `q`, plus `--sort`, `--limit`, `--since` and `--type` as `type`,
+the printer type id (`FDM` is 0, `SLA` is 1); its `q` matches model and
+manufacturer names, and `--manufacturer` sends a numeric id (a name is resolved
+through the manufacturers catalog). `--sort`
 takes a column name, optionally followed by
 `asc`/`desc`, or prefixed with `-` for descending. `printers list` sorts on the
 API with the keys `id`, `name`, `model`, `manufacturer`, `type` and `status`;
@@ -233,8 +233,8 @@ reads the session file, so an encrypted one asks for its passphrase.
 
 Lists start with a gh-style summary such as `Showing 2 of 2 requests`: the
 number of records shown and the endpoint's total count, or when a list filters
-locally (`printers`, `printer-manufacturers`, or `printer-models` with
-`--type`) the number of matching records after filters and before `--limit`.
+locally (`printers` or `printer-manufacturers`) the number of matching records
+after filters and before `--limit`.
 In `text` output the summary is dimmed when color is on; `json` and
 `markdown` output stay free of it. Lists print the useful columns.
 `requests list` shows a request's `id`,

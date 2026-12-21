@@ -58,6 +58,25 @@ class ClientFiltersTest < Minitest::Test
     end
   end
 
+  def test_printer_models_type_filter_uses_numeric_ids
+    Drar::Fake::Server.run do |server|
+      server.printer_model_records.clear
+      server.printer_model_records << JSON.parse(%({"id": 1, "name": "Filament", "printer_type": "fdm"}))
+      server.printer_model_records << JSON.parse(%({"id": 2, "name": "Resin", "printer_type": "sla"}))
+
+      sla = server.client.printer_models(filters: {"type" => "1"})
+
+      assert_equal 1, sla.total_count
+      assert_equal [2], sla.records.map(&.["id"].as_i)
+
+      server.calls.clear
+      both = server.client.printer_models(filters: {"type" => "0,1"})
+
+      assert_equal 2, both.total_count
+      assert_equal [1, 2], both.records.map(&.["id"].as_i)
+    end
+  end
+
   def test_requests_sends_filters_after_the_page
     Drar::Fake::Server.run do |server|
       server.client.requests(page: 1, per_page: 5, filters: {"type" => "print"})

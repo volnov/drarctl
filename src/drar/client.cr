@@ -465,7 +465,7 @@ module Drar
     # `GET /api/printers/models`: one page of the printer model catalog.
     # *since* is an anchor ID (only models with a larger id are returned),
     # *limit* is the page size, and *filters* carries the API's own parameters
-    # (`manufacturer`, `q`, `sort`).
+    # (`manufacturer`, `q`, `sort`, `type`).
     def printer_models(
       since : Int64 = 0_i64,
       limit : Int32 = DEFAULT_PAGE_SIZE,

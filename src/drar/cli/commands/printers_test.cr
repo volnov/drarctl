@@ -1446,7 +1446,7 @@ class CLICommandsPrintersTest < Minitest::Test
     end
   end
 
-  def test_models_list_name_and_type_filters_read_only_the_matching_manufacturer
+  def test_models_list_manufacturer_and_type_filters_send_both
     with_server do |server|
       server.printer_model_records.clear
       add_model(server, 10, "MK4", "FDM", 1, "Prusa")
@@ -1465,7 +1465,7 @@ class CLICommandsPrintersTest < Minitest::Test
       ], server.calls.map(&.path)
       params = last_params(server)
       assert_equal "1", params["manufacturer"]?
-      refute params.has_key?("type")
+      assert_equal "0", params["type"]?
     end
   end
 
@@ -1516,14 +1516,12 @@ class CLICommandsPrintersTest < Minitest::Test
 
       assert_equal 0, code
       assert_empty error
-      # The endpoint has no type parameter: the filter runs here, and the
-      # summary counts the matches instead of the endpoint's total.
       assert_equal "Showing 2 of 2 printer-models", output.lines.first
       assert_includes output, "MK4"
       assert_includes output, "Mini"
       refute_includes output, "Mars"
       assert_equal [Drar::Client::PRINTER_MODELS_PATH], server.calls.map(&.path)
-      refute last_params(server).has_key?("type")
+      assert_equal "0", last_params(server)["type"]?
 
       server.calls.clear
       code, output, error = run_cli(["printer-models", "list", "--type=SLA"], api_env(server))
@@ -1534,7 +1532,7 @@ class CLICommandsPrintersTest < Minitest::Test
       assert_includes output, "Mars"
       refute_includes output, "MK4"
       assert_equal [Drar::Client::PRINTER_MODELS_PATH], server.calls.map(&.path)
-      refute last_params(server).has_key?("type")
+      assert_equal "1", last_params(server)["type"]?
     end
   end
 

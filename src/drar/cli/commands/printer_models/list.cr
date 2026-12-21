@@ -11,6 +11,9 @@ module Drar
       # A `--manufacturer` value that names a manufacturer by id, not by name.
       ID = /\A[+-]?\d+\z/
 
+      # The API's printer type ids, by the names `--type` takes.
+      TYPE_IDS = {"FDM" => 0, "SLA" => 1}
+
       def examples : Array(String)
         [
           "drarctl printer-models list",
@@ -75,31 +78,20 @@ module Drar
         add filters, "manufacturer", manufacturer_id
         add filters, "q", search_query(options)
         add filters, "sort", marten_sort(options)
+        add filters, "type", choice(options, "type", PRINTER_TYPES).try { |value| TYPE_IDS[value].to_s }
 
-        type = choice(options, "type", PRINTER_TYPES)
-        if type
-          # The endpoint has no type filter, so the whole catalog is read by
-          # id, then filtered and sorted here.
-          filters.delete("sort")
-          raw, _total = fetch_models(options, filters, since(options) || 0_i64, nil)
-          records = raw.map { |json| record(json) }.select { |entry| entry["type"]? == type }
-          records = sort_local(records, options)
-          remember_total(records.size)
-          records.first(page_size(options))
-        else
-          raw, total = fetch_models(options, filters, since(options) || 0_i64, page_size(options))
-          remember_total(total)
-          raw.map { |json| record(json) }
-        end
+        raw, total = fetch_models(options, filters, since(options) || 0_i64, page_size(options))
+        remember_total(total)
+        raw.map { |json| record(json) }
       end
 
-      # Reads the catalog up to *limit* records (all of it when nil), following
-      # the id cursor. Returns the records and the first page's total count.
+      # Reads the catalog up to *limit* records, following the id cursor.
+      # Returns the records and the first page's total count.
       private def fetch_models(
         options : Options,
         filters : Hash(String, String),
         since : Int64,
-        limit : Int32?,
+        limit : Int32,
       ) : {Array(JSON::Any), Int32}
         records = [] of JSON::Any
         total = 0
@@ -108,7 +100,7 @@ module Drar
         cursor_pages = cursor_pagination?(filters)
 
         loop do
-          remaining = limit.try { |value| value - records.size } || MAX_PAGE_SIZE
+          remaining = limit - records.size
           break if remaining <= 0
           size = Math.min(remaining, MAX_PAGE_SIZE)
           page = options.client.printer_models(cursor, size, filters)
@@ -125,7 +117,7 @@ module Drar
           cursor = last_id
         end
 
-        {limit ? records.first(limit) : records, total}
+        {records.first(limit), total}
       end
 
       # Whether the records read so far fill the request or the catalog.
@@ -133,12 +125,12 @@ module Drar
         page : Page,
         records : Array(JSON::Any),
         size : Int32,
-        limit : Int32?,
+        limit : Int32,
         total : Int32,
         cursor_pages : Bool,
       ) : Bool
         return true if page.records.empty?
-        return true if limit && records.size >= limit
+        return true if records.size >= limit
         return true if total > 0 && records.size >= total
         # The id cursor is only stable for the default ascending id sort.
         return true unless cursor_pages
@@ -149,23 +141,6 @@ module Drar
       private def cursor_pagination?(filters : Hash(String, String)) : Bool
         sort = filters["sort"]?
         sort.nil? || sort == "id"
-      end
-
-      # Orders *records* by `--sort` after a local filter.
-      private def sort_local(records : Array(Record), options : Options) : Array(Record)
-        sort = sort_order(options)
-        return records unless sort
-        return records if records.empty?
-
-        field, descending = sort_field(sort)
-        keyed = records.map_with_index { |record, index| {sort_key(record[field]?.to_s), index, record} }
-        keyed.sort! do |left, right|
-          order = (left[0] <=> right[0]) || 0
-          order = -order if descending
-          order = (left[1] <=> right[1]) || 0 if order == 0
-          order
-        end
-        keyed.map { |entry| entry[2] }
       end
 
       private def record(json : JSON::Any) : Record

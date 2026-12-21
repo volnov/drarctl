@@ -623,8 +623,9 @@ class CLICommandsListPaginationTest < Minitest::Test
 
       assert_equal 0, code
       assert_empty error
-      # A local filter counts its matches, not the endpoint's three records.
+      # The API filter counts its matches, not the endpoint's three records.
       assert_equal "Showing 2 of 2 printer-models", output.lines.first
+      assert_equal "0", last_params(server)["type"]?
       refute_includes output, "Mars"
 
       code, output, error = run_cli(
@@ -635,6 +636,53 @@ class CLICommandsListPaginationTest < Minitest::Test
       assert_equal 0, code
       assert_empty error
       assert_equal %w[10 11], ids(output)
+    end
+  end
+
+  def test_printer_models_sends_the_numeric_type_filter
+    with_server do |server|
+      server.printer_model_records.clear
+      server.printer_model_records << JSON.parse(%({"id": 1, "name": "Resin", "printer_type": "SLA"}))
+      server.printer_model_records << JSON.parse(%({"id": 2, "name": "Filament", "printer_type": "FDM"}))
+
+      {"SLA" => {"1", "1"}, "FDM" => {"0", "2"}}.each do |type, expected|
+        sent, id = expected
+        server.calls.clear
+
+        code, output, error = run_cli(
+          ["printer-models", "list", "--type=#{type}", "--limit=100", "--format=json"],
+          api_env(server),
+        )
+
+        assert_equal 0, code
+        assert_empty error
+        assert_equal [id], ids(output)
+        params = last_params(server)
+        assert_equal "100", params["limit"]?
+        assert_equal sent, params["type"]?
+      end
+
+      server.calls.clear
+      code, output, error = run_cli(["printer-models", "list", "--type=SLA"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "Showing 1 of 1 printer-models", output.lines.first
+      refute_includes output, "Filament"
+    end
+  end
+
+  def test_printer_models_without_filters_sends_no_type_parameters
+    with_server do |server|
+      seed(server, "printer-models", 3)
+
+      code, _output, error = run_cli(["printer-models", "list", "--format=json"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal ["limit=30"], queries(server)
+      params = last_params(server)
+      refute params.has_key?("type")
     end
   end
 
@@ -906,9 +954,9 @@ class CLICommandsListPaginationTest < Minitest::Test
     end
   end
 
-  def test_printer_models_type_filter_reads_every_page_with_the_id_cursor
+  def test_printer_models_type_filter_paginates_with_the_id_cursor
     with_server do |server|
-      seed_typed_models(server, 150)
+      seed_typed_models(server, 300)
 
       code, output, error = run_cli(
         ["printer-models", "list", "--type=FDM", "--format=json"],
@@ -919,8 +967,21 @@ class CLICommandsListPaginationTest < Minitest::Test
       assert_empty error
       assert_equal 30, JSON.parse(output).as_a.size
       assert_equal [
-        {"limit" => "100"},
-        {"limit" => "100", "since" => "100"},
+        {"limit" => "30", "type" => "0"},
+      ], server.calls.map { |call| URI::Params.parse(call.query || "").to_h }
+
+      server.calls.clear
+      code, output, error = run_cli(
+        ["printer-models", "list", "--type=FDM", "--limit=120", "--format=json"],
+        api_env(server),
+      )
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal 120, JSON.parse(output).as_a.size
+      assert_equal [
+        {"limit" => "100", "type" => "0"},
+        {"limit" => "20", "since" => "199", "type" => "0"},
       ], server.calls.map { |call| URI::Params.parse(call.query || "").to_h }
 
       server.calls.clear
@@ -928,14 +989,14 @@ class CLICommandsListPaginationTest < Minitest::Test
 
       assert_equal 0, code
       assert_empty error
-      assert_equal "Showing 30 of 75 printer-models", output.lines.first
+      assert_equal "Showing 30 of 150 printer-models", output.lines.first
     end
   end
 
-  def test_printer_models_type_filter_sorts_locally
+  def test_printer_models_type_filter_forwards_the_sort
     with_server do |server|
-      seed_typed_models(server, 150)
-      expected = sorted_fdm_names(server)
+      seed_typed_models(server, 300)
+      expected = sorted_fdm_names(server).first(100)
 
       code, output, error = run_cli(
         ["printer-models", "list", "--type=FDM", "--sort=name", "--limit=100", "--format=json"],
@@ -945,12 +1006,9 @@ class CLICommandsListPaginationTest < Minitest::Test
       assert_equal 0, code
       assert_empty error
       assert_equal expected, JSON.parse(output).as_a.map(&.["name"].as_s)
-      sent = server.calls.map { |call| URI::Params.parse(call.query || "").to_h }
       assert_equal [
-        {"limit" => "100"},
-        {"limit" => "100", "since" => "100"},
-      ], sent
-      sent.each { |params| refute params.has_key?("sort") }
+        {"limit" => "100", "sort" => "name", "type" => "0"},
+      ], server.calls.map { |call| URI::Params.parse(call.query || "").to_h }
     end
   end
 
@@ -967,6 +1025,9 @@ class CLICommandsListPaginationTest < Minitest::Test
       assert_equal 0, code
       assert_empty error
       assert_equal "Showing 5 of 75 printer-models", output.lines.first
+      assert_equal [
+        {"limit" => "5", "sort" => "name", "type" => "0"},
+      ], server.calls.map { |call| URI::Params.parse(call.query || "").to_h }
 
       server.calls.clear
       code, output, error = run_cli(

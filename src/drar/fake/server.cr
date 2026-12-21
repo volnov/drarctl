@@ -357,15 +357,18 @@ module Drar
         legacy_image_url
       ]
 
+      # The printer type ids `GET /api/printers/models` understands.
+      PRINTER_TYPE_IDS = {"FDM" => 0_i64, "SLA" => 1_i64}
+
       # `GET /api/printers/models`: the global model catalog, filtered by
-      # `since`, `manufacturer` and `q`, then sorted and cut to `limit`.
+      # `since`, `manufacturer`, `q` and `type`, then sorted and cut to `limit`.
       private def printer_models(context : HTTP::Server::Context, request : HTTP::Request) : Nil
         params = URI::Params.parse(request.query || "")
         parsed = printer_model_params(context, params)
         return unless parsed
-        since, limit, manufacturer_id, query = parsed
+        since, limit, manufacturer_id, query, type_ids = parsed
 
-        records = printer_model_records_for(since, manufacturer_id, query)
+        records = printer_model_records_for(since, manufacturer_id, query, type_ids)
         records = sort_records(records, printer_model_sort(params["sort"]?))
         total_count = records.size
         total_pages = [(total_count / limit.to_f).ceil.to_i, 1].max
@@ -377,12 +380,12 @@ module Drar
         }.to_json)
       end
 
-      # The `since`, `limit`, `manufacturer` and `q` of a printer-model
-      # request, or nil after answering a non-numeric manufacturer.
+      # The `since`, `limit`, `manufacturer`, `q` and `type` ids of a
+      # printer-model request, or nil after answering a non-numeric manufacturer.
       private def printer_model_params(
         context : HTTP::Server::Context,
         params : URI::Params,
-      ) : {Int64, Int32, Int64?, String?}?
+      ) : {Int64, Int32, Int64?, String?, Array(Int64)?}?
         since = params["since"]?.try(&.to_i64?) || 0_i64
         since = 0_i64 if since < 0
         raw_limit = params["limit"]? || params["per_page"]?
@@ -401,16 +404,27 @@ module Drar
         query = (params["q"]? || params["query"]?).try(&.strip)
         query = nil if query.nil? || query.empty?
 
-        {since, limit, manufacturer_id, query}
+        type_ids = printer_model_type_ids(params["type"]?)
+
+        {since, limit, manufacturer_id, query, type_ids}
+      end
+
+      # The numeric printer type ids of a comma-separated `type` value, or nil
+      # when it is missing.
+      private def printer_model_type_ids(value : String?) : Array(Int64)?
+        return unless value
+
+        value.split(',').compact_map(&.strip.to_i64?)
       end
 
       private def printer_model_records_for(
         since : Int64,
         manufacturer_id : Int64?,
         query : String?,
+        type_ids : Array(Int64)?,
       ) : Array(JSON::Any)
         printer_model_records.select do |record|
-          printer_model_match?(record, since, manufacturer_id, query)
+          printer_model_match?(record, since, manufacturer_id, query, type_ids)
         end
       end
 
@@ -419,13 +433,25 @@ module Drar
         since : Int64,
         manufacturer_id : Int64?,
         query : String?,
+        type_ids : Array(Int64)?,
       ) : Bool
         id = record["id"]?.try(&.as_i64?) || 0_i64
         return false if id <= since
         return false if manufacturer_id && printer_model_manufacturer_id(record) != manufacturer_id
         return false if query && !printer_model_matches?(record, query)
+        return false if type_ids && !printer_model_type_match?(record, type_ids)
 
         true
+      end
+
+      # Whether *record* has one of *wanted* type ids, ignoring the case of its
+      # FDM or SLA value.
+      private def printer_model_type_match?(record : JSON::Any, wanted : Array(Int64)) : Bool
+        actual = record["printer_type"]?.try(&.as_s?)
+        return false unless actual
+
+        id = PRINTER_TYPE_IDS[actual.upcase]?
+        id ? wanted.includes?(id) : false
       end
 
       # The Marten sort a printer-model request asks for, falling back to id.

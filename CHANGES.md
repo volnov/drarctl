@@ -65,7 +65,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - `printer-models list` reads the global `GET /api/printers/models` endpoint
-  and forwards `--limit`, `--since`, `--query`/`--search` and `--sort`.
+  and forwards `--limit`, `--since`, `--query`/`--search`, `--sort` and
+  `--type` as `type`, the printer type id.
 - `printer-models list` takes one `--manufacturer=ID|NAME` filter instead of
   `--manufacturer-id` and its `--manufacture-id` alias. A name is resolved to
   its id through the manufacturers catalog.
