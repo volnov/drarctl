@@ -72,16 +72,9 @@ module Drar
       end
 
       private def filter_records(records : Array(Record), options : Options) : Array(Record)
-        if status = (options.flags.set?("status") ? options.flags["status"] : nil)
-          records = records.select { |r| r["status"]?.to_s.downcase == status.downcase }
-        end
-        if ptype = (options.flags.set?("type") ? options.flags["type"] : nil)
-          records = records.select { |r| r["type"]?.to_s.downcase == ptype.downcase }
-        end
-        if mname = (options.flags.set?("manufacturer") ? options.flags["manufacturer"] : nil)
-          records = records.select { |r| r["manufacturer"]?.to_s.downcase == mname.downcase }
-        end
-        records
+        records = filter_by(records, options, "status")
+        records = filter_by(records, options, "type")
+        filter_by(records, options, "manufacturer")
       end
 
       private def local_filters?(options : Options) : Bool

@@ -172,6 +172,13 @@ module Drar
         raise UsageError.new("--#{name} and --#{alias_name} are aliases; pass only one")
       end
 
+      # The positive number *name* or its *alias_name* was passed as, or `nil`.
+      def aliased_positive(options : Options, name : String, alias_name : String) : String?
+        return unless aliased(options, name, alias_name)
+        flag = options.flags.given?(name) ? name : alias_name
+        optional_positive(options, flag).try(&.to_s)
+      end
+
       # The search query `--query` or its `--search` alias names.
       def search_query(options : Options) : String?
         aliased(options, "query", "search")
@@ -227,6 +234,16 @@ module Drar
           order
         end
         keyed.map { |entry| entry[2] }
+      end
+
+      # Narrows *records* to those whose *field* matches *flag*
+      # case-insensitively, when the flag was passed.
+      def filter_by(records : Array(Record), options : Options, flag : String, field : String = flag) : Array(Record)
+        value = text(options, flag)
+        return records unless value
+
+        wanted = value.downcase
+        records.select { |record| record[field]?.to_s.downcase == wanted }
       end
 
       # The comparable key of a cell: numbers order by exact value, everything

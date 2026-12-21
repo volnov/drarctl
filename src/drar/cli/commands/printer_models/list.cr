@@ -65,23 +65,14 @@ module Drar
           }
         end
 
-        if type = text(options, "type")
-          mapped = mapped.select { |record| record["type"]?.to_s.downcase == type.downcase }
-        end
-
+        mapped = filter_by(mapped, options, "type")
         records = narrow(mapped, options)
         remember_total(records.size)
         records.first(local_limit(options))
       end
 
       private def manufacturer_id(options : Options) : String?
-        value = aliased(options, "manufacturer-id", "manufacture-id")
-        return unless value
-        name = options.flags.given?("manufacturer-id") ? "manufacturer-id" : "manufacture-id"
-        number = value.to_i32?
-        raise UsageError.new("--#{name} needs a positive number") unless number && number > 0
-
-        number.to_s
+        aliased_positive(options, "manufacturer-id", "manufacture-id")
       end
     end
 
