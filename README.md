@@ -140,7 +140,12 @@ client id, access token, refresh token, expiry and whether the access token is
 expired. Tokens are shown in full, so run it only in a trusted terminal. It
 reads the session file, so an encrypted one asks for its passphrase.
 
-Lists print the useful columns. `requests list` shows a request's `id`,
+Lists start with a gh-style summary such as `Showing 2 of 2 requests`: the
+number of records on this page and the endpoint's total count, or the number
+of records returned for the bare-array printer and manufacturer endpoints.
+In `text` output the summary is dimmed when color is on; `json` and
+`markdown` output stay free of it. Lists print the useful columns.
+`requests list` shows a request's `id`,
 `type`, `quantity`, `product` (the localized name, with the variant on the
 next line), `progress` (`reserved / printed / shipped`), `deadline_date`,
 `region` and `country`, and `created_at`, in that fixed order. A field
@@ -200,9 +205,10 @@ A flag beats its environment variable. Without a tty nothing is prompted: a miss
 
 ## Formatters
 
-- `text` — aligned columns, one record per line under an uppercase header and
-  a dashed rule; numeric columns (quantities, counts, amounts) are
-  right-aligned. `get` is a key/value table.
+- `text` — a `Showing X of Y <resource>` summary line followed by aligned
+  columns, one record per line under an uppercase header and a dashed rule;
+  numeric columns (quantities, counts, amounts) are right-aligned. `get` is
+  a key/value table.
 - `json` — the API's own field names, an array for a list and an object for one
   record. Values are flattened to strings and nested objects become compact
   JSON, so this is for reading rather than for `jq` on nested structures.

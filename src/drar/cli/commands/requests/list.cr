@@ -63,6 +63,7 @@ module Drar
 
       def records_for(options : Options) : Array(Record)
         page = options.client.requests(page_number(options), page_size(options), filters(options))
+        remember_total(page.total_count)
 
         page.records.map { |json| record(json) }
       end

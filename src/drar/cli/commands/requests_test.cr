@@ -17,6 +17,7 @@ class CLICommandsRequestsTest < Minitest::Test
       code, output, error = run_cli(["requests", "list"], api_env(server))
 
       expected = <<-TEXT
+        Showing 2 of 2 requests
         ID  TYPE   QUANTITY  PRODUCT     PROGRESS  DEADLINE_DATE  REGION  COUNTRY  CREATED_AT
         --  -----  --------  ----------  --------  -------------  ------  -------  --------------------
         1   print        10  Tourniquet                                            2026-11-30T10:00:00Z
@@ -34,6 +35,7 @@ class CLICommandsRequestsTest < Minitest::Test
       code, output, error = run_cli(["requests", "list"], api_env(server))
 
       assert_equal 0, code
+      assert_equal "Showing 2 of 2 requests", output.lines.first
       refute_includes output, "page "
       refute_match /^page \d+ of \d+/, output
       assert_empty error
@@ -80,6 +82,7 @@ class CLICommandsRequestsTest < Minitest::Test
       )
 
       expected = <<-TEXT
+        Showing 1 of 2 requests
         ID  TYPE   QUANTITY  PRODUCT  PROGRESS  DEADLINE_DATE  REGION  COUNTRY  CREATED_AT
         --  -----  --------  -------  --------  -------------  ------  -------  --------------------
         2   print         5  Patch                                              2026-11-30T11:00:00Z
@@ -144,7 +147,7 @@ class CLICommandsRequestsTest < Minitest::Test
       code, output, error = run_cli(["requests", "list"], api_env(server))
 
       assert_equal 0, code
-      assert_equal "No records.\n", output
+      assert_equal "Showing 0 of 0 requests\nNo records.\n", output
       assert_empty error
 
       code, output, error = run_cli(["requests", "list", "--format=json"], api_env(server))
@@ -194,8 +197,9 @@ class CLICommandsRequestsTest < Minitest::Test
 
       assert_equal 0, code
       assert_empty error
-      assert_equal "ID  TYPE  QUANTITY  PRODUCT  PROGRESS  DEADLINE_DATE  REGION  COUNTRY  CREATED_AT", output.lines.first
-      assert output.lines[2].starts_with?("30  ")
+      assert_equal "Showing 1 of 1 requests", output.lines[0]
+      assert_equal "ID  TYPE  QUANTITY  PRODUCT  PROGRESS  DEADLINE_DATE  REGION  COUNTRY  CREATED_AT", output.lines[1]
+      assert output.lines[3].starts_with?("30  ")
 
       code, output, error = run_cli(["requests", "list", "--format=markdown"], api_env(server))
       headings = output.lines.first.split('|').map(&.strip).reject(&.empty?)
@@ -350,6 +354,7 @@ class CLICommandsRequestsTest < Minitest::Test
       code, output, error = run_cli(["requests", "list"], api_env(server))
 
       expected = [
+        "Showing 1 of 1 requests",
         "ID  TYPE   QUANTITY  PRODUCT     PROGRESS  DEADLINE_DATE  REGION  COUNTRY  CREATED_AT",
         "--  -----  --------  ----------  --------  -------------  ------  -------  --------------------",
         "1   print         5  Tourniquet                                            2026-11-30T10:00:00Z",
@@ -516,7 +521,7 @@ class CLICommandsRequestsTest < Minitest::Test
       assert_empty error
       assert_includes output, "2026-12-25T22:00:00Z"
       assert_includes output, "Київська область"
-      assert output.lines[2].rstrip.ends_with?("ua")
+      assert output.lines[3].rstrip.ends_with?("ua")
 
       code, output, error = run_cli(["requests", "list", "--format=markdown"], api_env(server))
 
@@ -572,9 +577,10 @@ class CLICommandsRequestsTest < Minitest::Test
 
       assert_equal 0, code
       assert_empty error
-      assert_equal 4, lines.size
-      assert_includes lines[2], "A very wide product name"
-      assert_equal lines[2].index("UA-MARK"), lines[3].index("PL-MARK")
+      assert_equal 5, lines.size
+      assert_equal "Showing 2 of 2 requests", lines[0]
+      assert_includes lines[3], "A very wide product name"
+      assert_equal lines[3].index("UA-MARK"), lines[4].index("PL-MARK")
 
       code, output, error = run_cli(["requests", "list", "--format=markdown"], api_env(server))
       lines = output.lines
@@ -599,9 +605,9 @@ class CLICommandsRequestsTest < Minitest::Test
 
       assert_equal 0, code
       assert_empty error
-      indexes = lines[2..].map(&.index("P-MARK").not_nil!)
+      indexes = lines[3..].map(&.index("P-MARK").not_nil!)
       assert_equal 1, indexes.uniq.size
-      assert_equal ["       5", "     100", "        "], lines[2..].map_with_index { |line, index| line[(indexes[index] - 10)...(indexes[index] - 2)] }
+      assert_equal ["       5", "     100", "        "], lines[3..].map_with_index { |line, index| line[(indexes[index] - 10)...(indexes[index] - 2)] }
 
       code, output, error = run_cli(["requests", "list", "--format=markdown"], api_env(server))
       lines = output.lines

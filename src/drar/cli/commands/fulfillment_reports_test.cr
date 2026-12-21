@@ -17,6 +17,7 @@ class CLICommandsFulfillmentReportsTest < Minitest::Test
       code, output, error = run_cli(["fulfillment-reports", "list"], api_env(server))
 
       expected = <<-TEXT
+        Showing 1 of 1 fulfillment-reports
         ID  REQUEST  QUANTITY_SENT  TTN             SHIPPING_METHOD  CREATED_AT
         --  -------  -------------  --------------  ---------------  --------------------
         20  1                    2  20450000000000  np               2026-11-30T12:00:00Z
@@ -33,6 +34,7 @@ class CLICommandsFulfillmentReportsTest < Minitest::Test
       code, output, error = run_cli(["fulfillment-reports", "list"], api_env(server))
 
       assert_equal 0, code
+      assert_equal "Showing 1 of 1 fulfillment-reports", output.lines.first
       refute_includes output, "page "
       refute_match /^page \d+ of \d+/, output
       assert_empty error
@@ -106,6 +108,7 @@ class CLICommandsFulfillmentReportsTest < Minitest::Test
       code, output, error = run_cli(["fulfillment-reports", "list"], api_env(server))
 
       expected = <<-TEXT
+        Showing 2 of 2 fulfillment-reports
         ID  REQUEST  QUANTITY_SENT  TTN             SHIPPING_METHOD  CREATED_AT
         --  -------  -------------  --------------  ---------------  --------------------
         20  1                12345  20450000000000  np               2026-11-30T12:00:00Z
@@ -138,7 +141,7 @@ class CLICommandsFulfillmentReportsTest < Minitest::Test
       code, output, error = run_cli(["fulfillment-reports", "list"], api_env(server))
 
       assert_equal 0, code
-      assert_equal "No records.\n", output
+      assert_equal "Showing 0 of 0 fulfillment-reports\nNo records.\n", output
       assert_empty error
     end
   end

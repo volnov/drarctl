@@ -40,6 +40,7 @@ class CLICommandsPrintersTest < Minitest::Test
       code, output, error = run_cli(["printers", "list"], api_env(server))
 
       expected = <<-TEXT
+        Showing 2 of 2 printers
         ID  NAME         MODEL  MANUFACTURER  TYPE  SIZE         STATUS
         --  -----------  -----  ------------  ----  -----------  -----------
         7   Workshop     MK4    Prusa         FDM   250x210x220  working
@@ -93,7 +94,7 @@ class CLICommandsPrintersTest < Minitest::Test
       code, output, error = run_cli(["printers", "list"], api_env(server))
 
       assert_equal 0, code
-      assert_equal "No records.\n", output
+      assert_equal "Showing 0 of 0 printers\nNo records.\n", output
       assert_empty error
 
       code, output, error = run_cli(["printers", "list", "--format=json"], api_env(server))
@@ -267,7 +268,7 @@ class CLICommandsPrintersTest < Minitest::Test
 
   def test_create_sends_a_post_with_the_provided_fields
     with_server do |server|
-      code, output, error = run_cli(["printers", "create", "--name=Foo", "--printer-type=FDM", "--x-size=100"], api_env(server))
+      code, _output, error = run_cli(["printers", "create", "--name=Foo", "--printer-type=FDM", "--x-size=100"], api_env(server))
 
       assert_equal 0, code
       assert_empty error
@@ -285,7 +286,7 @@ class CLICommandsPrintersTest < Minitest::Test
 
   def test_update_sends_a_put_with_only_the_provided_fields
     with_server do |server|
-      code, output, error = run_cli(["printers", "update", "7", "--custom-name=Bar"], api_env(server))
+      code, _output, error = run_cli(["printers", "update", "7", "--custom-name=Bar"], api_env(server))
 
       assert_equal 0, code
       assert_empty error
@@ -302,7 +303,7 @@ class CLICommandsPrintersTest < Minitest::Test
 
   def test_status_sends_a_put_to_the_status_endpoint
     with_server do |server|
-      code, output, error = run_cli(["printers", "status", "7", "broken"], api_env(server))
+      code, _output, error = run_cli(["printers", "status", "7", "broken"], api_env(server))
 
       assert_equal 0, code
       assert_empty error
@@ -318,7 +319,7 @@ class CLICommandsPrintersTest < Minitest::Test
 
   def test_update_with_status_calls_the_status_endpoint
     with_server do |server|
-      code, output, error = run_cli(["printers", "update", "7", "--status=updating"], api_env(server))
+      code, _output, error = run_cli(["printers", "update", "7", "--status=updating"], api_env(server))
 
       assert_equal 0, code
       assert_empty error
@@ -331,7 +332,7 @@ class CLICommandsPrintersTest < Minitest::Test
 
   def test_delete_sends_a_delete_request
     with_server do |server|
-      code, output, error = run_cli(["printers", "delete", "7"], api_env(server))
+      code, _output, error = run_cli(["printers", "delete", "7"], api_env(server))
 
       assert_equal 0, code
       assert_empty error
@@ -348,6 +349,7 @@ class CLICommandsPrintersTest < Minitest::Test
 
       assert_equal 0, code
       assert_empty error
+      assert_equal "Showing 2 of 2 printer-manufacturers", output.lines.first
       assert_includes output, "Prusa"
     end
   end
@@ -358,6 +360,7 @@ class CLICommandsPrintersTest < Minitest::Test
 
       assert_equal 0, code
       assert_empty error
+      assert_equal "Showing 1 of 1 printer-models", output.lines.first
       assert_includes output, "MK4"
     end
   end
@@ -368,11 +371,11 @@ class CLICommandsPrintersTest < Minitest::Test
 
       assert_equal 0, code
       assert_empty error
+      assert_equal "Showing 1 of 1 printers", output.lines.first
       assert_includes output, "working"
       refute_includes output, "maintenance"
     end
   end
-
 
   def test_create_without_a_name_is_a_usage_error
     with_server do |server|
@@ -395,5 +398,4 @@ class CLICommandsPrintersTest < Minitest::Test
       assert_empty server.calls
     end
   end
-
 end

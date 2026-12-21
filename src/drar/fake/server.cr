@@ -212,26 +212,42 @@ module Drar
       private def read(context : HTTP::Server::Context, request : HTTP::Request) : Nil
         path = request.path
 
-        case
-        when path == Client::ME_PATH
-          context.response.print({
-            "user_id"       => 1,
-            "connection_id" => 2,
-            "client_id"     => CLIENT_ID,
-            "scope"         => "user read:requests",
-            "expires_at"    => "2026-11-30T23:00:00Z",
-          }.to_json)
-        when path == Client::REQUESTS_PATH
+        if path == Client::ME_PATH
+          me context
+        elsif path == Client::REQUESTS_PATH
           list context, request, request_records
-        when path.ends_with?("/print_specs") && path.starts_with?("#{Client::REQUESTS_PATH}/")
+        elsif path.ends_with?("/print_specs") && path.starts_with?("#{Client::REQUESTS_PATH}/")
           request_print_specs context, path
-        when path.starts_with?("#{Client::PRINTER_MANUFACTURERS_PATH}/") && path.ends_with?("/models")
+        else
+          read_catalog context, request, path
+        end
+      end
+
+      private def me(context : HTTP::Server::Context) : Nil
+        context.response.print({
+          "user_id"       => 1,
+          "connection_id" => 2,
+          "client_id"     => CLIENT_ID,
+          "scope"         => "user read:requests",
+          "expires_at"    => "2026-11-30T23:00:00Z",
+        }.to_json)
+      end
+
+      private def read_catalog(context : HTTP::Server::Context, request : HTTP::Request, path : String) : Nil
+        if path.starts_with?("#{Client::PRINTER_MANUFACTURERS_PATH}/") && path.ends_with?("/models")
           context.response.print([JSON.parse(%({"id": 10, "name": "MK4", "printer_type": "FDM", "x_size": 250, "y_size": 210, "z_size": 220}))].to_json)
-        when path == Client::PRINTER_MANUFACTURERS_PATH
+        elsif path == Client::PRINTER_MANUFACTURERS_PATH
           context.response.print(printer_manufacturer_records.to_json)
-        when path == Client::USER_PRINTERS_PATH
+        elsif path == Client::USER_PRINTERS_PATH
           # The API answers with every printer in one bare array.
           context.response.print(printer_records.to_json)
+        else
+          read_account context, request, path
+        end
+      end
+
+      private def read_account(context : HTTP::Server::Context, request : HTTP::Request, path : String) : Nil
+        case
         when path.starts_with?("#{Client::REQUESTS_PATH}/")
           find context, path, Client::REQUESTS_PATH, request_records
         when path == Client::FULFILLMENT_REQUESTS_PATH
