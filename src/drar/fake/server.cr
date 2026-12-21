@@ -2,6 +2,7 @@ require "big"
 require "http/server"
 require "json"
 require "socket"
+require "time"
 require "uri"
 
 require "../client"
@@ -78,6 +79,9 @@ module Drar
       getter printer_manufacturer_records : Array(JSON::Any)
       getter fulfillment_request_records : Array(JSON::Any)
       getter fulfillment_report_records : Array(JSON::Any)
+      getter discussion_thread_records : Array(JSON::Any)
+      getter discussion_answer_records : Array(JSON::Any)
+      getter discussion_comment_records : Array(JSON::Any)
 
       @server : HTTP::Server
       @address : Socket::IPAddress?
@@ -106,6 +110,16 @@ module Drar
         ]
         @fulfillment_report_records = [
           JSON.parse(%({"id": 20, "request": {"id": 1}, "quantity_sent": 2, "ttn": "20450000000000", "shipping_method": "np", "created_at": "2026-11-30T12:00:00Z"})),
+        ]
+        @discussion_thread_records = [
+          JSON.parse(%({"id": 301, "title": "Layer shifting", "content": "The layers shift on tall prints.", "discussable_type": "Product", "discussable_id": 1, "answers_count": 1, "comments_count": 2, "likes_count": 3, "dislikes_count": 0, "created_at": "2026-01-10T10:00:00Z", "updated_at": "2026-01-10T10:00:00Z", "author": {"nickname": "maker-one", "rating": 4.5}})),
+          JSON.parse(%({"id": 302, "title": "Nozzle clog", "content": "The nozzle clogs after an hour.", "discussable_type": "Printer", "discussable_id": 7, "answers_count": 0, "comments_count": 1, "likes_count": 1, "dislikes_count": 2, "created_at": "2026-01-11T11:00:00Z", "updated_at": "2026-01-11T11:00:00Z", "author": {"nickname": "maker-two", "rating": 3.0}})),
+        ]
+        @discussion_answer_records = [
+          JSON.parse(%({"id": 401, "discussion_thread_id": 301, "content": "Tighten the belts.", "correct": true, "comments_count": 0, "likes_count": 2, "dislikes_count": 0, "created_at": "2026-01-10T12:00:00Z", "updated_at": "2026-01-10T12:00:00Z", "author": {"nickname": "maker-one"}})),
+        ]
+        @discussion_comment_records = [
+          JSON.parse(%({"id": 501, "commentable_type": "DiscussionThread", "commentable_id": 301, "content": "Same here.", "rating": 5, "pros": "Fast", "cons": "None", "pinned": false, "public": true, "likes_count": 4, "dislikes_count": 1, "created_at": "2026-01-10T13:00:00Z", "updated_at": "2026-01-10T13:00:00Z", "author": {"nickname": "maker-two"}, "replies": []})),
         ]
         @server = HTTP::Server.new { |context| handle(context) }
       end
@@ -175,34 +189,59 @@ module Drar
         when {"POST", Client::REVOKE_PATH}
           context.response.print({success: true}.to_json)
         else
-          authorized context, request do
-            case request.method
-            when "GET"
-              read context, request
-            when "POST"
-              if path == Client::USER_PRINTERS_PATH
-                create_printer context, body
-              else
-                error context, HTTP::Status::NOT_FOUND, "unknown endpoint"
-              end
-            when "PUT"
-              if path.starts_with?("#{Client::USER_PRINTERS_PATH}/status/")
-                printer_status context, path, body
-              elsif path.starts_with?("#{Client::USER_PRINTERS_PATH}/")
-                update_printer context, path, body
-              else
-                error context, HTTP::Status::NOT_FOUND, "unknown endpoint"
-              end
-            when "DELETE"
-              if path.starts_with?("#{Client::USER_PRINTERS_PATH}/")
-                delete_printer context, path
-              else
-                error context, HTTP::Status::NOT_FOUND, "unknown endpoint"
-              end
-            else
-              error context, HTTP::Status::NOT_FOUND, "unknown endpoint"
-            end
-          end
+          authorized(context, request) { authorized_route(context, request, body) }
+        end
+      end
+
+      # Dispatches an authenticated call by its method.
+      private def authorized_route(context : HTTP::Server::Context, request : HTTP::Request, body : String?) : Nil
+        path = request.path
+
+        case request.method
+        when "GET"
+          read context, request
+        when "POST"
+          post_route context, path, body
+        when "PUT"
+          put_route context, path, body
+        when "DELETE"
+          delete_route context, path
+        else
+          error context, HTTP::Status::NOT_FOUND, "unknown endpoint"
+        end
+      end
+
+      private def post_route(context : HTTP::Server::Context, path : String, body : String?) : Nil
+        if path == Client::USER_PRINTERS_PATH
+          create_printer context, body
+        elsif discussion_base(path)
+          discussion_create context, path, body
+        else
+          error context, HTTP::Status::NOT_FOUND, "unknown endpoint"
+        end
+      end
+
+      private def put_route(context : HTTP::Server::Context, path : String, body : String?) : Nil
+        if path.starts_with?("#{Client::USER_PRINTERS_PATH}/status/")
+          printer_status context, path, body
+        elsif discussion_vote?(path)
+          discussion_vote context, path
+        elsif discussion_base(path)
+          discussion_update context, path, body
+        elsif path.starts_with?("#{Client::USER_PRINTERS_PATH}/")
+          update_printer context, path, body
+        else
+          error context, HTTP::Status::NOT_FOUND, "unknown endpoint"
+        end
+      end
+
+      private def delete_route(context : HTTP::Server::Context, path : String) : Nil
+        if discussion_base(path)
+          discussion_delete context, path
+        elsif path.starts_with?("#{Client::USER_PRINTERS_PATH}/")
+          delete_printer context, path
+        else
+          error context, HTTP::Status::NOT_FOUND, "unknown endpoint"
         end
       end
 
@@ -216,6 +255,11 @@ module Drar
 
       private def read(context : HTTP::Server::Context, request : HTTP::Request) : Nil
         path = request.path
+
+        if base = discussion_base(path)
+          prefix, records, _fields = base
+          return path == prefix ? discussion_list(context, request, records) : find(context, path, prefix, records)
+        end
 
         if path == Client::ME_PATH
           me context
@@ -540,6 +584,171 @@ module Drar
       private def delete_printer(context : HTTP::Server::Context, path : String) : Nil
         id = path.lchop("#{Client::USER_PRINTERS_PATH}/")
         printer_records.reject! { |r| r["id"]?.try(&.as_i?).to_s == id }
+        context.response.print({"success" => true, "message" => "Success!"}.to_json)
+      end
+
+      # The discussion endpoints this server answers, with their records and
+      # the fields a create or update may set.
+      private def discussion_base(path : String) : {String, Array(JSON::Any), Array(String)}?
+        if path == Client::DISCUSSION_THREADS_PATH || path.starts_with?("#{Client::DISCUSSION_THREADS_PATH}/")
+          {Client::DISCUSSION_THREADS_PATH, discussion_thread_records, DISCUSSION_THREAD_FIELDS}
+        elsif path == Client::DISCUSSION_ANSWERS_PATH || path.starts_with?("#{Client::DISCUSSION_ANSWERS_PATH}/")
+          {Client::DISCUSSION_ANSWERS_PATH, discussion_answer_records, DISCUSSION_ANSWER_FIELDS}
+        elsif path == Client::DISCUSSION_COMMENTS_PATH || path.starts_with?("#{Client::DISCUSSION_COMMENTS_PATH}/")
+          {Client::DISCUSSION_COMMENTS_PATH, discussion_comment_records, DISCUSSION_COMMENT_FIELDS}
+        end
+      end
+
+      DISCUSSION_THREAD_FIELDS  = %w[title content discussable_type discussable_id]
+      DISCUSSION_ANSWER_FIELDS  = %w[content discussion_thread_id]
+      DISCUSSION_COMMENT_FIELDS = %w[content commentable_type commentable_id parent_comment_id rating pros cons public]
+
+      private def discussion?(path : String) : Bool
+        !discussion_base(path).nil?
+      end
+
+      private def discussion_vote?(path : String) : Bool
+        return false unless discussion?(path)
+
+        path.ends_with?("/like") || path.ends_with?("/dislike")
+      end
+
+      # The id of a discussion path, dropping an action suffix such as `like`.
+      private def discussion_id(prefix : String, path : String) : String
+        path.lchop("#{prefix}/").split('/').first
+      end
+
+      private def discussion_list(
+        context : HTTP::Server::Context,
+        request : HTTP::Request,
+        records : Array(JSON::Any),
+      ) : Nil
+        params = URI::Params.parse(request.query || "")
+        matching = records.select do |record|
+          hash = record.as_h?
+          next false unless hash
+
+          params.all? do |name, value|
+            next true if %w[page per_page sort].includes?(name)
+            field = hash[name]?
+            field.nil? || json_text(field) == value
+          end
+        end
+
+        list context, request, matching
+      end
+
+      private def json_text(value : JSON::Any) : String
+        case value.raw
+        when String then value.as_s
+        when Int64  then value.as_i64.to_s
+        when Bool   then value.as_bool.to_s
+        else             value.to_json
+        end
+      end
+
+      private def discussion_create(context : HTTP::Server::Context, path : String, body : String?) : Nil
+        base = discussion_base(path)
+        return unless base
+        prefix, records, fields = base
+        if path != prefix
+          return error context, HTTP::Status::NOT_FOUND, "unknown endpoint"
+        end
+
+        data = begin
+          JSON.parse(body || "{}")
+        rescue JSON::ParseException
+          return error(context, HTTP::Status::BAD_REQUEST, "invalid_payload")
+        end
+        hash = data.as_h?
+        return error(context, HTTP::Status::BAD_REQUEST, "invalid_payload") unless hash
+
+        new_id = (records.max_of? { |record| record["id"]?.try(&.as_i64?) || 0_i64 } || 0_i64) + 1
+        record = JSON.parse(%({"id":#{new_id}}))
+        target = record.as_h
+        fields.each do |field|
+          value = hash[field]?
+          target[field] = value if value
+        end
+        seed_discussion(record, prefix)
+        records << record
+
+        context.response.status = HTTP::Status::CREATED
+        context.response.print({"success" => true, "message" => "Success!", "id" => new_id}.to_json)
+      end
+
+      # The counters and defaults the real API fills in for a new record.
+      private def seed_discussion(record : JSON::Any, prefix : String) : Nil
+        hash = record.as_h
+        hash["created_at"] = JSON::Any.new(Time.utc.to_rfc3339)
+        hash["updated_at"] = JSON::Any.new(Time.utc.to_rfc3339)
+        hash["likes_count"] = JSON::Any.new(0_i64)
+        hash["dislikes_count"] = JSON::Any.new(0_i64)
+        hash["author"] = JSON.parse(%({"nickname":"maker-one"}))
+
+        case prefix
+        when Client::DISCUSSION_THREADS_PATH
+          hash["answers_count"] = JSON::Any.new(0_i64)
+          hash["comments_count"] = JSON::Any.new(0_i64)
+        when Client::DISCUSSION_ANSWERS_PATH
+          hash["correct"] = JSON::Any.new(false)
+          hash["comments_count"] = JSON::Any.new(0_i64)
+        when Client::DISCUSSION_COMMENTS_PATH
+          hash["pinned"] = JSON::Any.new(false)
+          hash["public"] = JSON::Any.new(true)
+          hash["replies"] = JSON.parse("[]")
+        end
+      end
+
+      private def discussion_update(context : HTTP::Server::Context, path : String, body : String?) : Nil
+        base = discussion_base(path)
+        return unless base
+        prefix, records, fields = base
+        id = discussion_id(prefix, path)
+        record = records.find { |entry| entry["id"]?.try(&.as_i64?).to_s == id }
+        return error context, HTTP::Status::NOT_FOUND, "unknown record" unless record
+
+        data = begin
+          JSON.parse(body || "{}")
+        rescue JSON::ParseException
+          return error(context, HTTP::Status::BAD_REQUEST, "invalid_payload")
+        end
+        hash = data.as_h?
+        return error(context, HTTP::Status::BAD_REQUEST, "invalid_payload") unless hash
+
+        fields.each do |field|
+          value = hash[field]?
+          record.as_h[field] = value if value
+        end
+        record.as_h["updated_at"] = JSON::Any.new(Time.utc.to_rfc3339)
+
+        context.response.print({"success" => true, "message" => "Success!"}.to_json)
+      end
+
+      private def discussion_vote(context : HTTP::Server::Context, path : String) : Nil
+        base = discussion_base(path)
+        return unless base
+        prefix, records, _fields = base
+        parts = path.lchop("#{prefix}/").split('/')
+        id = parts[0]
+        action = parts[1]?
+        record = records.find { |entry| entry["id"]?.try(&.as_i64?).to_s == id }
+        return error context, HTTP::Status::NOT_FOUND, "unknown record" unless record
+
+        field = action == "dislike" ? "dislikes_count" : "likes_count"
+        count = record[field]?.try(&.as_i64?) || 0_i64
+        record.as_h[field] = JSON::Any.new(count + 1)
+
+        context.response.print({"success" => true, "message" => "Success!"}.to_json)
+      end
+
+      private def discussion_delete(context : HTTP::Server::Context, path : String) : Nil
+        base = discussion_base(path)
+        return unless base
+        prefix, records, _fields = base
+        id = discussion_id(prefix, path)
+        records.reject! { |record| record["id"]?.try(&.as_i64?).to_s == id }
+
         context.response.print({"success" => true, "message" => "Success!"}.to_json)
       end
 

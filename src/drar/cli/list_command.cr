@@ -200,9 +200,14 @@ module Drar
         text(options, "sort")
       end
 
+      # Whether this list takes the shared `--query`/`--search` flags.
+      def searchable? : Bool
+        true
+      end
+
       # Checks the shared search flags before the API is read.
       def validate_search(options : Options) : Nil
-        search_query(options)
+        search_query(options) if searchable?
         sort = sort_order(options)
         return unless sort
 

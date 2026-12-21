@@ -22,6 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `GET /api/user_printers` one page at a time.
 - `printers create` and `printers update <id>` add and edit printers,
   including their status (scope `manage:printers`).
+- `discussion-threads`, `discussion-answers` and `discussion-comments` list,
+  get, create, update and delete community records and like or dislike them,
+  with client methods and fake-server routes for every endpoint.
 - `Drar::Client` and `Drar::Session` are usable as a library: stdlib
   `HTTP::Client`, tokens in memory or in a `Drar::SessionFile`,
   refresh-once-on-401.

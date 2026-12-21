@@ -203,6 +203,9 @@ module Drar
     PRINTER_MANUFACTURERS_PATH = "/api/printers/manufacturers"
     FULFILLMENT_REQUESTS_PATH  = "/api/fulfillment_requests"
     FULFILLMENT_REPORTS_PATH   = "/api/fulfillment_reports"
+    DISCUSSION_THREADS_PATH    = "/api/discussion_threads"
+    DISCUSSION_ANSWERS_PATH    = "/api/discussion_answers"
+    DISCUSSION_COMMENTS_PATH   = "/api/discussion_comments"
 
     DEVICE_CODE_GRANT = "urn:ietf:params:oauth:grant-type:device_code"
 
@@ -369,7 +372,7 @@ module Drar
 
     # `POST /api/user_printers`: adds a printer to the account.
     def create_printer(fields : Hash(String, _) = {} of String => String?) : JSON::Any
-      json = printer_payload(fields)
+      json = json_payload(fields)
       response = auth_request("POST", USER_PRINTERS_PATH, json: json)
       JSON.parse(response.body)
     end
@@ -380,7 +383,7 @@ module Drar
 
     # `PUT /api/user_printers/:id`: updates a printer, sending only the given fields.
     def update_printer(id : String | Int32, fields : Hash(String, _) = {} of String => String?) : JSON::Any
-      json = printer_payload(fields)
+      json = json_payload(fields)
       response = auth_request("PUT", "#{USER_PRINTERS_PATH}/#{URI.encode_path_segment(id.to_s)}", json: json)
       JSON.parse(response.body)
     end
@@ -464,7 +467,7 @@ module Drar
       raise Error.new("the API returned no model list")
     end
 
-    private def printer_payload(fields : Hash(String, _)) : String
+    private def json_payload(fields : Hash(String, _)) : String
       hash = {} of String => JSON::Any
       fields.each do |key, value|
         next if value.nil?
@@ -533,6 +536,132 @@ module Drar
 
     def fulfillment_report(id : String | Int32) : JSON::Any
       JSON.parse(auth_request("GET", "#{FULFILLMENT_REPORTS_PATH}/#{URI.encode_path_segment(id.to_s)}").body)
+    end
+
+    # `GET /api/discussion_threads`: one page of threads for a discussable,
+    # with `discussable_type`/`discussable_id` and any other filters.
+    def discussion_threads(
+      page : Int32 = 1,
+      per_page : Int32 = DEFAULT_PAGE_SIZE,
+      filters : Hash(String, String) = {} of String => String,
+    ) : Page
+      list(DISCUSSION_THREADS_PATH, page, per_page, filters)
+    end
+
+    def discussion_thread(id : String | Int32) : JSON::Any
+      read_record(DISCUSSION_THREADS_PATH, id)
+    end
+
+    def create_discussion_thread(fields : Hash(String, _) = {} of String => String?) : JSON::Any
+      create_record(DISCUSSION_THREADS_PATH, fields)
+    end
+
+    def update_discussion_thread(id : String | Int32, fields : Hash(String, _) = {} of String => String?) : JSON::Any
+      update_record(DISCUSSION_THREADS_PATH, id, fields)
+    end
+
+    def delete_discussion_thread(id : String | Int32) : JSON::Any
+      delete_record(DISCUSSION_THREADS_PATH, id)
+    end
+
+    def like_discussion_thread(id : String | Int32) : JSON::Any
+      vote(DISCUSSION_THREADS_PATH, id, "like")
+    end
+
+    def dislike_discussion_thread(id : String | Int32) : JSON::Any
+      vote(DISCUSSION_THREADS_PATH, id, "dislike")
+    end
+
+    # `GET /api/discussion_answers`: one page of answers to a thread.
+    def discussion_answers(
+      page : Int32 = 1,
+      per_page : Int32 = DEFAULT_PAGE_SIZE,
+      filters : Hash(String, String) = {} of String => String,
+    ) : Page
+      list(DISCUSSION_ANSWERS_PATH, page, per_page, filters)
+    end
+
+    def discussion_answer(id : String | Int32) : JSON::Any
+      read_record(DISCUSSION_ANSWERS_PATH, id)
+    end
+
+    def create_discussion_answer(fields : Hash(String, _) = {} of String => String?) : JSON::Any
+      create_record(DISCUSSION_ANSWERS_PATH, fields)
+    end
+
+    def update_discussion_answer(id : String | Int32, fields : Hash(String, _) = {} of String => String?) : JSON::Any
+      update_record(DISCUSSION_ANSWERS_PATH, id, fields)
+    end
+
+    def delete_discussion_answer(id : String | Int32) : JSON::Any
+      delete_record(DISCUSSION_ANSWERS_PATH, id)
+    end
+
+    def like_discussion_answer(id : String | Int32) : JSON::Any
+      vote(DISCUSSION_ANSWERS_PATH, id, "like")
+    end
+
+    def dislike_discussion_answer(id : String | Int32) : JSON::Any
+      vote(DISCUSSION_ANSWERS_PATH, id, "dislike")
+    end
+
+    # `GET /api/discussion_comments`: one page of comments or reviews for a
+    # commentable, with `commentable_type`/`commentable_id` and other filters.
+    def discussion_comments(
+      page : Int32 = 1,
+      per_page : Int32 = DEFAULT_PAGE_SIZE,
+      filters : Hash(String, String) = {} of String => String,
+    ) : Page
+      list(DISCUSSION_COMMENTS_PATH, page, per_page, filters)
+    end
+
+    def discussion_comment(id : String | Int32) : JSON::Any
+      read_record(DISCUSSION_COMMENTS_PATH, id)
+    end
+
+    def create_discussion_comment(fields : Hash(String, _) = {} of String => String?) : JSON::Any
+      create_record(DISCUSSION_COMMENTS_PATH, fields)
+    end
+
+    def update_discussion_comment(id : String | Int32, fields : Hash(String, _) = {} of String => String?) : JSON::Any
+      update_record(DISCUSSION_COMMENTS_PATH, id, fields)
+    end
+
+    def delete_discussion_comment(id : String | Int32) : JSON::Any
+      delete_record(DISCUSSION_COMMENTS_PATH, id)
+    end
+
+    def like_discussion_comment(id : String | Int32) : JSON::Any
+      vote(DISCUSSION_COMMENTS_PATH, id, "like")
+    end
+
+    def dislike_discussion_comment(id : String | Int32) : JSON::Any
+      vote(DISCUSSION_COMMENTS_PATH, id, "dislike")
+    end
+
+    private def read_record(path : String, id : String | Int32) : JSON::Any
+      JSON.parse(auth_request("GET", "#{path}/#{URI.encode_path_segment(id.to_s)}").body)
+    end
+
+    private def create_record(path : String, fields : Hash(String, _)) : JSON::Any
+      JSON.parse(auth_request("POST", path, json: json_payload(fields)).body)
+    end
+
+    private def update_record(path : String, id : String | Int32, fields : Hash(String, _)) : JSON::Any
+      JSON.parse(auth_request("PUT", "#{path}/#{URI.encode_path_segment(id.to_s)}", json: json_payload(fields)).body)
+    end
+
+    private def delete_record(path : String, id : String | Int32) : JSON::Any
+      JSON.parse(auth_request("DELETE", "#{path}/#{URI.encode_path_segment(id.to_s)}").body)
+    rescue JSON::ParseException
+      JSON.parse(%({"success":true}))
+    end
+
+    private def vote(path : String, id : String | Int32, action : String) : JSON::Any
+      endpoint = "#{path}/#{URI.encode_path_segment(id.to_s)}/#{action}"
+      JSON.parse(auth_request("PUT", endpoint).body)
+    rescue JSON::ParseException
+      JSON.parse(%({"success":true}))
     end
 
     # Sends an authenticated request, refreshing once when the token expired or

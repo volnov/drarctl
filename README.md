@@ -119,6 +119,36 @@ drarctl fulfillment-reports list [--page=N] [--limit=N]
     [--query=TEXT] [-S TEXT] [--search=TEXT] [--sort=SORT]
     [--day-start=DATE] [--day-finish=DATE] [--web]
 drarctl fulfillment-reports get <id>
+
+drarctl discussion-threads list --discussable-type=TYPE --discussable-id=ID
+    [--page=N] [--limit=N] [--sort=SORT] [--web]
+drarctl discussion-threads get <id>
+drarctl discussion-threads create --discussable-type=TYPE --discussable-id=ID
+    --title=TITLE --content=CONTENT
+drarctl discussion-threads update <id> [--title=TITLE] [--content=CONTENT]
+drarctl discussion-threads delete <id>
+drarctl discussion-threads like <id>
+drarctl discussion-threads dislike <id>
+
+drarctl discussion-answers list --discussion-thread-id=ID
+    [--page=N] [--limit=N] [--sort=SORT] [--web]
+drarctl discussion-answers get <id>
+drarctl discussion-answers create --discussion-thread-id=ID --content=CONTENT
+drarctl discussion-answers update <id> --content=CONTENT
+drarctl discussion-answers delete <id>
+drarctl discussion-answers like <id>
+drarctl discussion-answers dislike <id>
+
+drarctl discussion-comments list --commentable-type=TYPE --commentable-id=ID
+    [--page=N] [--limit=N] [--sort=SORT] [--web]
+drarctl discussion-comments get <id>
+drarctl discussion-comments create --commentable-type=TYPE --commentable-id=ID
+    --content=CONTENT [--parent-comment-id=ID] [--rating=N] [--pros=TEXT]
+    [--cons=TEXT] [--public[=BOOL]]
+drarctl discussion-comments update <id> --content=CONTENT
+drarctl discussion-comments delete <id>
+drarctl discussion-comments like <id>
+drarctl discussion-comments dislike <id>
 ```
 
 Every list command shows at most the first 30 records by default. The
@@ -167,6 +197,15 @@ API is called; the API's `422` validation errors are reported as errors.
 `--status` takes `working`, `updating`, `broken` or `maintenance`. Use it to
 change a printer's status.
 
+The discussion commands read and write the community threads, answers and
+comments. `discussion-threads` works on a `--discussable-type` (`Product`,
+`Printer` or `Feedback`) and its id or product code; `discussion-answers` needs
+the thread id; `discussion-comments` takes a `--commentable-type`
+(`DiscussionThread`, `DiscussionAnswer`, `Product` or `Printer`) and its id or
+product code. `like` and `dislike` vote on one record. A comment may carry a
+`--rating` (1 - 5), `--pros`, `--cons`, a `--parent-comment-id` and a
+`--public[=BOOL]` flag.
+
 `--web` opens the matching page in
 the DrukArmy web app on a terminal, and prints the URL otherwise;
 `DRAR_WEB_URL` moves the web app from `https://app.drukarmy.org.ua`.
@@ -203,8 +242,8 @@ such as `highlighted`, `request_key`, `plastic_return`, `address_id`,
 product, product variant (localized options, variant name, or SKU/slug),
 quantities and timestamps, without dumping the nested request JSON.
 Apart from signing in and out, the printer mutations (`printers create`,
-`update` and `delete`), and the session file a refresh writes back,
-the tool only reads.
+`update` and `delete`), the discussion mutations, and the session file a
+refresh writes back, the tool only reads.
 
 An access token is refreshed with `grant_type=refresh_token` when it has
 expired, or when a `401` arrives for a token whose expiry was never learned; a
