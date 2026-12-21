@@ -45,6 +45,18 @@ class CLICommandsListPaginationTest < Minitest::Test
         id = index + 1
         server.printer_records << JSON.parse(%({"id": #{id}, "name": "Printer #{id}", "status": "working"}))
       end
+    when "printer-models"
+      server.printer_model_records.clear
+      count.times do |index|
+        id = index + 1
+        server.printer_model_records << JSON.parse(%({"id": #{id}, "name": "Model #{id}", "printer_type": "FDM"}))
+      end
+    when "printer-manufacturers"
+      server.printer_manufacturer_records.clear
+      count.times do |index|
+        id = index + 1
+        server.printer_manufacturer_records << JSON.parse(%({"id": #{id}, "name": "Manufacturer #{id}"}))
+      end
     else
       raise ArgumentError.new("unknown resource for seeding: #{resource}")
     end
@@ -230,6 +242,44 @@ class CLICommandsListPaginationTest < Minitest::Test
 
   def test_printers_defaults_to_the_first_30_records
     assert_default_api_limit("printers")
+  end
+
+  def test_printer_models_defaults_to_the_first_30_records
+    with_server do |server|
+      server.printer_manufacturer_records.clear
+      server.printer_manufacturer_records << JSON.parse(%({"id": 1, "name": "Prusa"}))
+      seed(server, "printer-models", 35)
+
+      code, output, error = run_cli(["printer-models", "list", "--format=json"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal (1..30).map(&.to_s), ids(output)
+
+      code, output, error = run_cli(["printer-models", "list"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "Showing 30 of 35 printer-models", output.lines.first
+    end
+  end
+
+  def test_printer_manufacturers_defaults_to_the_first_30_records
+    with_server do |server|
+      seed(server, "printer-manufacturers", 35)
+
+      code, output, error = run_cli(["printer-manufacturers", "list", "--format=json"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal (1..30).map(&.to_s), ids(output)
+
+      code, output, error = run_cli(["printer-manufacturers", "list"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "Showing 30 of 35 printer-manufacturers", output.lines.first
+    end
   end
 
   def test_printers_limit_truncates_to_the_requested_count_but_summarizes_the_total
@@ -597,6 +647,89 @@ class CLICommandsListPaginationTest < Minitest::Test
     end
   end
 
+  def test_printers_sort_before_applying_the_limit
+    with_server do |server|
+      server.printer_records.clear
+      add_printer(server, 1, "Charlie")
+      add_printer(server, 2, "Alpha")
+      add_printer(server, 3, "Bravo")
+
+      {"--sort=name" => "Alpha", "--sort=name desc" => "Charlie"}.each do |sort, expected_name|
+        code, output, error = run_cli(["printers", "list", sort, "--limit=1"], api_env(server))
+
+        assert_equal 0, code
+        assert_empty error
+        assert_equal "Showing 1 of 3 printers", output.lines.first
+        assert_includes output, expected_name
+
+        code, output, error = run_cli(["printers", "list", sort, "--limit=1", "--format=json"], api_env(server))
+
+        assert_equal 0, code
+        assert_empty error
+        parsed = JSON.parse(output).as_a
+        assert_equal 1, parsed.size
+        assert_equal expected_name, parsed.first["name"].as_s
+      end
+    end
+  end
+
+  def test_printer_models_sort_before_applying_the_limit
+    with_server do |server|
+      server.printer_manufacturer_records.clear
+      server.printer_manufacturer_records << JSON.parse(%({"id": 1, "name": "Prusa"}))
+      server.printer_model_records.clear
+      server.printer_model_records << JSON.parse(%({"id": 1, "name": "Charlie", "printer_type": "FDM"}))
+      server.printer_model_records << JSON.parse(%({"id": 2, "name": "Alpha", "printer_type": "FDM"}))
+      server.printer_model_records << JSON.parse(%({"id": 3, "name": "Bravo", "printer_type": "FDM"}))
+
+      {"--sort=name" => "Alpha", "--sort=name desc" => "Charlie"}.each do |sort, expected_name|
+        code, output, error = run_cli(["printer-models", "list", sort, "--limit=1"], api_env(server))
+
+        assert_equal 0, code
+        assert_empty error
+        assert_equal "Showing 1 of 3 printer-models", output.lines.first
+        assert_includes output, expected_name
+
+        code, output, error = run_cli(["printer-models", "list", sort, "--limit=1", "--format=json"], api_env(server))
+
+        assert_equal 0, code
+        assert_empty error
+        parsed = JSON.parse(output).as_a
+        assert_equal 1, parsed.size
+        assert_equal expected_name, parsed.first["name"].as_s
+      end
+    end
+  end
+
+  def test_printer_manufacturers_sort_before_applying_the_limit
+    with_server do |server|
+      server.printer_manufacturer_records.clear
+      server.printer_manufacturer_records << JSON.parse(%({"id": 1, "name": "Charlie"}))
+      server.printer_manufacturer_records << JSON.parse(%({"id": 2, "name": "Alpha"}))
+      server.printer_manufacturer_records << JSON.parse(%({"id": 3, "name": "Bravo"}))
+
+      {"--sort=name" => "Alpha", "--sort=name desc" => "Charlie"}.each do |sort, expected_name|
+        code, output, error = run_cli(["printer-manufacturers", "list", sort, "--limit=1"], api_env(server))
+
+        assert_equal 0, code
+        assert_empty error
+        assert_equal "Showing 1 of 3 printer-manufacturers", output.lines.first
+        assert_includes output, expected_name
+
+        code, output, error = run_cli(
+          ["printer-manufacturers", "list", sort, "--limit=1", "--format=json"],
+          api_env(server),
+        )
+
+        assert_equal 0, code
+        assert_empty error
+        parsed = JSON.parse(output).as_a
+        assert_equal 1, parsed.size
+        assert_equal expected_name, parsed.first["name"].as_s
+      end
+    end
+  end
+
   def test_fulfillment_lists_paginate_large_limits_in_order
     ["fulfillment-requests", "fulfillment-reports"].each do |resource|
       with_server do |server|
@@ -822,5 +955,20 @@ class CLICommandsListPaginationTest < Minitest::Test
     assert_includes limit_line.not_nil!, "max 100"
     assert_match /paginate/i, limit_line.not_nil!
     refute_includes output, "--per-page"
+  end
+
+  def test_local_catalog_help_documents_the_shared_default_limit_without_page_flags
+    ["printer-models", "printer-manufacturers"].each do |resource|
+      code, output, error = run_cli([resource, "list", "--help"], no_env)
+
+      assert_equal 0, code
+      assert_empty error
+
+      limit_line = output.lines.find(&.includes?("--limit=N"))
+      assert limit_line, "the help does not list --limit=N for #{resource}"
+      assert_match /--limit=N\s+Number of records to show \(default 30\)$/, limit_line.not_nil!
+      refute_includes output, "--page"
+      refute_includes output, "--per-page"
+    end
   end
 end

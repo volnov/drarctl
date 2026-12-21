@@ -16,7 +16,7 @@ module Drar
       end
 
       def validate(options : Options) : Nil
-        limit(options)
+        local_limit(options)
         choice(options, "type", PRINTER_TYPES)
         manufacturer_id(options)
       end
@@ -24,7 +24,7 @@ module Drar
       def setup(parser : OptionParser, flags : Flags) : Nil
         setup_output parser, flags
         setup_search parser, flags
-        flags.on parser, "--limit=N", "Number of records to show (default 30)"
+        setup_local_limit parser, flags
         flags.on parser, "--type=TYPE", "Filter by printer type (#{PRINTER_TYPES.join(" or ")})"
         flags.on parser, "--manufacturer-id=ID", "Filter by manufacturer id"
         flags.on parser, "--manufacture-id=ID", "Filter by manufacturer id"
@@ -63,7 +63,7 @@ module Drar
 
         records = narrow(mapped, options)
         remember_total(records.size)
-        records.first(limit(options))
+        records.first(local_limit(options))
       end
 
       private def manufacturer_id(options : Options) : String?
@@ -74,10 +74,6 @@ module Drar
         raise UsageError.new("--#{name} needs a positive number") unless number && number > 0
 
         number.to_s
-      end
-
-      private def limit(options : Options) : Int32
-        optional_positive(options, "limit") || DEFAULT_LIMIT
       end
     end
 

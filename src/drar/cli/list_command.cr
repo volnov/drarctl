@@ -79,6 +79,11 @@ module Drar
         flags.on parser, "--limit=N", "Number of records to fetch (default 30; max #{maximum} per page, larger limits paginate)"
       end
 
+      # Declares the `--limit` flag of a list that trims its records locally.
+      def setup_local_limit(parser : OptionParser, flags : Flags) : Nil
+        flags.on parser, "--limit=N", "Number of records to show (default 30)"
+      end
+
       # Declares the output flags every list shares.
       def setup_output(parser : OptionParser, flags : Flags) : Nil
         flags.on parser, "--web", "Open this list in the DrukArmy web app"
@@ -103,6 +108,11 @@ module Drar
 
       # The page size a list command reads: `--limit` or 30.
       def page_size(options : Options) : Int32
+        optional_positive(options, "limit") || DEFAULT_LIMIT
+      end
+
+      # The number of records a local list shows: `--limit` or 30.
+      def local_limit(options : Options) : Int32
         optional_positive(options, "limit") || DEFAULT_LIMIT
       end
 
