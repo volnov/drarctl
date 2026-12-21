@@ -191,15 +191,15 @@ module Drar
   # `Session`, which keeps them in the session file under the temporary
   # directory when it is given one.
   class Client
-    DEVICE_CODE_PATH          = "/api/oauth/device/code"
-    TOKEN_PATH                = "/api/oauth/token"
-    REVOKE_PATH               = "/api/oauth/revoke"
-    ME_PATH                   = "/api/oauth/me"
-    REQUESTS_PATH             = "/api/requests"
-    USER_PRINTERS_PATH        = "/api/user_printers"
+    DEVICE_CODE_PATH           = "/api/oauth/device/code"
+    TOKEN_PATH                 = "/api/oauth/token"
+    REVOKE_PATH                = "/api/oauth/revoke"
+    ME_PATH                    = "/api/oauth/me"
+    REQUESTS_PATH              = "/api/requests"
+    USER_PRINTERS_PATH         = "/api/user_printers"
     PRINTER_MANUFACTURERS_PATH = "/api/printers/manufacturers"
-    FULFILLMENT_REQUESTS_PATH = "/api/fulfillment_requests"
-    FULFILLMENT_REPORTS_PATH  = "/api/fulfillment_reports"
+    FULFILLMENT_REQUESTS_PATH  = "/api/fulfillment_requests"
+    FULFILLMENT_REPORTS_PATH   = "/api/fulfillment_reports"
 
     DEVICE_CODE_GRANT = "urn:ietf:params:oauth:grant-type:device_code"
 
@@ -396,30 +396,39 @@ module Drar
     def add_printer(*args, **kwargs)
       create_printer(*args, **kwargs)
     end
+
     def new_printer(*args, **kwargs)
       create_printer(*args, **kwargs)
     end
+
     def create_user_printer(*args, **kwargs)
       create_printer(*args, **kwargs)
     end
+
     def add_user_printer(*args, **kwargs)
       create_printer(*args, **kwargs)
     end
+
     def edit_printer(*args, **kwargs)
       update_printer(*args, **kwargs)
     end
+
     def update_user_printer(*args, **kwargs)
       update_printer(*args, **kwargs)
     end
+
     def status_printer(*args, **kwargs)
       printer_status(*args, **kwargs)
     end
+
     def change_printer_status(*args, **kwargs)
       printer_status(*args, **kwargs)
     end
+
     def set_printer_status(*args, **kwargs)
       printer_status(*args, **kwargs)
     end
+
     def update_printer_status(*args, **kwargs)
       printer_status(*args, **kwargs)
     end

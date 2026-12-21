@@ -403,7 +403,7 @@ class CLICommandsPrintersTest < Minitest::Test
 
   # The ids of a JSON list output, in the order they are listed.
   private def listed_ids(output : String) : Array(String)
-    JSON.parse(output).as_a.map { |record| record["id"].as_s }
+    JSON.parse(output).as_a.map(&.["id"].as_s)
   end
 
   # How *ids* are ordered relative to each other in a JSON list output.

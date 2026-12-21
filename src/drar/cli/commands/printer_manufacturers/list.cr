@@ -19,6 +19,7 @@ module Drar
       end
 
       def setup(parser : OptionParser, flags : Flags) : Nil
+        setup_pagination parser, flags
         setup_output parser, flags
         setup_search parser, flags
       end
@@ -31,7 +32,10 @@ module Drar
           }
         end
 
-        narrow(records, options)
+        full = records.size
+        records = narrow(records, options)
+        remember_total(full)
+        records.first(page_size(options))
       end
     end
 
