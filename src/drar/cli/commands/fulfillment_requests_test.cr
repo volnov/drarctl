@@ -34,6 +34,7 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
       code, output, error = run_cli(["fulfillment-requests", "list"], api_env(server))
 
       expected = <<-TEXT
+        Showing 1 of 1 fulfillment-requests
         ID  STATE     REQUEST  PRODUCT     RESERVED  PRINTED  SHIPPED  CREATED_AT            UPDATED_AT
         --  --------  -------  ----------  --------  -------  -------  --------------------  --------------------
         10  approved  1        Tourniquet         4        2        1  2026-11-30T10:00:00Z  2026-11-30T10:00:00Z
@@ -50,6 +51,7 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
       code, output, error = run_cli(["fulfillment-requests", "list"], api_env(server))
 
       assert_equal 0, code
+      assert_equal "Showing 1 of 1 fulfillment-requests", output.lines.first
       refute_includes output, "page "
       refute_match /^page \d+ of \d+/, output
       assert_empty error
@@ -122,7 +124,7 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
       code, output, error = run_cli(["fulfillment-requests", "list"], api_env(server))
 
       assert_equal 0, code
-      assert_equal "No records.\n", output
+      assert_equal "Showing 0 of 0 fulfillment-requests\nNo records.\n", output
       assert_empty error
     end
   end
@@ -148,6 +150,7 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
       code, output, error = run_cli(["fulfillment-requests", "list"], api_env(server))
 
       expected = <<-TEXT
+        Showing 1 of 1 fulfillment-requests
         ID  STATE     REQUEST  PRODUCT  RESERVED  PRINTED  SHIPPED  CREATED_AT            UPDATED_AT
         --  --------  -------  -------  --------  -------  -------  --------------------  --------------------
         7   approved  9                    12345        7        8  2026-11-30T10:00:00Z  2026-11-30T10:00:00Z

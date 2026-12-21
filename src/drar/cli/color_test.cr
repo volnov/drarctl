@@ -21,6 +21,7 @@ class CLIColorTest < Minitest::Test
   KEY    = "\e[1;34m"
   ACCENT = "\e[1;36m"
   TIME   = "\e[2m"
+  DIM    = "\e[2m"
   BOOL   = "\e[33m"
 
   def no_env : Hash(String, String)
@@ -230,6 +231,7 @@ class CLIColorTest < Minitest::Test
       code, output, error = run_cli(["requests", "list", "--color"], api_env(server))
 
       expected = [
+        "#{DIM}Showing 2 of 2 requests#{RESET}",
         "#{BOLD}#{UNDER}ID#{RESET}  #{BOLD}#{UNDER}TYPE#{RESET}   #{BOLD}#{UNDER}QUANTITY#{RESET}  #{BOLD}#{UNDER}PRODUCT#{RESET}     #{BOLD}#{UNDER}PROGRESS#{RESET}  #{BOLD}#{UNDER}DEADLINE_DATE#{RESET}  #{BOLD}#{UNDER}REGION#{RESET}  #{BOLD}#{UNDER}COUNTRY#{RESET}  #{BOLD}#{UNDER}CREATED_AT#{RESET}",
         "--  -----  --------  ----------  --------  -------------  ------  -------  --------------------",
         "#{ACCENT}1#{RESET}   print        10  Tourniquet                                            #{TIME}2026-11-30T10:00:00Z#{RESET}",

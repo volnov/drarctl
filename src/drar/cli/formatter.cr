@@ -24,6 +24,11 @@ module Drar
         FORMATS.keys
       end
 
+      # Writes a list summary before the records. Formats that carry no such
+      # line leave it empty.
+      def summary(io : IO, shown : Int32, total : Int32, resource : String) : Nil
+      end
+
       # Writes every one of *records* to *io*.
       abstract def list(io : IO, records : Array(Record)) : Nil
 

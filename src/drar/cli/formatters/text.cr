@@ -51,6 +51,13 @@ module Drar
         end
       end
 
+      # Writes the gh-style summary line, dimmed when color is on.
+      def summary(io : IO, shown : Int32, total : Int32, resource : String) : Nil
+        line = "Showing #{shown} of #{total} #{resource}"
+
+        io.puts color?(io) ? "#{DIM}#{line}#{RESET}" : line
+      end
+
       def list(io : IO, records : Array(Record)) : Nil
         if records.empty?
           io.puts EMPTY

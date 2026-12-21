@@ -15,6 +15,7 @@ module Drar
           }
         end
 
+        options.formatter.summary output, records.size, records.size, resource
         options.formatter.list output, records
 
         EXIT_SUCCESS

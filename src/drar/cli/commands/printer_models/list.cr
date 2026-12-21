@@ -31,15 +31,16 @@ module Drar
 
         records = models.map do |json|
           Record{
-            "id"    => Fields.value(json, "id"),
-            "name"  => Fields.value(json, "name"),
-            "type"  => Fields.value(json, "printer_type"),
-            "x"     => Fields.value(json, "x_size"),
-            "y"     => Fields.value(json, "y_size"),
-            "z"     => Fields.value(json, "z_size"),
+            "id"   => Fields.value(json, "id"),
+            "name" => Fields.value(json, "name"),
+            "type" => Fields.value(json, "printer_type"),
+            "x"    => Fields.value(json, "x_size"),
+            "y"    => Fields.value(json, "y_size"),
+            "z"    => Fields.value(json, "z_size"),
           }
         end
 
+        options.formatter.summary output, records.size, records.size, resource
         options.formatter.list output, records
 
         EXIT_SUCCESS

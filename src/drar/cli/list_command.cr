@@ -27,6 +27,9 @@ module Drar
       # The values `--state` takes for archived fulfillment requests.
       ARCHIVE_STATES = %w[archived active all]
 
+      # The total the current fetch reported, when it is more than the page.
+      @total_count : Int32?
+
       # The web-app page `--web` opens.
       abstract def web_path(options : Options) : String
 
@@ -43,11 +46,18 @@ module Drar
         return open_web(options, output) if web?(options)
 
         formatter = options.formatter
+        @total_count = nil
         records = records_for(options)
 
+        formatter.summary output, records.size, @total_count || records.size, resource
         formatter.list output, records
 
         EXIT_SUCCESS
+      end
+
+      # Remembers how many records the endpoint reported in total.
+      protected def remember_total(value : Int32) : Nil
+        @total_count = value
       end
 
       # The largest page size the endpoint accepts, or `nil` when it has no cap.
