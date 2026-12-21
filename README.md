@@ -87,10 +87,10 @@ drarctl info
 drarctl printers list [--page=N] [--limit=N] [--status=STATUS] [--type=TYPE]
     [--manufacturer=NAME] [--query=TEXT] [-S TEXT] [--search=TEXT]
     [--sort=SORT] [--web]
-drarctl printers create --x-size=N --y-size=N --z-size=N
-    --printer-type=TYPE --printer-manufacturer-id=ID [--name=NAME]
-    [--printer-model-id=ID] [--custom-name=NAME] [--filament-size-id=ID]
-    [--image-url=URL]
+drarctl printers create [--model=ID|NAME]
+    [--name=NAME --x-size=N --y-size=N --z-size=N --printer-type=TYPE
+    --printer-manufacturer-id=ID] [--custom-name=NAME]
+    [--filament-size-id=ID] [--image-url=URL]
 drarctl printers update <id> [--status=STATUS] [flags]
 drarctl printers delete <id>
 drarctl printer-manufacturers list [--limit=N] [--query=TEXT] [-S TEXT]
@@ -197,13 +197,14 @@ that is a positive id or a manufacturer name, and a non-negative `--since`.
 A name that matches no manufacturer shows an empty list. A bad value stops
 with a usage error (exit `2`) before the API is called or `--web` opens.
 
-`printers create` requires `--x-size`, `--y-size`, `--z-size`,
-`--printer-type` (`FDM` or `SLA`, case-insensitive) and
-`--printer-manufacturer-id`, plus `--name` unless `--printer-model-id` is given.
-It reports every missing required flag at once. Sizes and ids must be positive
-integers and no flag takes an empty value. A bad value stops with a usage error
-(exit `2`) before the API is called; the API's `422` validation errors are
-reported as errors.
+`printers create` takes `--model=ID|NAME`, a printer model id or name: the API
+then fills in that model's details. `--name`, `--x-size`, `--y-size`,
+`--z-size`, `--printer-type` (`FDM` or `SLA`, case-insensitive) and
+`--printer-manufacturer-id` override them, and are all required when no
+`--model` is given. It reports every missing required flag at once. Sizes and
+ids must be positive integers and no flag takes an empty value. A bad value
+stops with a usage error (exit `2`) before the API is called; the API's `422`
+validation errors are reported as errors.
 `printers update` validates the values it is given the same way, and
 `--status` takes `working`, `updating`, `broken` or `maintenance`. Use it to
 change a printer's status.

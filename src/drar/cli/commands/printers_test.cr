@@ -339,7 +339,8 @@ class CLICommandsPrintersTest < Minitest::Test
     end
   end
 
-  # The flags `printers create` always requires, and a valid value for each.
+  # The flags `printers create` requires when --model is absent, and a valid
+  # value for each.
   ALWAYS_REQUIRED_CREATE_FLAGS = [
     {"x-size", "250"},
     {"y-size", "210"},
@@ -348,8 +349,8 @@ class CLICommandsPrintersTest < Minitest::Test
     {"printer-manufacturer-id", "1"},
   ]
 
-  # Every flag `printers create` requires when --printer-model-id is absent,
-  # and a valid value for each. --name is required only in that case.
+  # Every flag `printers create` requires when --model is absent, and a valid
+  # value for each.
   REQUIRED_CREATE_FLAGS = [
     {"name", "Prusa MK4"},
   ] + ALWAYS_REQUIRED_CREATE_FLAGS
@@ -460,11 +461,155 @@ class CLICommandsPrintersTest < Minitest::Test
     end
   end
 
-  def test_create_does_not_require_a_name_with_a_printer_model_id
-    assert_create_usage_exactly(
-      ["printers", "create", "--printer-model-id=10"],
-      "printers create needs --x-size, --y-size, --z-size, --printer-type, --printer-manufacturer-id",
-    )
+  def test_create_with_only_a_model_succeeds_and_sends_only_the_model_id
+    with_server do |server|
+      code, output, error = run_cli(["printers", "create", "--model=10"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_match /id\s+10/, output
+
+      call = server.calls.last
+      assert_equal "POST", call.method
+      assert_equal Drar::Client::USER_PRINTERS_PATH, call.path
+      assert_equal %({"printer_model_id":10}), call.body
+    end
+  end
+
+  def test_create_resolves_a_model_name_to_its_id
+    with_server do |server|
+      code, _output, error = run_cli(create_args_without("name") + ["--model=MK4"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      body = JSON.parse(server.calls.last.body.not_nil!)
+      assert_equal 10, body["printer_model_id"].as_i
+    end
+  end
+
+  def test_create_matches_a_model_name_ignoring_case
+    with_server do |server|
+      code, _output, error = run_cli(["printers", "create", "--model=mk4"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      body = JSON.parse(server.calls.last.body.not_nil!)
+      assert_equal 10, body["printer_model_id"].as_i
+    end
+  end
+
+  def test_create_treats_a_model_name_starting_with_a_digit_as_a_name
+    with_server do |server|
+      server.printer_model_records << JSON.parse(%({"id": 12, "name": "3D-Printer"}))
+
+      code, _output, error = run_cli(create_args_without("name") + ["--model=3D-Printer"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      body = JSON.parse(server.calls.last.body.not_nil!)
+      assert_equal 12, body["printer_model_id"].as_i
+    end
+  end
+
+  def test_create_finds_a_model_on_a_later_catalog_page
+    with_server do |server|
+      server.printer_model_records.clear
+      (1..100).each do |i|
+        server.printer_model_records << JSON.parse({"id" => i, "name" => "Model #{i}"}.to_json)
+      end
+      server.printer_model_records << JSON.parse({
+        "id"                      => 101,
+        "name"                    => "Target Model",
+        "x_size"                  => 250,
+        "y_size"                  => 210,
+        "z_size"                  => 220,
+        "printer_type"            => "FDM",
+        "printer_manufacturer_id" => 1,
+        "printer_manufacturer"    => {"id" => 1, "name" => "Prusa"},
+      }.to_json)
+
+      code, _output, error = run_cli(["printers", "create", "--model=Target Model"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      post = server.calls.find { |call| call.method == "POST" && call.path == Drar::Client::USER_PRINTERS_PATH }.not_nil!
+      body = JSON.parse(post.body.not_nil!)
+      assert_equal 101, body["printer_model_id"].as_i
+
+      catalog_calls = server.calls.select { |call| call.method == "GET" && call.path == Drar::Client::PRINTER_MODELS_PATH }
+      assert catalog_calls.size >= 2, "the catalog was not followed across pages"
+      assert_includes catalog_calls.last.query.to_s, "since=100"
+    end
+  end
+
+  def test_create_validates_other_flags_before_resolving_a_model
+    [
+      {["--model=10", "--x-size=abc"], "--x-size needs a positive number"},
+      {["--model=10", "--printer-type=bogus"], "--printer-type must be one of FDM, SLA"},
+    ].each do |flags, message|
+      assert_create_usage(["printers", "create"] + flags, message)
+    end
+  end
+
+  def test_create_keeps_explicit_overrides_alongside_a_model
+    with_server do |server|
+      args = [
+        "printers", "create", "--model=10",
+        "--name=Prusa MK4",
+        "--x-size=250",
+        "--y-size=210",
+        "--z-size=220",
+        "--printer-type=sla",
+        "--printer-manufacturer-id=1",
+        "--custom-name=Workshop",
+        "--filament-size-id=3",
+        "--image-url=https://example.test/prusa-mk4.png",
+      ]
+      code, _output, error = run_cli(args, api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      body = JSON.parse(server.calls.last.body.not_nil!)
+      assert_equal 10, body["printer_model_id"].as_i
+      assert_equal "Prusa MK4", body["name"].as_s
+      assert_equal 250, body["x_size"].as_i
+      assert_equal 210, body["y_size"].as_i
+      assert_equal 220, body["z_size"].as_i
+      assert_equal "SLA", body["printer_type"].as_s
+      assert_equal 1, body["printer_manufacturer_id"].as_i
+      assert_equal "Workshop", body["custom_name"].as_s
+      assert_equal 3, body["filament_size_id"].as_i
+      assert_equal "https://example.test/prusa-mk4.png", body["image_url"].as_s
+    end
+  end
+
+  def test_create_rejects_an_unknown_model_before_the_create_post
+    [
+      {"99", %(--model has no printer model "99")},
+      {"Nope", %(--model has no printer model "Nope")},
+    ].each do |value, message|
+      with_server do |server|
+        code, output, error = run_cli(["printers", "create", "--model=#{value}"], api_env(server))
+
+        assert_equal 2, code
+        assert_empty output
+        assert_includes error, message
+        refute server.calls.any? { |call| call.method == "POST" && call.path == Drar::Client::USER_PRINTERS_PATH }
+      end
+    end
+  end
+
+  def test_create_rejects_an_ambiguous_model_name_before_the_create_post
+    with_server do |server|
+      server.printer_model_records << JSON.parse(%({"id": 11, "name": "MK4"}))
+
+      code, output, error = run_cli(["printers", "create", "--model=MK4"], api_env(server))
+
+      assert_equal 2, code
+      assert_empty output
+      assert_includes error, %(--model "MK4" matches several printer models; pass the id)
+      refute server.calls.any? { |call| call.method == "POST" && call.path == Drar::Client::USER_PRINTERS_PATH }
+    end
   end
 
   def test_create_rejects_empty_flag_values_before_the_api_call
@@ -472,9 +617,21 @@ class CLICommandsPrintersTest < Minitest::Test
       assert_create_usage(create_args({flag => ""}), "--#{flag} needs a value")
     end
 
-    ["custom-name", "printer-model-id", "filament-size-id", "image-url"].each do |flag|
+    ["custom-name", "filament-size-id", "image-url"].each do |flag|
       assert_create_usage(create_args({flag => ""}), "--#{flag} needs a value")
     end
+  end
+
+  def test_create_rejects_empty_or_invalid_model_values_before_the_api_call
+    assert_create_usage(create_args({"model" => ""}), "--model needs a value")
+
+    ["0", "-1", "1.5", "9223372036854775808"].each do |value|
+      assert_create_usage(create_args({"model" => value}), "--model needs a positive number")
+    end
+  end
+
+  def test_create_refuses_the_old_printer_model_id_flag
+    assert_create_usage(["printers", "create", "--printer-model-id=10"], "--printer-model-id")
   end
 
   def test_create_rejects_non_positive_or_overflow_sizes_before_the_api_call
@@ -486,7 +643,7 @@ class CLICommandsPrintersTest < Minitest::Test
   end
 
   def test_create_rejects_non_positive_or_overflow_ids_before_the_api_call
-    ["printer-manufacturer-id", "printer-model-id", "filament-size-id"].each do |flag|
+    ["printer-manufacturer-id", "filament-size-id"].each do |flag|
       ["0", "-1", "abc", "1.5", "9223372036854775808"].each do |value|
         assert_create_usage(create_args({flag => value}), "--#{flag} needs a positive number")
       end
@@ -529,7 +686,7 @@ class CLICommandsPrintersTest < Minitest::Test
         "z-size"                  => "220",
         "printer-type"            => "SLA",
         "printer-manufacturer-id" => "1",
-        "printer-model-id"        => "10",
+        "model"                   => "10",
         "filament-size-id"        => "3",
         "image-url"               => "https://example.test/prusa-mk4.png",
       })
@@ -578,9 +735,9 @@ class CLICommandsPrintersTest < Minitest::Test
     end
   end
 
-  def test_create_succeeds_without_a_name_when_a_printer_model_id_is_given
+  def test_create_succeeds_without_a_name_when_a_model_is_given
     with_server do |server|
-      args = create_args_without("name") + ["--printer-model-id=10"]
+      args = create_args_without("name") + ["--model=10"]
       code, output, error = run_cli(args, api_env(server))
 
       assert_equal 0, code
@@ -632,21 +789,41 @@ class CLICommandsPrintersTest < Minitest::Test
     end
   end
 
-  def test_client_create_printer_accepts_a_model_without_a_name
+  def test_client_create_printer_prefills_the_fields_of_a_model
     Drar::Fake::Server.run do |server|
       created = server.client.create_printer({
-        "x_size"                  => 200,
-        "y_size"                  => 200,
-        "z_size"                  => 200,
-        "printer_type"            => "FDM",
-        "printer_manufacturer_id" => 1,
-        "printer_model_id"        => 10,
+        "printer_model_id" => 10,
+        "custom_name"      => "Workshop",
       })
 
       assert_equal 10, created["id"].as_i
       record = server.printer_records.last
       assert_equal 10, record["printer_model_id"].as_i
-      refute record.as_h.has_key?("name")
+      assert_equal "MK4", record["name"].as_s
+      assert_equal 250, record["x_size"].as_i
+      assert_equal 210, record["y_size"].as_i
+      assert_equal 220, record["z_size"].as_i
+      assert_equal "FDM", record["printer_type"].as_s
+      assert_equal 1, record["printer_manufacturer_id"].as_i
+      assert_equal "Workshop", record["custom_name"].as_s
+    end
+  end
+
+  def test_client_create_printer_keeps_explicit_values_over_a_model
+    Drar::Fake::Server.run do |server|
+      server.client.create_printer({
+        "printer_model_id" => 10,
+        "name"             => "Custom",
+        "x_size"           => 300,
+      })
+
+      record = server.printer_records.last
+      assert_equal "Custom", record["name"].as_s
+      assert_equal 300, record["x_size"].as_i
+      assert_equal 210, record["y_size"].as_i
+      assert_equal 220, record["z_size"].as_i
+      assert_equal "FDM", record["printer_type"].as_s
+      assert_equal 1, record["printer_manufacturer_id"].as_i
     end
   end
 
@@ -722,18 +899,22 @@ class CLICommandsPrintersTest < Minitest::Test
     ALWAYS_REQUIRED_CREATE_FLAGS.each do |flag, _value|
       line = output.lines.find(&.strip.starts_with?("--#{flag}"))
       assert line, "the help does not list --#{flag}"
-      assert_includes line.not_nil!, "(required)"
+      assert_includes line.not_nil!, "--model"
+      assert_match /required unless/i, line.not_nil!
+      refute_match /\(required\)\s*$/, line.not_nil!
     end
 
     name_line = output.lines.find(&.strip.starts_with?("--name"))
     assert name_line, "the help does not list --name"
-    assert_includes name_line.not_nil!, "--printer-model-id"
+    assert_includes name_line.not_nil!, "--model"
     assert_match /required unless/i, name_line.not_nil!
     refute_match /\(required\)\s*$/, name_line.not_nil!
 
-    model_line = output.lines.find(&.strip.starts_with?("--printer-model-id"))
-    assert model_line, "the help does not list --printer-model-id"
-    assert_match /optional/i, model_line.not_nil!
+    model_line = output.lines.find(&.strip.starts_with?("--model"))
+    assert model_line, "the help does not list --model"
+    assert_includes model_line.not_nil!, "--model=ID|NAME"
+    refute output.lines.any?(&.strip.starts_with?("--printer-model-id")),
+      "the help still lists --printer-model-id"
 
     assert_includes output, "FDM"
     assert_includes output, "SLA"
@@ -741,12 +922,13 @@ class CLICommandsPrintersTest < Minitest::Test
     examples = output.lines.select(&.starts_with?("  $ "))
     refute_empty examples
     examples.each do |example|
+      next if example.includes?("--model")
       ALWAYS_REQUIRED_CREATE_FLAGS.each do |flag, _value|
         assert_includes example, "--#{flag}"
       end
     end
-    assert examples.any? { |example| example.includes?("--printer-model-id") && !example.includes?("--name") },
-      "no example uses --printer-model-id without --name"
+    assert examples.any? { |example| example.includes?("--model") && !example.includes?("--name") },
+      "no example uses --model without --name"
   end
 
   def test_update_sends_a_put_with_only_the_provided_fields

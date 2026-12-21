@@ -532,10 +532,11 @@ module Drar
         end
         return error(context, HTTP::Status::BAD_REQUEST, "invalid_payload") unless data.as_h?
 
+        hash = data.as_h
+        prefill_from_model(hash)
         errors = create_printer_errors(data)
         return invalid(context, errors) unless errors.empty?
 
-        hash = data.as_h
         new_id = (printer_records.max_of? { |r| r["id"]?.try(&.as_i?) || 0 } || 0) + 1
         record = JSON.parse(%({"id":#{new_id}}))
         hash.each do |key, value|
@@ -547,6 +548,35 @@ module Drar
         printer_records << record
         context.response.status = HTTP::Status::CREATED
         context.response.print({"success" => true, "message" => "Success!", "id" => new_id}.to_json)
+      end
+
+      # The fields a printer model stands in for when a create sends its id.
+      MODEL_PREFILL_FIELDS = %w[name x_size y_size z_size printer_type]
+
+      # Fills the fields a create left out from the printer model it names,
+      # the way the API does. Explicit values win.
+      private def prefill_from_model(hash : Hash(String, JSON::Any)) : Nil
+        model_id = hash["printer_model_id"]?.try do |value|
+          value.as_i64? || value.as_s?.try(&.to_i64?)
+        end
+        return unless model_id
+
+        model = printer_model_records.find { |record| record["id"]?.try(&.as_i?) == model_id }
+        return unless model
+
+        MODEL_PREFILL_FIELDS.each do |field|
+          value = model[field]?
+          next if value.nil? || value.raw.nil?
+          existing = hash[field]?
+          next if existing && !existing.raw.nil?
+
+          hash[field] = value
+        end
+
+        manufacturer_id = model["printer_manufacturer"]?.try(&.["id"]?)
+        if manufacturer_id && hash["printer_manufacturer_id"]?.try(&.raw).nil?
+          hash["printer_manufacturer_id"] = manufacturer_id
+        end
       end
 
       # The fields `POST /api/user_printers` accepts.
