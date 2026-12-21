@@ -307,6 +307,9 @@ module Drar
     private def trace(options : Options, error : IO) : Nil
       level = options.verbose? ? Log::Severity::Trace : Log::Severity::None
       Log.setup(level, Log::IOBackend.new(error, dispatcher: Log::DispatchMode::Direct))
+      options.session.file.try do |file|
+        Log.trace { "Session file=#{file.path}" }
+      end
     end
 
     # What `drarctl help` shows.

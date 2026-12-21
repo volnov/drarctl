@@ -239,9 +239,10 @@ over the environment, while the standard `NO_COLOR` / `CLICOLOR` /
 
 ### Debugging requests
 
-`--verbose` traces every HTTP call on stderr as two lines:
+`--verbose` traces the session file path and every HTTP call on stderr:
 
 ```text
+Session file=/tmp/drarctl-1000/session.json
 Request method=GET url=https://api.drukarmy.org.ua/api/requests?page=1&per_page=30 headers=HTTP::Headers{...} body=
 Response status=200 OK headers=HTTP::Headers{...} body={...}
 ```

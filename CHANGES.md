@@ -88,9 +88,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   expired".
 - `auth logout` forgets the session even when the file cannot be unlocked: it
   removes the file instead of failing.
-- `--verbose` prints one request line (method, URL, headers, body) and one
-  response line (status, headers, body) per HTTP call, including live
-  credentials for debugging.
+- `--verbose` prints the session file path plus one request line (method, URL,
+  headers, body) and one response line (status, headers, body) per HTTP call,
+  including live credentials for debugging.
 - `--insecure` skips TLS certificate verification for a local API with a
   self-signed certificate.
 - `fulfillment-requests list` shows `PRODUCT` and `UPDATED_AT` columns.

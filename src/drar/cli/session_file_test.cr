@@ -606,6 +606,25 @@ class CLISessionFileTest < Minitest::Test
     end
   end
 
+  def test_verbose_prints_the_configured_session_file_before_a_request
+    with_session_directory do |directory|
+      with_server do |server|
+        path = File.join(directory, "session.json")
+        env = api_env(server).merge({"DRAR_SESSION_FILE" => path})
+
+        code, _output, error = run_persisted_cli(["requests", "list", "--verbose"], env)
+
+        assert_equal 0, code
+        assert_includes error, "Session file=#{path}"
+        session_line = error.lines.index(&.ends_with?("Session file=#{path}"))
+        refute_nil session_line
+        request_line = error.lines.index(&.includes?("Request method="))
+        refute_nil request_line
+        assert session_line.not_nil! < request_line.not_nil!
+      end
+    end
+  end
+
   def test_the_shell_signs_out_when_the_session_file_is_deleted_between_commands
     with_session_directory do |directory|
       with_server do |server|
