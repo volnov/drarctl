@@ -2,6 +2,7 @@ require "http/server"
 require "json"
 require "minitest/autorun"
 require "socket"
+require "uri"
 
 require "../../cli"
 require "../test_helper"
@@ -18,8 +19,8 @@ class CLICommandsPrintersTest < Minitest::Test
     ["auth", "login", "--client-id=#{Drar::Fake::Server::CLIENT_ID}"]
   end
 
-  # An in-process server answering every request with *body*, for the
-  # non-array response the fake printer endpoint cannot produce.
+  # An in-process server answering every request with *body*, for response
+  # shapes the fake printer endpoint cannot produce.
   private def with_json_stub(body : String, &)
     server = HTTP::Server.new do |context|
       context.response.content_type = "application/json"
@@ -119,7 +120,7 @@ class CLICommandsPrintersTest < Minitest::Test
     end
   end
 
-  def test_list_makes_one_call_with_no_query
+  def test_list_makes_one_call_with_page_and_per_page
     with_server do |server|
       code, _output, error = run_cli(["printers", "list"], api_env(server))
 
@@ -127,28 +128,49 @@ class CLICommandsPrintersTest < Minitest::Test
       assert_empty error
       assert_equal 1, server.calls.size
       assert_equal Drar::Client::USER_PRINTERS_PATH, server.calls.last.path
-      assert_nil server.calls.last.query
+      assert_equal "page=1&per_page=30", server.calls.last.query
     end
   end
 
-  def test_list_help_has_no_page_flags
+  def test_list_help_documents_page_and_limit_flags
     code, output, error = run_cli(["printers", "list", "--help"], no_env)
 
     assert_equal 0, code
     assert_empty error
-    refute_includes output, "--page"
+
+    page_line = output.lines.find(&.includes?("--page=N"))
+    assert page_line, "the help does not list --page=N"
+    assert_includes page_line.not_nil!, "Page to read (default 1)"
+
+    limit_line = output.lines.find(&.includes?("--limit=N"))
+    assert limit_line, "the help does not list --limit=N"
+    assert_includes limit_line.not_nil!, "default 30"
+    assert_includes limit_line.not_nil!, "max 100"
+    assert_match /paginate/i, limit_line.not_nil!
     refute_includes output, "--per-page"
   end
 
-  def test_list_refuses_page_flags
+  def test_list_accepts_page_and_limit_flags
     with_server do |server|
-      {"--page=2", "--per-page=2"}.each do |flag|
-        code, output, error = run_cli(["printers", "list", flag], api_env(server))
+      code, output, error = run_cli(
+        ["printers", "list", "--page=1", "--limit=1", "--format=json"],
+        api_env(server),
+      )
 
-        assert_equal 2, code
-        assert_empty output
-        assert_includes error, flag.split('=').first
-      end
+      assert_equal 0, code
+      assert_empty error
+      assert_equal ["7"], listed_ids(output)
+      assert_equal "page=1&per_page=1", server.calls.last.query
+    end
+  end
+
+  def test_list_refuses_per_page_flag
+    with_server do |server|
+      code, output, error = run_cli(["printers", "list", "--per-page=2"], api_env(server))
+
+      assert_equal 2, code
+      assert_empty output
+      assert_includes error, "--per-page"
       assert_empty server.calls
     end
   end
@@ -193,24 +215,75 @@ class CLICommandsPrintersTest < Minitest::Test
     end
   end
 
-  def test_client_printers_returns_the_array
+  def test_client_printers_returns_a_page_of_printers
     Drar::Fake::Server.run do |server|
-      printers = server.client.printers
+      page = server.client.printers
 
-      assert_equal 2, printers.size
-      assert_equal 7, printers.first["id"].as_i
-      assert_equal "Prusa MK4", printers.first["name"].as_s
+      assert_equal 1, page.page
+      assert_equal 2, page.records.size
+      assert_equal 2, page.total_count
+      assert_equal 1, page.total_pages
+      assert_equal 7, page.records.first["id"].as_i
+      assert_equal "Prusa MK4", page.records.first["name"].as_s
       assert_equal Drar::Client::USER_PRINTERS_PATH, server.calls.last.path
+      assert_equal "page=1&per_page=30", server.calls.last.query
     end
   end
 
-  def test_client_printers_refuses_a_body_that_is_not_an_array
-    with_json_stub(%({"printers":[]})) do |url|
+  def test_client_printers_sends_page_per_page_and_filters
+    Drar::Fake::Server.run do |server|
+      page = server.client.printers(page: 2, per_page: 1, filters: {"status" => "maintenance"})
+
+      assert_equal 2, page.page
+      assert_equal 1, page.records.size
+      assert_equal 2, page.total_count
+      assert_equal 2, page.total_pages
+      assert_equal 9, page.records.first["id"].as_i
+      assert_equal "maintenance", page.records.first["status"].as_s
+
+      params = URI::Params.parse(server.calls.last.query || "")
+      assert_equal "2", params["page"]
+      assert_equal "1", params["per_page"]
+      assert_equal "maintenance", params["status"]
+    end
+  end
+
+  def test_client_printers_returns_an_empty_page_when_there_are_none
+    Drar::Fake::Server.run do |server|
+      server.printer_records.clear
+      page = server.client.printers
+
+      assert_empty page.records
+      assert_equal 0, page.total_count
+      assert_equal 0, page.total_pages
+      assert_equal 1, page.page
+      assert_equal "page=1&per_page=30", server.calls.last.query
+    end
+  end
+
+  def test_client_printers_treats_a_missing_or_unknown_envelope_as_an_empty_page
+    [%({}), %({"printers":[]})].each do |body|
+      with_json_stub(body) do |url|
+        client = Drar::Client.new(url, Drar::Session.new(access_token: "some-token"))
+        page = client.printers
+
+        assert_empty page.records
+        assert_equal 0, page.total_count
+        assert_equal 0, page.total_pages
+        assert_equal 1, page.page
+      end
+    end
+  end
+
+  def test_client_printers_accepts_a_bare_array
+    with_json_stub(%([{"id":7,"name":"Legacy"}])) do |url|
       client = Drar::Client.new(url, Drar::Session.new(access_token: "some-token"))
+      page = client.printers
 
-      error = assert_raises(Drar::Error) { client.printers }
-
-      assert_match "no printer list", error.message.to_s
+      assert_equal 1, page.records.size
+      assert_equal 1, page.total_count
+      assert_equal 1, page.total_pages
+      assert_equal 7, page.records.first["id"].as_i
     end
   end
 
@@ -621,6 +694,122 @@ class CLICommandsPrintersTest < Minitest::Test
     assert_includes output, "--manufacture-id=ID"
   end
 
+  def test_local_filters_find_a_printer_on_a_later_api_page
+    with_server do |server|
+      seed_printer_pages(server, 104)
+      add_detailed_printer(server, 105, "Aardvark Target", "broken", 1, "Elegoo")
+
+      ["--status=broken", "--type=SLA", "--manufacturer=Elegoo"].each do |flag|
+        code, output, error = run_cli(["printers", "list", flag], api_env(server))
+
+        assert_equal 0, code
+        assert_empty error
+        assert_equal "Showing 1 of 1 printers", output.lines.first
+        assert_includes output, "Aardvark Target"
+        refute_includes output, "Printer 1"
+      end
+    end
+  end
+
+  def test_local_search_finds_a_printer_on_a_later_api_page
+    with_server do |server|
+      seed_printer_pages(server, 104)
+      add_detailed_printer(server, 105, "Aardvark Target", "working", 0, "Prusa")
+
+      ["--query=aardvark", "--search=aardvark"].each do |flag|
+        code, output, error = run_cli(["printers", "list", flag], api_env(server))
+
+        assert_equal 0, code
+        assert_empty error
+        assert_equal "Showing 1 of 1 printers", output.lines.first
+        assert_includes output, "Aardvark Target"
+        refute_includes output, "Printer 1"
+      end
+    end
+  end
+
+  def test_local_filter_scans_all_pages_at_the_maximum_page_size
+    with_server do |server|
+      seed_printer_pages(server, 104)
+      add_detailed_printer(server, 105, "Aardvark Target", "broken", 1, "Elegoo")
+
+      code, output, error = run_cli(
+        ["printers", "list", "--status=broken", "--limit=1"],
+        api_env(server),
+      )
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "Showing 1 of 1 printers", output.lines.first
+      assert_includes output, "Aardvark Target"
+      assert_equal ["page=1&per_page=100", "page=2&per_page=100"], queries(server)
+    end
+  end
+
+  def test_local_filter_paginates_the_matching_records_after_scanning_all_pages
+    with_server do |server|
+      seed_printer_pages(server, 104)
+      early = server.printer_records[4]
+      early.as_h["name"] = JSON::Any.new("Early Broken")
+      early.as_h["status"] = JSON::Any.new("broken")
+      add_detailed_printer(server, 105, "Late Broken", "broken", 1, "Elegoo")
+
+      code, output, error = run_cli(
+        ["printers", "list", "--status=broken", "--page=2", "--limit=1"],
+        api_env(server),
+      )
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "Showing 1 of 2 printers", output.lines.first
+      assert_includes output, "Late Broken"
+      refute_includes output, "Early Broken"
+      assert_equal ["page=1&per_page=100", "page=2&per_page=100"], queries(server)
+    end
+  end
+
+  def test_local_sort_and_filter_summarize_before_truncating
+    with_server do |server|
+      seed_printer_pages(server, 104)
+      early = server.printer_records[4]
+      early.as_h["name"] = JSON::Any.new("Zebra Broken")
+      early.as_h["status"] = JSON::Any.new("broken")
+      add_detailed_printer(server, 105, "Aardvark Broken", "broken", 1, "Elegoo")
+
+      code, output, error = run_cli(
+        ["printers", "list", "--status=broken", "--sort=name", "--limit=1"],
+        api_env(server),
+      )
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "Showing 1 of 2 printers", output.lines.first
+      assert_includes output, "Aardvark Broken"
+      refute_includes output, "Zebra Broken"
+      assert_equal ["page=1&per_page=100", "page=2&per_page=100"], queries(server)
+    end
+  end
+
+  def test_local_sort_orders_printers_from_a_later_api_page
+    with_server do |server|
+      seed_printer_pages(server, 104)
+      add_detailed_printer(server, 105, "Aardvark Target", "working", 0, "Prusa")
+
+      code, output, error = run_cli(["printers", "list", "--sort=name", "--format=json"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "105", listed_ids(output).first
+      assert_equal ["page=1&per_page=100", "page=2&per_page=100"], queries(server)
+
+      code, output, error = run_cli(["printers", "list", "--sort=name"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "Showing 30 of 105 printers", output.lines.first
+    end
+  end
+
   # Asserts *before* is listed above *after* in *output*.
   private def assert_ordered(output : String, before : String, after : String) : Nil
     first = output.index(before)
@@ -643,6 +832,45 @@ class CLICommandsPrintersTest < Minitest::Test
       "name"   => name,
       "status" => status,
     }.to_json)
+  end
+
+  # Replaces the fake server's printers with *count* working Prusa FDM
+  # printers whose ids are 1 through *count*.
+  private def seed_printer_pages(server : Drar::Fake::Server, count : Int32) : Nil
+    server.printer_records.clear
+    count.times do |index|
+      id = index + 1
+      server.printer_records << JSON.parse({
+        "id"                   => id,
+        "name"                 => "Printer #{id}",
+        "status"               => "working",
+        "printer_type"         => 0,
+        "printer_manufacturer" => {"name" => "Prusa"},
+      }.to_json)
+    end
+  end
+
+  # Appends a printer with every field the local filters look at.
+  private def add_detailed_printer(
+    server : Drar::Fake::Server,
+    id : Int,
+    name : String,
+    status : String,
+    printer_type : Int,
+    manufacturer : String,
+  ) : Nil
+    server.printer_records << JSON.parse({
+      "id"                   => id,
+      "name"                 => name,
+      "status"               => status,
+      "printer_type"         => printer_type,
+      "printer_manufacturer" => {"name" => manufacturer},
+    }.to_json)
+  end
+
+  # The query string of every call the fake server answered.
+  private def queries(server : Drar::Fake::Server) : Array(String)
+    server.calls.map { |call| call.query || "" }
   end
 
   # The ids of a JSON list output, in the order they are listed.

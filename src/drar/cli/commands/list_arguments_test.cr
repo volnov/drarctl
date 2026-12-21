@@ -13,6 +13,7 @@ class CLICommandsListArgumentsTest < Minitest::Test
     ["requests", "list"],
     ["fulfillment-requests", "list"],
     ["fulfillment-reports", "list"],
+    ["printers", "list"],
   ]
 
   # Every list command: the API-backed lists and the local catalogs.
@@ -79,6 +80,8 @@ class CLICommandsListArgumentsTest < Minitest::Test
     {["fulfillment-requests", "list"], "--sort"},
     {["fulfillment-reports", "list"], "--limit"},
     {["fulfillment-reports", "list"], "--day-start"},
+    {["printers", "list"], "--page"},
+    {["printers", "list"], "--limit"},
   ]
 
   def no_env : Hash(String, String)
@@ -168,6 +171,7 @@ class CLICommandsListArgumentsTest < Minitest::Test
       {["requests", "list"], "50"},
       {["fulfillment-requests", "list"], "100"},
       {["fulfillment-reports", "list"], "100"},
+      {["printers", "list"], "100"},
     ].each do |command, max|
       code, output, error = run_cli(command + ["--help"], no_env)
 
@@ -669,6 +673,28 @@ class CLICommandsListArgumentsTest < Minitest::Test
 
       server.calls.clear
       code, output, error = run_cli(["fulfillment-reports", "list", "--limit=101", "--format=json"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal 101, JSON.parse(output).as_a.size
+      assert_equal ["page=1&per_page=100", "page=2&per_page=100"], server.calls.map { |call| call.query || "" }
+    end
+  end
+
+  def test_printers_page_size_cap_paginates
+    with_server do |server|
+      server.printer_records.clear
+      120.times { |index| server.printer_records << JSON.parse(%({"id": #{index + 1}})) }
+
+      code, output, error = run_cli(["printers", "list", "--limit=100", "--format=json"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal 100, JSON.parse(output).as_a.size
+      assert_equal ["page=1&per_page=100"], server.calls.map { |call| call.query || "" }
+
+      server.calls.clear
+      code, output, error = run_cli(["printers", "list", "--limit=101", "--format=json"], api_env(server))
 
       assert_equal 0, code
       assert_empty error

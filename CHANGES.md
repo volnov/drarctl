@@ -19,7 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `requests list|get`, `fulfillment-requests list|get` and
   `fulfillment-reports list|get` read the account's records one page at a time.
 - `printers list` reads the printers registered on the account from
-  `GET /api/user_printers`, which answers with the whole list at once.
+  `GET /api/user_printers` one page at a time.
 - `printers create`, `printers update <id>` and `printers status <id>` add,
   edit and change the status of printers (scope `manage:printers`).
 - `Drar::Client` and `Drar::Session` are usable as a library: stdlib
@@ -144,15 +144,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   take `--query`/`--search`, `--sort`, `--day-start` and `--day-finish`.
   Invalid values are usage errors before the API is called, and the
   `Drar::Client` list methods accept a trailing `filters` hash. `printers list`
-  gains `--web` without page flags.
-- Every list command shows the first 30 records by default, including
-  `printers list`, which trims its unpaginated printer array locally. The
-  API-backed lists keep `--page` and `--limit`; a `--limit`
-  larger than the endpoint's maximum page size (100 records per page for the
-  fulfillment lists, 50 for `requests list`) now fetches subsequent pages
+  gains `--web`; its filters and sorting stay local.
+- Every list command shows the first 30 records by default. The API-backed
+  lists (`requests`, `fulfillment-requests`, `fulfillment-reports` and
+  `printers`) keep `--page` and `--limit`; a `--limit` larger than the
+  endpoint's maximum page size (100 records per page for the fulfillment lists
+  and printers, 50 for `requests list`) now fetches subsequent pages
   automatically in the background until the requested count or available
   total is reached, stopping early on partial or empty pages and respecting
   the API's totals, instead of rejecting the flag as a usage error.
+- `printers list` reads the paginated `GET /api/user_printers` envelope and
+  uses its `total_count`/`total_pages`; empty or missing results list no
+  printers. Its local filters and sorting read every page before applying
+  `--page` and `--limit`.
 - List commands no longer accept `--per-page`: `--limit` is the only fetch-size
   flag. API requests still send the `per_page` query parameter.
 - `printers list` validates `--status`, `--type` and `--manufacturer`, and

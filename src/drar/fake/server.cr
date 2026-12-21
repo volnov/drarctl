@@ -243,8 +243,7 @@ module Drar
         elsif path == Client::PRINTER_MANUFACTURERS_PATH
           context.response.print(printer_manufacturer_records.to_json)
         elsif path == Client::USER_PRINTERS_PATH
-          # The API answers with every printer in one bare array.
-          context.response.print(printer_records.to_json)
+          list context, request, printer_records
         else
           read_account context, request, path
         end

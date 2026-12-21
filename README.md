@@ -84,7 +84,7 @@ drarctl auth logout
 
 drarctl info
 
-drarctl printers list [--limit=N] [--status=STATUS] [--type=TYPE]
+drarctl printers list [--page=N] [--limit=N] [--status=STATUS] [--type=TYPE]
     [--manufacturer=NAME] [--query=TEXT] [-S TEXT] [--search=TEXT]
     [--sort=SORT] [--web]
 drarctl printers create [flags]
@@ -121,25 +121,25 @@ drarctl fulfillment-reports get <id>
 ```
 
 Every list command shows at most the first 30 records by default. The
-API-backed lists (`requests`, `fulfillment-requests` and
-`fulfillment-reports`) read one page at a time: `--page` picks the starting
-page (default 1) and `--limit` sets how many records to show (default 30).
+API-backed lists (`requests`, `fulfillment-requests`, `fulfillment-reports`
+and `printers`) read one page at a time: `--page` picks the starting page
+(default 1) and `--limit` sets how many records to show (default 30).
 A request asks for at most 100 records
 per page (50 for `requests list`, the API's cap), and a `--limit` larger than
 that page size is fetched automatically across subsequent pages in the
 background until the requested number of records or the endpoint's available
 total is reached. Pagination stops early on a partial or empty page and
-respects the API's reported total pages and count. `printers list` reads the
-account's whole array in one request and shows the first 30 records unless
-`--limit` overrides it; it has no page flags. The other flags are the
+respects the API's reported total pages and count. The other flags are the
 filters the API supports, passed through under the API's names:
 a boolean flag is true when passed alone and takes `=true`/`=false` otherwise,
 and list filters are comma separated. `-S` is the short form of `--search`,
 which is itself an alias for `--query`. Every list command takes `--query` and
-`--sort`: the API-backed lists pass them to the API, while `printers`,
-`printer-models` and `printer-manufacturers` filter and sort their records
-locally (`--sort` takes a column name, optionally followed by `asc`/`desc`,
-or prefixed with `-` for descending).
+`--sort`: `requests`, `fulfillment-requests` and `fulfillment-reports` pass
+them to the API, while `printers`, `printer-models` and
+`printer-manufacturers` filter and sort their records locally (`--sort` takes
+a column name, optionally followed by `asc`/`desc`, or prefixed with `-` for
+descending). Local filters and sorting on `printers list` read every page
+before applying `--page` and `--limit`.
 Values the API constrains are checked first: `--type` and `--request-type` take `print` or `soldering`,
 `--request-scope` takes `engineering`, `international`, `dummy`, `medical`,
 `veteran` or `special`, `--state` takes `archived`, `active` or `all` (the
@@ -155,9 +155,6 @@ usage error (exit `2`) before the API is called or `--web` opens.
 `--web` opens the matching page in
 the DrukArmy web app on a terminal, and prints the URL otherwise;
 `DRAR_WEB_URL` moves the web app from `https://app.drukarmy.org.ua`.
-`printers list` answers with the whole printer array at once, so it has no
-`--page` flag; `--limit` trims that list (default 30), and
-it still takes `--web`.
 
 `info` prints the current session without making a request: the API URL,
 client id, access token, refresh token, expiry and whether the access token is

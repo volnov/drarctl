@@ -11,7 +11,7 @@ require "../test_helper"
 class CLICommandsListPaginationTest < Minitest::Test
   include Drar::CLI::TestHelper
 
-  API_RESOURCES = ["requests", "fulfillment-requests", "fulfillment-reports"]
+  API_RESOURCES = ["requests", "fulfillment-requests", "fulfillment-reports", "printers"]
 
   def no_env : Hash(String, String)
     Hash(String, String).new
@@ -155,6 +155,23 @@ class CLICommandsListPaginationTest < Minitest::Test
     end
   end
 
+  # Serves *body* for every request, for response shapes the fake list
+  # endpoint does not produce.
+  private def with_json_stub(body : String, &)
+    server = HTTP::Server.new do |context|
+      context.response.content_type = "application/json"
+      context.response.print body
+    end
+    address = server.bind_tcp("127.0.0.1", 0)
+    spawn { server.listen unless server.closed? }
+
+    begin
+      yield "http://#{address.address}:#{address.port}"
+    ensure
+      server.close
+    end
+  end
+
   # Serves a fulfillment-requests list whose first page is full and whose
   # second page is *second_page*, while always claiming five pages / 500
   # records. Yields the API URL and the list queries received.
@@ -212,21 +229,7 @@ class CLICommandsListPaginationTest < Minitest::Test
   end
 
   def test_printers_defaults_to_the_first_30_records
-    with_server do |server|
-      seed(server, "printers", 35)
-
-      code, output, error = run_cli(["printers", "list", "--format=json"], api_env(server))
-
-      assert_equal 0, code
-      assert_empty error
-      assert_equal (1..30).map(&.to_s), ids(output)
-
-      code, output, error = run_cli(["printers", "list"], api_env(server))
-
-      assert_equal 0, code
-      assert_empty error
-      assert_equal "Showing 30 of 35 printers", output.lines.first
-    end
+    assert_default_api_limit("printers")
   end
 
   def test_printers_limit_truncates_to_the_requested_count_but_summarizes_the_total
@@ -238,12 +241,15 @@ class CLICommandsListPaginationTest < Minitest::Test
       assert_equal 0, code
       assert_empty error
       assert_equal (1..5).map(&.to_s), ids(output)
+      assert_equal ["page=1&per_page=5"], queries(server)
 
+      server.calls.clear
       code, output, error = run_cli(["printers", "list", "--limit=5"], api_env(server))
 
       assert_equal 0, code
       assert_empty error
       assert_equal "Showing 5 of 35 printers", output.lines.first
+      assert_equal ["page=1&per_page=5"], queries(server)
     end
   end
 
@@ -256,12 +262,15 @@ class CLICommandsListPaginationTest < Minitest::Test
       assert_equal 0, code
       assert_empty error
       assert_equal (1..35).map(&.to_s), ids(output)
+      assert_equal ["page=1&per_page=100"], queries(server)
 
+      server.calls.clear
       code, output, error = run_cli(["printers", "list", "--limit=100"], api_env(server))
 
       assert_equal 0, code
       assert_empty error
       assert_equal "Showing 35 of 35 printers", output.lines.first
+      assert_equal ["page=1&per_page=100"], queries(server)
     end
   end
 
@@ -273,6 +282,19 @@ class CLICommandsListPaginationTest < Minitest::Test
         assert_equal 2, code
         assert_empty output
         assert_includes error, "--limit needs a positive number"
+        assert_empty server.calls
+      end
+    end
+  end
+
+  def test_printers_reject_invalid_pages_before_reading_the_api
+    {"0", "-1", "abc"}.each do |value|
+      with_server do |server|
+        code, output, error = run_cli(["printers", "list", "--page=#{value}"], api_env(server))
+
+        assert_equal 2, code
+        assert_empty output
+        assert_includes error, "--page needs a positive number"
         assert_empty server.calls
       end
     end
@@ -323,6 +345,10 @@ class CLICommandsListPaginationTest < Minitest::Test
     assert_api_page_cap("fulfillment-reports", 100, 150)
   end
 
+  def test_printers_cap_is_100_and_one_over_it_paginates
+    assert_api_page_cap("printers", 100, 150)
+  end
+
   def test_requests_per_page_is_rejected_as_an_unknown_flag
     assert_per_page_rejected("requests", 50, 75)
   end
@@ -333,6 +359,67 @@ class CLICommandsListPaginationTest < Minitest::Test
 
   def test_fulfillment_reports_per_page_is_rejected_as_an_unknown_flag
     assert_per_page_rejected("fulfillment-reports", 100, 150)
+  end
+
+  def test_printers_per_page_is_rejected_as_an_unknown_flag
+    assert_per_page_rejected("printers", 100, 150)
+  end
+
+  def test_printers_huge_limit_stops_once_the_available_records_are_exhausted
+    with_server do |server|
+      seed(server, "printers", 230)
+      expected_queries = [
+        "page=1&per_page=100",
+        "page=2&per_page=100",
+        "page=3&per_page=100",
+      ]
+
+      code, output, error = run_cli(
+        ["printers", "list", "--limit=1000000", "--format=json"],
+        api_env(server),
+      )
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal (1..230).map(&.to_s), ids(output)
+      assert_equal expected_queries, queries(server)
+
+      server.calls.clear
+      code, output, error = run_cli(["printers", "list", "--limit=1000000"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "Showing 230 of 230 printers", output.lines.first
+      assert_equal expected_queries, queries(server)
+    end
+  end
+
+  def test_printers_limit_on_an_exact_page_multiple_stops_without_another_request
+    with_server do |server|
+      seed(server, "printers", 200)
+      expected_queries = [
+        "page=1&per_page=100",
+        "page=2&per_page=100",
+      ]
+
+      code, output, error = run_cli(
+        ["printers", "list", "--limit=1000", "--format=json"],
+        api_env(server),
+      )
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal (1..200).map(&.to_s), ids(output)
+      assert_equal expected_queries, queries(server)
+
+      server.calls.clear
+      code, output, error = run_cli(["printers", "list", "--limit=1000"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "Showing 200 of 200 printers", output.lines.first
+      assert_equal expected_queries, queries(server)
+    end
   end
 
   def test_printer_models_reject_invalid_limits_before_reading_the_api
@@ -681,16 +768,59 @@ class CLICommandsListPaginationTest < Minitest::Test
     end
   end
 
-  def test_printers_help_documents_the_default_limit_without_page_flags
+  def test_printers_empty_envelope_prints_no_records
+    with_json_stub(%({"results":[],"total_count":0,"total_pages":0})) do |url|
+      env = {"DRAR_API_URL" => url, "DRAR_ACCESS_TOKEN" => "test-token"}
+
+      code, output, error = run_cli(["printers", "list"], env)
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "Showing 0 of 0 printers\nNo records.\n", output
+
+      code, output, error = run_cli(["printers", "list", "--format=json"], env)
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "[]\n", output
+    end
+  end
+
+  def test_printers_missing_or_unknown_envelope_prints_no_records
+    [%({}), %({"printers":[]})].each do |body|
+      with_json_stub(body) do |url|
+        env = {"DRAR_API_URL" => url, "DRAR_ACCESS_TOKEN" => "test-token"}
+
+        code, output, error = run_cli(["printers", "list"], env)
+
+        assert_equal 0, code
+        assert_empty error
+        assert_equal "Showing 0 of 0 printers\nNo records.\n", output
+
+        code, output, error = run_cli(["printers", "list", "--format=json"], env)
+
+        assert_equal 0, code
+        assert_empty error
+        assert_equal "[]\n", output
+      end
+    end
+  end
+
+  def test_printers_help_documents_page_flags_and_default_limit
     code, output, error = run_cli(["printers", "list", "--help"], no_env)
 
     assert_equal 0, code
     assert_empty error
 
+    page_line = output.lines.find(&.includes?("--page=N"))
+    assert page_line, "the help does not list --page=N"
+    assert_includes page_line.not_nil!, "Page to read (default 1)"
+
     limit_line = output.lines.find(&.includes?("--limit=N"))
     assert limit_line, "the help does not list --limit=N"
     assert_includes limit_line.not_nil!, "default 30"
-    refute_includes output, "--page"
+    assert_includes limit_line.not_nil!, "max 100"
+    assert_match /paginate/i, limit_line.not_nil!
     refute_includes output, "--per-page"
   end
 end

@@ -344,15 +344,15 @@ module Drar
       JSON.parse(auth_request("GET", ME_PATH).body)
     end
 
-    # `GET /api/user_printers`: the printers registered on the account.
-    #
-    # The endpoint answers with a bare array and does not page; the account's
-    # printers all come back in one read.
-    def printers : Array(JSON::Any)
-      body = auth_request("GET", USER_PRINTERS_PATH).body
-      printers = JSON.parse(body).as_a?
-
-      printers || raise Error.new("the API returned no printer list")
+    # `GET /api/user_printers`: one page of the printers registered on the
+    # account. *filters* are sent as query parameters beside `page` and
+    # `per_page`.
+    def printers(
+      page : Int32 = 1,
+      per_page : Int32 = DEFAULT_PAGE_SIZE,
+      filters : Hash(String, String) = {} of String => String,
+    ) : Page
+      list(USER_PRINTERS_PATH, page, per_page, filters)
     rescue JSON::ParseException
       raise Error.new("the API returned no printer list")
     end
