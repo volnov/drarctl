@@ -60,10 +60,10 @@ module Drar
       end
 
       def records_for(options : Options) : Array(Record)
-        page = options.client.requests(page_number(options), page_size(options), filters(options))
-        remember_total(page.total_count)
+        filters = filters(options)
+        records = fetch_pages(options) { |page, per_page| options.client.requests(page, per_page, filters) }
 
-        page.records.map { |json| record(json) }
+        records.map { |json| record(json) }
       end
 
       # The API parameters the flags name, in a stable order.

@@ -16,12 +16,13 @@ module Drar
       end
 
       def validate(options : Options) : Nil
+        limit(options)
       end
 
       def setup(parser : OptionParser, flags : Flags) : Nil
         setup_output parser, flags
         setup_search parser, flags
-        flags.on parser, "--limit=N", "Number of records to show"
+        flags.on parser, "--limit=N", "Number of records to show (default 30)"
         flags.on parser, "--type=TYPE", "Filter by printer type (FDM or SLA)"
         flags.on parser, "--manufacturer-id=ID", "Filter by manufacturer id"
         flags.on parser, "--manufacture-id=ID", "Filter by manufacturer id"
@@ -59,35 +60,16 @@ module Drar
         end
 
         if type = text(options, "type")
-          mapped = mapped.select { |r| r["type"]?.to_s.downcase == type.downcase }
+          mapped = mapped.select { |record| record["type"]?.to_s.downcase == type.downcase }
         end
 
-        if type = text(options, "type")
-          mapped = mapped.select { |r| r["type"]?.to_s.downcase == type.downcase }
-        end
+        records = narrow(mapped, options)
+        remember_total(records.size)
+        records.first(limit(options))
+      end
 
-        if query = search_query(options)
-          needle = query.downcase
-          mapped = mapped.select { |r| r.each_value.any?(&.to_s.downcase.includes?(needle)) }
-        end
-
-        sort = sort_order(options)
-        if sort
-          field, descending = sort_field(sort)
-          keyed = mapped.map_with_index { |record, index| {sort_key(record[field]?.to_s), index, record} }
-          keyed.sort! do |left, right|
-            order = (left[0] <=> right[0]) || 0
-            order = -order if descending
-            order = (left[1] <=> right[1]) || 0 if order == 0
-            order
-          end
-          mapped = keyed.map { |entry| entry[2] }
-        end
-
-        full = mapped.size
-        remember_total(full)
-        limit = (options.flags.set?("limit") ? options.flags["limit"] : nil).try(&.to_i?) || 30
-        mapped.first(limit)
+      private def limit(options : Options) : Int32
+        optional_positive(options, "limit") || DEFAULT_LIMIT
       end
     end
 

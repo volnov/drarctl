@@ -12,6 +12,9 @@ module Drar
   # The page size a list reads unless a flag or a caller names one.
   DEFAULT_PAGE_SIZE = 30
 
+  # The largest page size the list endpoints accept in one request.
+  MAX_PAGE_SIZE = 100
+
   # The answer to `POST /api/oauth/device/code`.
   struct DeviceCode
     getter device_code : String

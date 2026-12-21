@@ -68,9 +68,10 @@ module Drar
 
       # Declares the flags every paginated list shares.
       def setup_pagination(parser : OptionParser, flags : Flags) : Nil
+        maximum = max_limit || MAX_PAGE_SIZE
         flags.on parser, "--page=N", "Page to read (default 1)"
-        flags.on parser, "--limit=N", "Number of records to fetch (default 30)"
-        flags.on parser, "--per-page=N", "Alias for --limit (default 30)"
+        flags.on parser, "--limit=N", "Number of records to fetch (default 30; max #{maximum} per page, larger limits paginate)"
+        flags.on parser, "--per-page=N", "Alias for --limit (default 30; max #{maximum} per page, larger limits paginate)"
       end
 
       # Declares the output flags every list shares.
@@ -98,14 +99,51 @@ module Drar
       # The page size a list command reads: `--limit`, its `--per-page` alias,
       # or 30.
       def page_size(options : Options) : Int32
-        limit = optional_positive(options, "limit", max_limit)
-        per_page = optional_positive(options, "per-page", max_limit)
+        limit = optional_positive(options, "limit")
+        per_page = optional_positive(options, "per-page")
 
         if limit && per_page && limit != per_page
           raise UsageError.new("--limit and --per-page are aliases; pass only one")
         end
 
         limit || per_page || DEFAULT_LIMIT
+      end
+
+      # Reads up to `--limit` records from a paginated endpoint, starting at
+      # `--page`. When the limit is larger than one page's cap, subsequent
+      # pages are read automatically until the requested count, the API's
+      # total count/pages, or a partial or empty page ends the list.
+      protected def fetch_pages(options : Options, & : (Int32, Int32) -> Page) : Array(JSON::Any)
+        maximum = max_limit || MAX_PAGE_SIZE
+        limit = page_size(options)
+        per_page = Math.min(limit, maximum)
+        start_page = page_number(options)
+        page_number = start_page
+        read_before = (start_page - 1).to_i64 * per_page
+        records = [] of JSON::Any
+        total_count = 0
+        first_page = true
+
+        loop do
+          page = yield page_number, per_page
+          if first_page
+            total_count = page.total_count
+            remember_total(total_count)
+            first_page = false
+          end
+
+          records.concat(page.records)
+          break if records.size >= limit
+          break if page.records.empty?
+          break if page.records.size < per_page
+          break if page.total_pages > 0 && page_number >= page.total_pages
+          break if total_count > 0 && read_before + records.size >= total_count
+          break if page_number == Int32::MAX
+
+          page_number += 1
+        end
+
+        records.first(limit)
       end
 
       # The value of *name*, or `nil` when it was not passed.
