@@ -84,7 +84,8 @@ drarctl auth logout
 
 drarctl info
 
-drarctl printers list [--limit=N] [--query=TEXT] [-S TEXT] [--search=TEXT]
+drarctl printers list [--limit=N] [--status=STATUS] [--type=TYPE]
+    [--manufacturer=NAME] [--query=TEXT] [-S TEXT] [--search=TEXT]
     [--sort=SORT] [--web]
 drarctl printers create [flags]
 drarctl printers update <id> [flags]
@@ -92,8 +93,9 @@ drarctl printers status <id> [STATUS]
 drarctl printers delete <id>
 drarctl printer-manufacturers list [--limit=N] [--query=TEXT] [-S TEXT]
     [--search=TEXT] [--sort=SORT] [--web]
-drarctl printer-models list [--limit=N] [--manufacturer-id=ID] [--query=TEXT]
-    [-S TEXT] [--search=TEXT] [--sort=SORT] [--web]
+drarctl printer-models list [--limit=N] [--manufacturer-id=ID]
+    [--manufacture-id=ID] [--type=TYPE] [--query=TEXT] [-S TEXT]
+    [--search=TEXT] [--sort=SORT] [--web]
 
 drarctl requests list [--page=N] [--limit=N]
     [--query=TEXT] [-S TEXT] [--search=TEXT] [--type=TYPE]
@@ -143,8 +145,12 @@ Values the API constrains are checked first: `--type` and `--request-type` take 
 `veteran` or `special`, `--state` takes `archived`, `active` or `all` (the
 friendly spelling of the fulfillment-requests `archived` filter),
 `--limit` and the id and size filters need a positive number, and
-`--day-start`/`--day-finish` need a `YYYY-MM-DD` date. A bad value stops with a
-usage error (exit `2`) before the API is called.
+`--day-start`/`--day-finish` need a `YYYY-MM-DD` date. The local catalog lists
+validate too: `printers list` takes `--status` (`working`, `updating`, `broken`
+or `maintenance`), `--type` (`FDM` or `SLA`) and a non-empty `--manufacturer`,
+and `printer-models list` takes the same `--type` values and a positive
+`--manufacturer-id` (or its `--manufacture-id` alias). A bad value stops with a
+usage error (exit `2`) before the API is called or `--web` opens.
 
 `--web` opens the matching page in
 the DrukArmy web app on a terminal, and prints the URL otherwise;

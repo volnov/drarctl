@@ -377,6 +377,250 @@ class CLICommandsPrintersTest < Minitest::Test
     end
   end
 
+  def test_list_can_be_filtered_by_type
+    with_server do |server|
+      code, output, error = run_cli(["printers", "list", "--type=FDM"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "Showing 1 of 1 printers", output.lines.first
+      assert_includes output, "Workshop"
+      refute_includes output, "Elegoo Mars"
+    end
+  end
+
+  def test_list_can_be_filtered_by_manufacturer
+    with_server do |server|
+      code, output, error = run_cli(["printers", "list", "--manufacturer=Prusa"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "Showing 1 of 1 printers", output.lines.first
+      assert_includes output, "Workshop"
+      refute_includes output, "Elegoo Mars"
+    end
+  end
+
+  def test_models_list_can_be_filtered_by_type
+    with_server do |server|
+      code, output, error = run_cli(["printer-models", "list", "--type=FDM"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "Showing 2 of 2 printer-models", output.lines.first
+      assert_includes output, "MK4"
+    end
+
+    with_server do |server|
+      code, output, error = run_cli(["printer-models", "list", "--type=SLA"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "Showing 0 of 0 printer-models", output.lines.first
+      refute_includes output, "MK4"
+      assert_equal [
+        Drar::Client::PRINTER_MANUFACTURERS_PATH,
+        "#{Drar::Client::PRINTER_MANUFACTURERS_PATH}/1/models",
+        "#{Drar::Client::PRINTER_MANUFACTURERS_PATH}/2/models",
+      ], server.calls.map(&.path)
+    end
+  end
+
+  def test_list_rejects_an_unknown_status_before_the_api_call
+    {"bogus", "online"}.each do |status|
+      with_server do |server|
+        code, output, error = run_cli(["printers", "list", "--status=#{status}"], api_env(server))
+
+        assert_equal 2, code
+        assert_empty output
+        assert_includes error, "--status must be one of working, updating, broken, maintenance"
+        assert_empty server.calls
+      end
+    end
+  end
+
+  def test_list_rejects_an_unknown_type_before_the_api_call
+    {"bogus", "resin"}.each do |type|
+      with_server do |server|
+        code, output, error = run_cli(["printers", "list", "--type=#{type}"], api_env(server))
+
+        assert_equal 2, code
+        assert_empty output
+        assert_includes error, "--type must be one of FDM, SLA"
+        assert_empty server.calls
+      end
+    end
+  end
+
+  def test_list_rejects_an_empty_manufacturer_before_the_api_call
+    with_server do |server|
+      code, output, error = run_cli(["printers", "list", "--manufacturer="], api_env(server))
+
+      assert_equal 2, code
+      assert_empty output
+      assert_includes error, "--manufacturer needs a value"
+      assert_empty server.calls
+    end
+  end
+
+  def test_list_rejects_empty_status_and_type_before_the_api_call
+    [
+      {"--status=", "--status needs a value"},
+      {"--type=", "--type needs a value"},
+    ].each do |flag, message|
+      with_server do |server|
+        code, output, error = run_cli(["printers", "list", flag], api_env(server))
+
+        assert_equal 2, code
+        assert_empty output
+        assert_includes error, message
+        assert_empty server.calls
+      end
+    end
+  end
+
+  def test_models_list_rejects_an_unknown_type_before_the_api_call
+    {"bogus", "resin"}.each do |type|
+      with_server do |server|
+        code, output, error = run_cli(["printer-models", "list", "--type=#{type}"], api_env(server))
+
+        assert_equal 2, code
+        assert_empty output
+        assert_includes error, "--type must be one of FDM, SLA"
+        assert_empty server.calls
+      end
+    end
+  end
+
+  def test_models_list_rejects_an_empty_type_before_the_api_call
+    with_server do |server|
+      code, output, error = run_cli(["printer-models", "list", "--type="], api_env(server))
+
+      assert_equal 2, code
+      assert_empty output
+      assert_includes error, "--type needs a value"
+      assert_empty server.calls
+    end
+  end
+
+  def test_models_list_accepts_a_manufacturer_id_and_its_alias
+    [
+      ["--manufacturer-id=1"],
+      ["--manufacture-id=1"],
+      ["--manufacturer-id=1", "--manufacture-id=1"],
+    ].each do |flags|
+      with_server do |server|
+        code, output, error = run_cli(["printer-models", "list"] + flags, api_env(server))
+
+        assert_equal 0, code
+        assert_empty error
+        assert_equal "Showing 1 of 1 printer-models", output.lines.first
+        assert_includes output, "MK4"
+        assert_equal ["#{Drar::Client::PRINTER_MANUFACTURERS_PATH}/1/models"], server.calls.map(&.path)
+      end
+    end
+  end
+
+  def test_models_list_rejects_empty_manufacturer_id_flags_before_the_api_call
+    [
+      {"--manufacturer-id=", "--manufacturer-id needs a value"},
+      {"--manufacture-id=", "--manufacture-id needs a value"},
+    ].each do |flag, message|
+      with_server do |server|
+        code, output, error = run_cli(["printer-models", "list", flag], api_env(server))
+
+        assert_equal 2, code
+        assert_empty output
+        assert_includes error, message
+        assert_empty server.calls
+      end
+    end
+  end
+
+  def test_models_list_rejects_invalid_manufacturer_ids_before_the_api_call
+    {
+      "--manufacturer-id" => "--manufacturer-id needs a positive number",
+      "--manufacture-id"  => "--manufacture-id needs a positive number",
+    }.each do |flag, message|
+      {"0", "-1", "abc"}.each do |value|
+        with_server do |server|
+          code, output, error = run_cli(["printer-models", "list", "#{flag}=#{value}"], api_env(server))
+
+          assert_equal 2, code
+          assert_empty output
+          assert_includes error, message
+          assert_empty server.calls
+        end
+      end
+    end
+  end
+
+  def test_models_list_rejects_conflicting_manufacturer_id_aliases_before_the_api_call
+    [
+      ["--manufacturer-id=1", "--manufacture-id=2"],
+      ["--manufacture-id=2", "--manufacturer-id=1"],
+    ].each do |flags|
+      with_server do |server|
+        code, output, error = run_cli(["printer-models", "list"] + flags, api_env(server))
+
+        assert_equal 2, code
+        assert_empty output
+        assert_includes error, "--manufacturer-id and --manufacture-id are aliases; pass only one"
+        assert_empty server.calls
+      end
+    end
+  end
+
+  def test_catalog_filter_errors_are_rejected_with_web
+    [
+      {["printers", "list", "--status=bogus"], "--status must be one of working, updating, broken, maintenance"},
+      {["printers", "list", "--status="], "--status needs a value"},
+      {["printers", "list", "--type=resin"], "--type must be one of FDM, SLA"},
+      {["printers", "list", "--type="], "--type needs a value"},
+      {["printers", "list", "--manufacturer="], "--manufacturer needs a value"},
+      {["printer-models", "list", "--type=resin"], "--type must be one of FDM, SLA"},
+      {["printer-models", "list", "--type="], "--type needs a value"},
+      {["printer-models", "list", "--manufacturer-id="], "--manufacturer-id needs a value"},
+      {["printer-models", "list", "--manufacture-id="], "--manufacture-id needs a value"},
+      {["printer-models", "list", "--manufacturer-id=0"], "--manufacturer-id needs a positive number"},
+      {["printer-models", "list", "--manufacture-id=-1"], "--manufacture-id needs a positive number"},
+      {["printer-models", "list", "--manufacturer-id=abc"], "--manufacturer-id needs a positive number"},
+      {["printer-models", "list", "--manufacture-id=abc"], "--manufacture-id needs a positive number"},
+      {["printer-models", "list", "--manufacturer-id=1", "--manufacture-id=2"], "--manufacturer-id and --manufacture-id are aliases; pass only one"},
+    ].each do |args, message|
+      with_server do |server|
+        code, output, error = run_cli(args + ["--web"], api_env(server))
+
+        assert_equal 2, code
+        assert_empty output
+        assert_includes error, message
+        assert_empty server.calls
+      end
+    end
+  end
+
+  def test_list_help_documents_catalog_filters
+    code, output, error = run_cli(["printers", "list", "--help"], no_env)
+
+    assert_equal 0, code
+    assert_empty error
+    assert_includes output, "--status=STATUS"
+    assert_includes output, "working, updating, broken, maintenance"
+    assert_includes output, "--type=TYPE"
+    assert_includes output, "FDM or SLA"
+    assert_includes output, "--manufacturer=NAME"
+    assert_includes output, "Filter by manufacturer name"
+
+    code, output, error = run_cli(["printer-models", "list", "--help"], no_env)
+
+    assert_equal 0, code
+    assert_empty error
+    assert_includes output, "--type=TYPE"
+    assert_includes output, "FDM or SLA"
+    assert_includes output, "--manufacturer-id=ID"
+    assert_includes output, "--manufacture-id=ID"
+  end
+
   # Asserts *before* is listed above *after* in *output*.
   private def assert_ordered(output : String, before : String, after : String) : Nil
     first = output.index(before)

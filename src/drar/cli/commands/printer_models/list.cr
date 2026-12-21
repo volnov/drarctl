@@ -17,23 +17,21 @@ module Drar
 
       def validate(options : Options) : Nil
         limit(options)
+        choice(options, "type", PRINTER_TYPES)
+        manufacturer_id(options)
       end
 
       def setup(parser : OptionParser, flags : Flags) : Nil
         setup_output parser, flags
         setup_search parser, flags
         flags.on parser, "--limit=N", "Number of records to show (default 30)"
-        flags.on parser, "--type=TYPE", "Filter by printer type (FDM or SLA)"
+        flags.on parser, "--type=TYPE", "Filter by printer type (#{PRINTER_TYPES.join(" or ")})"
         flags.on parser, "--manufacturer-id=ID", "Filter by manufacturer id"
         flags.on parser, "--manufacture-id=ID", "Filter by manufacturer id"
       end
 
       def records_for(options : Options) : Array(Record)
-        manufacturer_id = if options.flags.set?("manufacturer-id")
-                            options.flags["manufacturer-id"]
-                          elsif options.flags.set?("manufacture-id")
-                            options.flags["manufacture-id"]
-                          end
+        manufacturer_id = manufacturer_id(options)
 
         records = if manufacturer_id
                     options.client.printer_models(manufacturer_id)
@@ -66,6 +64,16 @@ module Drar
         records = narrow(mapped, options)
         remember_total(records.size)
         records.first(limit(options))
+      end
+
+      private def manufacturer_id(options : Options) : String?
+        value = aliased(options, "manufacturer-id", "manufacture-id")
+        return unless value
+        name = options.flags.given?("manufacturer-id") ? "manufacturer-id" : "manufacture-id"
+        number = value.to_i32?
+        raise UsageError.new("--#{name} needs a positive number") unless number && number > 0
+
+        number.to_s
       end
 
       private def limit(options : Options) : Int32

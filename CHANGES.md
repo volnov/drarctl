@@ -155,6 +155,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the API's totals, instead of rejecting the flag as a usage error.
 - List commands no longer accept `--per-page`: `--limit` is the only fetch-size
   flag. API requests still send the `per_page` query parameter.
+- `printers list` validates `--status`, `--type` and `--manufacturer`, and
+  `printer-models list` validates `--type` and its manufacturer id before the
+  API is called or `--web` opens.
 - The list methods of `Drar::Client` and `Drar::Page.parse` default to 30
   records per page (was 25), matching the CLI's `--limit` default.
 - `text` output gained gh-style ANSI color: styled/underlined headers and

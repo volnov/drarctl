@@ -31,13 +31,16 @@ module Drar
 
       def validate(options : Options) : Nil
         limit(options)
+        choice(options, "status", PRINTER_STATUSES)
+        choice(options, "type", PRINTER_TYPES)
+        text(options, "manufacturer")
       end
 
       def setup(parser : OptionParser, flags : Flags) : Nil
         setup_output parser, flags
         setup_search parser, flags
-        flags.on parser, "--status=STATUS", "Filter by status (working, updating, broken, maintenance)"
-        flags.on parser, "--type=TYPE", "Filter by printer type (FDM or SLA)"
+        flags.on parser, "--status=STATUS", "Filter by status (#{PRINTER_STATUSES.join(", ")})"
+        flags.on parser, "--type=TYPE", "Filter by printer type (#{PRINTER_TYPES.join(" or ")})"
         flags.on parser, "--manufacturer=NAME", "Filter by manufacturer name"
         flags.on parser, "--limit=N", "Number of records to show (default 30)"
       end
