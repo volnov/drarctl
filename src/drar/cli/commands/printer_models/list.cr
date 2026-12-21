@@ -6,20 +6,20 @@ module Drar
       getter resource : String = "printer-models"
       getter action : String = "list"
       getter summary : String = "List known printer models"
-      getter arity : Arity = Arity::None
 
       def web_path(options : Options) : String
         "/profile/equipment/printers"
       end
 
       def sortable_fields : Array(String)?
-        %w[id name type x y z]
+        %w[id name]
       end
 
       def validate(options : Options) : Nil
       end
 
       def setup(parser : OptionParser, flags : Flags) : Nil
+        setup_pagination parser, flags
         setup_output parser, flags
         setup_search parser, flags
         flags.on parser, "--manufacturer-id=ID", "Filter by manufacturer id"
@@ -33,16 +33,16 @@ module Drar
                             options.flags["manufacture-id"]
                           end
 
-        models = if manufacturer_id
-                   options.client.printer_models(manufacturer_id)
-                 else
-                   options.client.printer_manufacturers.flat_map do |manufacturer|
-                     id = Fields.value(manufacturer, "id")
-                     id ? options.client.printer_models(id) : [] of JSON::Any
-                   end
-                 end
+        records = if manufacturer_id
+                    options.client.printer_models(manufacturer_id)
+                  else
+                    options.client.printer_manufacturers.flat_map do |manufacturer|
+                      id = Fields.value(manufacturer, "id")
+                      id ? options.client.printer_models(id) : [] of JSON::Any
+                    end
+                  end
 
-        records = models.map do |json|
+        mapped = records.map do |json|
           Record{
             "id"   => Fields.value(json, "id"),
             "name" => Fields.value(json, "name"),
@@ -53,7 +53,27 @@ module Drar
           }
         end
 
-        narrow(records, options)
+        if query = search_query(options)
+          needle = query.downcase
+          mapped = mapped.select { |r| r.each_value.any?(&.to_s.downcase.includes?(needle)) }
+        end
+
+        sort = sort_order(options)
+        if sort
+          field, descending = sort_field(sort)
+          keyed = mapped.map_with_index { |record, index| {sort_key(record[field]?.to_s), index, record} }
+          keyed.sort! do |left, right|
+            order = (left[0] <=> right[0]) || 0
+            order = -order if descending
+            order = (left[1] <=> right[1]) || 0 if order == 0
+            order
+          end
+          mapped = keyed.map { |entry| entry[2] }
+        end
+
+        full = mapped.size
+        remember_total(full)
+        mapped.first(page_size(options))
       end
     end
 
