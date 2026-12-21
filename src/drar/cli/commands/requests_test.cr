@@ -1196,6 +1196,35 @@ class CLICommandsRequestsTest < Minitest::Test
     assert_match "requests get takes one argument", error
   end
 
+  def test_get_refuses_an_id_that_is_not_a_positive_number_before_the_api_call
+    ["0", "-1", "abc", "1.5", "2147483648"].each do |id|
+      with_server do |server|
+        code, output, error = run_cli(["requests", "get", "--", id], api_env(server))
+
+        assert_equal 2, code
+        assert_empty output
+        assert_equal "drarctl: requests get id needs a positive number\n", error
+        assert_empty server.calls
+      end
+    end
+  end
+
+  def test_get_sends_an_accepted_id_as_a_canonical_decimal
+    {" 1" => "1", "1 " => "1", "+1" => "1", "001" => "1"}.each do |given, canonical|
+      with_server do |server|
+        code, output, error = run_cli(["requests", "get", given], api_env(server))
+
+        assert_equal 0, code
+        assert_empty error
+        assert_includes output, "Tourniquet"
+        assert_equal "#{Drar::Client::REQUESTS_PATH}/#{canonical}", server.calls.last.path
+        server.calls.each do |call|
+          assert_equal canonical, call.path.split('/')[3], "expected #{given.inspect} to reach the API as #{canonical.inspect}, got #{call.path.inspect}"
+        end
+      end
+    end
+  end
+
   def test_get_of_an_unknown_request_is_a_failure
     with_server do |server|
       code, output, error = run_cli(["requests", "get", "999"], api_env(server))

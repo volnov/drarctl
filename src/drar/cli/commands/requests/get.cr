@@ -36,7 +36,7 @@ module Drar
       }
 
       def run(options : Options, output : IO) : Int32
-        id = options.arguments.first
+        id = id_argument(options)
         api_spec_entries = fetch_print_specs(options.client, id)
         json = options.client.request(id)
         data = Fields.unwrap(json)

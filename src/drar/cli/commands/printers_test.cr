@@ -658,20 +658,24 @@ class CLICommandsPrintersTest < Minitest::Test
     end
   end
 
-  def test_status_sends_a_put_to_the_status_endpoint
+  def test_status_is_no_longer_an_action
     with_server do |server|
-      code, _output, error = run_cli(["printers", "status", "7", "broken"], api_env(server))
+      code, output, error = run_cli(["printers", "status", "7", "broken"], api_env(server))
 
-      assert_equal 0, code
-      assert_empty error
-
-      call = server.calls.last
-      assert_equal "PUT", call.method
-      assert_equal "#{Drar::Client::USER_PRINTERS_PATH}/status/7", call.path
-
-      body = JSON.parse(call.body.not_nil!)
-      assert_equal "broken", body["status"].as_s
+      assert_equal 2, code
+      assert_empty output
+      assert_includes error, %(unknown action "status" for printers)
+      assert_empty server.calls
     end
+  end
+
+  def test_the_resource_help_no_longer_lists_status
+    code, output, error = run_cli(["printers", "--help"], no_env)
+
+    assert_equal 0, code
+    assert_empty error
+    refute_includes output, "status:"
+    refute_includes output, "drarctl printers status"
   end
 
   def test_update_with_status_calls_the_status_endpoint
@@ -697,6 +701,34 @@ class CLICommandsPrintersTest < Minitest::Test
       call = server.calls.last
       assert_equal "DELETE", call.method
       assert_equal "#{Drar::Client::USER_PRINTERS_PATH}/7", call.path
+    end
+  end
+
+  def test_delete_refuses_an_id_that_is_not_a_positive_number_before_the_api_call
+    ["0", "-1", "abc", "1.5", "2147483648"].each do |id|
+      with_server do |server|
+        code, output, error = run_cli(["printers", "delete", "--", id], api_env(server))
+
+        assert_equal 2, code
+        assert_empty output
+        assert_equal "drarctl: printers delete id needs a positive number\n", error
+        assert_empty server.calls
+      end
+    end
+  end
+
+  def test_update_refuses_an_id_that_is_not_a_positive_number_before_the_api_call
+    [["--name=Workshop"], ["--status=working"]].each do |flags|
+      ["0", "-1", "abc", "1.5", "2147483648"].each do |id|
+        with_server do |server|
+          code, output, error = run_cli(["printers", "update"] + flags + ["--", id], api_env(server))
+
+          assert_equal 2, code
+          assert_empty output
+          assert_equal "drarctl: printers update id needs a positive number\n", error
+          assert_empty server.calls
+        end
+      end
     end
   end
 

@@ -495,6 +495,19 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
     assert_match "fulfillment-requests get takes one argument", error
   end
 
+  def test_get_refuses_an_id_that_is_not_a_positive_number_before_the_api_call
+    ["0", "-1", "abc", "1.5", "2147483648"].each do |id|
+      with_server do |server|
+        code, output, error = run_cli(["fulfillment-requests", "get", "--", id], api_env(server))
+
+        assert_equal 2, code
+        assert_empty output
+        assert_equal "drarctl: fulfillment-requests get id needs a positive number\n", error
+        assert_empty server.calls
+      end
+    end
+  end
+
   def test_get_of_an_unknown_fulfillment_request_is_a_failure
     with_server do |server|
       code, output, error = run_cli(["fulfillment-requests", "get", "999"], api_env(server))

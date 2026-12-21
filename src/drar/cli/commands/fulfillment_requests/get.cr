@@ -10,7 +10,7 @@ module Drar
       getter arity : Arity = Arity::One
 
       def run(options : Options, output : IO) : Int32
-        id = options.arguments.first
+        id = id_argument(options)
         json = Fields.unwrap(options.client.fulfillment_request(id))
 
         options.formatter.single output, record(json)

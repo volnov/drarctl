@@ -90,8 +90,7 @@ drarctl printers list [--page=N] [--limit=N] [--status=STATUS] [--type=TYPE]
 drarctl printers create --name=NAME --x-size=N --y-size=N --z-size=N
     --printer-type=TYPE --printer-manufacturer-id=ID [--custom-name=NAME]
     [--printer-model-id=ID] [--filament-size-id=ID] [--image-url=URL]
-drarctl printers update <id> [flags]
-drarctl printers status <id> [STATUS]
+drarctl printers update <id> [--status=STATUS] [flags]
 drarctl printers delete <id>
 drarctl printer-manufacturers list [--limit=N] [--query=TEXT] [-S TEXT]
     [--search=TEXT] [--sort=SORT] [--web]
@@ -149,8 +148,8 @@ Values the API constrains are checked first: `--type` and `--request-type` take 
 `--request-scope` takes `engineering`, `international`, `dummy`, `medical`,
 `veteran` or `special`, `--state` takes `archived`, `active` or `all` (the
 friendly spelling of the fulfillment-requests `archived` filter),
-`--limit` (on every list, local or API-backed) and the id and size filters
-need a positive number, and
+`--limit` (on every list, local or API-backed), the id and size filters and
+the `<id>` of `get`, `delete` and `update` need a positive number, and
 `--day-start`/`--day-finish` need a `YYYY-MM-DD` date. The local catalog lists
 validate too: `printers list` takes `--status` (`working`, `updating`, `broken`
 or `maintenance`), `--type` (`FDM` or `SLA`) and a non-empty `--manufacturer`,
@@ -164,7 +163,8 @@ usage error (exit `2`) before the API is called or `--web` opens.
 takes an empty value. A bad value stops with a usage error (exit `2`) before the
 API is called; the API's `422` validation errors are reported as errors.
 `printers update` validates the values it is given the same way, and
-`--status` takes `working`, `updating`, `broken` or `maintenance`.
+`--status` takes `working`, `updating`, `broken` or `maintenance`. Use it to
+change a printer's status.
 
 `--web` opens the matching page in
 the DrukArmy web app on a terminal, and prints the URL otherwise;
@@ -202,7 +202,7 @@ such as `highlighted`, `request_key`, `plastic_return`, `address_id`,
 product, product variant (localized options, variant name, or SKU/slug),
 quantities and timestamps, without dumping the nested request JSON.
 Apart from signing in and out, the printer mutations (`printers create`,
-`update`, `status` and `delete`), and the session file a refresh writes back,
+`update` and `delete`), and the session file a refresh writes back,
 the tool only reads.
 
 An access token is refreshed with `grant_type=refresh_token` when it has

@@ -51,7 +51,7 @@ module Drar
       end
 
       def run(options : Options, output : IO) : Int32
-        id = options.arguments.first
+        id = id_argument(options)
         fields = collect_fields(options)
         status = status_value(options)
         raise UsageError.new("printers update needs at least one field") if fields.empty? && status.nil?

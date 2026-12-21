@@ -33,6 +33,21 @@ module Drar
       def setup(parser : OptionParser, flags : Flags) : Nil
       end
 
+      # The positive integer id named by the command's first argument, as a
+      # plain decimal.
+      #
+      # Raises `UsageError` before any request when it is missing, not a
+      # number, or not positive.
+      def id_argument(options : Options) : String
+        value = options.arguments.first?
+        number = value.try(&.to_i32?)
+        unless value && number && number > 0
+          raise UsageError.new("#{resource} #{action} id needs a positive number")
+        end
+
+        number.to_s
+      end
+
       # Example invocations the help shows under EXAMPLES.
       def examples : Array(String)
         [] of String

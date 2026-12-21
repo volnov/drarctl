@@ -16,7 +16,7 @@ module Drar
       end
 
       def run(options : Options, output : IO) : Int32
-        id = options.arguments.first
+        id = id_argument(options)
         options.client.delete_printer(id)
         options.formatter.single output, Record{"id" => id}
 

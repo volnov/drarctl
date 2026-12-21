@@ -20,8 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `fulfillment-reports list|get` read the account's records one page at a time.
 - `printers list` reads the printers registered on the account from
   `GET /api/user_printers` one page at a time.
-- `printers create`, `printers update <id>` and `printers status <id>` add,
-  edit and change the status of printers (scope `manage:printers`).
+- `printers create` and `printers update <id>` add and edit printers,
+  including their status (scope `manage:printers`).
 - `Drar::Client` and `Drar::Session` are usable as a library: stdlib
   `HTTP::Client`, tokens in memory or in a `Drar::SessionFile`,
   refresh-once-on-401.
@@ -171,6 +171,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   are positive integers, `--printer-type` accepts `FDM` or `SLA` in any case,
   `--status` takes a known status and empty values are refused before the API
   is called.
+- `printers status` is removed: change a printer's status with
+  `printers update <id> --status`.
+- The `<id>` of `get`, `delete` and `update` commands must be a positive
+  integer, checked before the API is called.
 - Validation errors with a `null` code name the missing field, for example
   `x_size is missing`.
 - `Drar::Fake::Server` validates `POST /api/user_printers` like the API and
