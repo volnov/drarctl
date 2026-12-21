@@ -138,12 +138,13 @@ filters the API supports, passed through under the API's names:
 a boolean flag is true when passed alone and takes `=true`/`=false` otherwise,
 and list filters are comma separated. `-S` is the short form of `--search`,
 which is itself an alias for `--query`. Every list command takes `--query` and
-`--sort`: `requests`, `fulfillment-requests` and `fulfillment-reports` pass
-them to the API, while `printers`, `printer-models` and
-`printer-manufacturers` filter and sort their records locally (`--sort` takes
-a column name, optionally followed by `asc`/`desc`, or prefixed with `-` for
-descending). Local filters and sorting on `printers list` read every page
-before applying `--page` and `--limit`.
+`--sort`. `requests`, `fulfillment-requests` and `fulfillment-reports` pass
+both to the API. `printers` passes `--sort` to the API but filters `--query`
+locally. `printer-models` and `printer-manufacturers` filter and sort their
+records locally. `--sort` takes a column name, optionally followed by
+`asc`/`desc`, or prefixed with `-` for descending. `printers list` sorts on the
+API with the keys `id`, `name`, `model`, `manufacturer`, `type` and `status`;
+its filters read every page before applying `--page` and `--limit`.
 Values the API constrains are checked first: `--type` and `--request-type` take `print` or `soldering`,
 `--request-scope` takes `engineering`, `international`, `dummy`, `medical`,
 `veteran` or `special`, `--state` takes `archived`, `active` or `all` (the

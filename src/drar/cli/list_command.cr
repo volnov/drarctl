@@ -96,9 +96,20 @@ module Drar
         flags.on parser, "--sort=SORT", "Sort order (field, optionally asc or desc)"
       end
 
-      # The fields `--sort` accepts on a list that sorts locally, or `nil` when
-      # the API does the sorting.
+      # The fields `--sort` accepts, or `nil` when any field is allowed.
       def sortable_fields : Array(String)?
+      end
+
+      # Whether `--sort` is applied to the records here. A list that sends the
+      # sort to the API returns false.
+      def sorts_locally? : Bool
+        true
+      end
+
+      # The API column a display sort field maps to. Most lists use the same
+      # name.
+      def sort_field_name(field : String) : String
+        field
       end
 
       # The page a list command reads, from `--page` or one.
@@ -209,10 +220,20 @@ module Drar
         add filters, "sort", sort_order(options)
       end
 
+      # The sort in the API's Marten format: `field` or `-field` for descending.
+      def marten_sort(options : Options) : String?
+        sort = sort_order(options)
+        return unless sort
+
+        field, descending = sort_field(sort)
+        field = sort_field_name(field)
+        descending ? "-#{field}" : field
+      end
+
       # Narrows *records* to the ones matching `--query`, then orders them by
-      # `--sort`: a field name, optionally followed by `asc`/`desc` or prefixed
-      # with `-` for descending. Ties keep their original order in both
-      # directions.
+      # `--sort` when the list sorts locally: a field name, optionally followed
+      # by `asc`/`desc` or prefixed with `-` for descending. Ties keep their
+      # original order in both directions.
       def narrow(records : Array(Record), options : Options) : Array(Record)
         if query = search_query(options)
           needle = query.downcase
@@ -223,6 +244,7 @@ module Drar
 
         sort = sort_order(options)
         return records unless sort
+        return records unless sorts_locally?
         return records if records.empty?
 
         field, descending = sort_field(sort)
@@ -267,7 +289,7 @@ module Drar
       end
 
       # The field and direction `--sort` names: `name`, `name desc`, `name asc`
-      # or `-name`.
+      # or `-name`. An explicit direction wins over the leading `-`.
       private def sort_field(value : String) : {String, Bool}
         value = value.strip
         negative = value.starts_with?('-')

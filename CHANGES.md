@@ -145,7 +145,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   take `--query`/`--search`, `--sort`, `--day-start` and `--day-finish`.
   Invalid values are usage errors before the API is called, and the
   `Drar::Client` list methods accept a trailing `filters` hash. `printers list`
-  gains `--web`; its filters and sorting stay local.
+  gains `--web`; its filters stay local and `--sort` is sent to the API.
 - Every list command shows the first 30 records by default. The API-backed
   lists (`requests`, `fulfillment-requests`, `fulfillment-reports` and
   `printers`) keep `--page` and `--limit`; a `--limit` larger than the
@@ -156,8 +156,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the API's totals, instead of rejecting the flag as a usage error.
 - `printers list` reads the paginated `GET /api/user_printers` envelope and
   uses its `total_count`/`total_pages`; empty or missing results list no
-  printers. Its local filters and sorting read every page before applying
-  `--page` and `--limit`.
+  printers. Its local filters read every page before applying `--page` and
+  `--limit`; `--sort` is sent to the API.
 - List commands no longer accept `--per-page`: `--limit` is the only fetch-size
   flag. API requests still send the `per_page` query parameter.
 - `printers list` validates `--status`, `--type` and `--manufacturer`, and
@@ -204,9 +204,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `GLOBAL OPTIONS`, and the program and resource help use `GLOBAL OPTIONS`
   too. Flag order, wording and alignment are unchanged within each group.
 - Every list command shares `--query`/`--search` (`-S`) and `--sort`.
-  Requests, fulfillment requests and fulfillment reports pass them to the
-  API; printers, printer models and printer manufacturers filter and sort
-  their records locally.
+  Requests, fulfillment requests and fulfillment reports pass both to the API.
+  Printers pass `--sort` to the API and filter `--query` locally; printer
+  models and printer manufacturers filter and sort their records locally.
+- `printers list --sort` is sent to `GET /api/user_printers` in Marten format
+  (`field` or `-field`), mapped from `id`, `name`, `model`, `manufacturer`,
+  `type` and `status`. `size` is no longer accepted.
 - The `printers` resource help now says it adds, edits, changes the status of
   and deletes printers instead of only listing them, and the printer commands
   document their actions with examples.

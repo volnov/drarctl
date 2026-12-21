@@ -647,21 +647,29 @@ class CLICommandsListPaginationTest < Minitest::Test
     end
   end
 
-  def test_printers_sort_before_applying_the_limit
+  def test_printers_forward_the_sort_and_read_one_page
     with_server do |server|
       server.printer_records.clear
       add_printer(server, 1, "Charlie")
       add_printer(server, 2, "Alpha")
       add_printer(server, 3, "Bravo")
 
-      {"--sort=name" => "Alpha", "--sort=name desc" => "Charlie"}.each do |sort, expected_name|
+      {
+        "--sort=name"      => {"Alpha", "name"},
+        "--sort=name desc" => {"Charlie", "-name"},
+      }.each do |sort, expected|
+        expected_name, sent = expected
+        server.calls.clear
+
         code, output, error = run_cli(["printers", "list", sort, "--limit=1"], api_env(server))
 
         assert_equal 0, code
         assert_empty error
         assert_equal "Showing 1 of 3 printers", output.lines.first
         assert_includes output, expected_name
+        assert_equal ["page=1&per_page=1&sort=#{sent}"], queries(server)
 
+        server.calls.clear
         code, output, error = run_cli(["printers", "list", sort, "--limit=1", "--format=json"], api_env(server))
 
         assert_equal 0, code
@@ -669,6 +677,7 @@ class CLICommandsListPaginationTest < Minitest::Test
         parsed = JSON.parse(output).as_a
         assert_equal 1, parsed.size
         assert_equal expected_name, parsed.first["name"].as_s
+        assert_equal ["page=1&per_page=1&sort=#{sent}"], queries(server)
       end
     end
   end

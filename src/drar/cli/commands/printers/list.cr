@@ -11,6 +11,7 @@ module Drar
       def examples : Array(String)
         [
           "drarctl printers list",
+          "drarctl printers list --sort=\"name desc\" --limit=10",
           "drarctl printers list --web",
         ]
       end
@@ -22,8 +23,27 @@ module Drar
       # What the API calls each printer type, by its number.
       TYPES = {"0" => "FDM", "1" => "SLA"}
 
+      # The API column each display sort field maps to.
+      SORT_FIELDS = {
+        "id"           => "id",
+        "name"         => "name",
+        "model"        => "printer_model_id",
+        "manufacturer" => "printer_manufacturer_id",
+        "type"         => "printer_type",
+        "status"       => "status",
+      }
+
       def sortable_fields : Array(String)?
-        %w[id name model manufacturer type size status]
+        SORT_FIELDS.keys
+      end
+
+      # The API sorts this list.
+      def sorts_locally? : Bool
+        false
+      end
+
+      def sort_field_name(field : String) : String
+        SORT_FIELDS[field]? || field
       end
 
       def validate(options : Options) : Nil
@@ -44,11 +64,14 @@ module Drar
       end
 
       def records_for(options : Options) : Array(Record)
+        filters = Hash(String, String).new
+        add filters, "sort", marten_sort(options)
+
         local = local_filters?(options)
         raw = if local
-                fetch_all_pages { |page, per_page| options.client.printers(page, per_page) }
+                fetch_all_pages { |page, per_page| options.client.printers(page, per_page, filters) }
               else
-                fetch_pages(options) { |page, per_page| options.client.printers(page, per_page) }
+                fetch_pages(options) { |page, per_page| options.client.printers(page, per_page, filters) }
               end
         records = filter_records(raw.map { |json| record(json) }, options)
         records = narrow(records, options)
@@ -78,7 +101,7 @@ module Drar
       end
 
       private def local_filters?(options : Options) : Bool
-        %w[status type manufacturer query search sort].any? { |name| options.flags.set?(name) }
+        %w[status type manufacturer query search].any? { |name| options.flags.set?(name) }
       end
 
       private def fetch_all_pages(& : (Int32, Int32) -> Page) : Array(JSON::Any)

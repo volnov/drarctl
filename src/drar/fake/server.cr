@@ -1,3 +1,4 @@
+require "big"
 require "http/server"
 require "json"
 require "socket"
@@ -243,7 +244,7 @@ module Drar
         elsif path == Client::PRINTER_MANUFACTURERS_PATH
           context.response.print(printer_manufacturer_records.to_json)
         elsif path == Client::USER_PRINTERS_PATH
-          list context, request, printer_records
+          list context, request, sorted_printer_records(request)
         else
           read_account context, request, path
         end
@@ -278,6 +279,59 @@ module Drar
           "total_count" => records.size,
           "results"     => slice,
         }.to_json)
+      end
+
+      # The printer records in the order a Marten `sort` parameter asks for.
+      # Other list endpoints ignore `sort`, as the real API does.
+      private def sorted_printer_records(request : HTTP::Request) : Array(JSON::Any)
+        sort = URI::Params.parse(request.query || "")["sort"]?
+        return printer_records unless sort
+
+        sort_records(printer_records, sort)
+      end
+
+      # Sorts *records* by *sort*: `field` ascending or `-field` descending.
+      # Ties keep their original order in both directions.
+      private def sort_records(records : Array(JSON::Any), sort : String) : Array(JSON::Any)
+        descending = sort.starts_with?('-')
+        field = descending ? sort.lchop('-') : sort
+        return records if field.empty?
+
+        indexed = records.map_with_index { |record, index| {record, index} }
+        indexed.sort! do |left, right|
+          order = compare_values(left[0][field]?, right[0][field]?)
+          order = -order if descending
+          order = left[1] <=> right[1] if order == 0
+          order
+        end
+        indexed.map { |entry| entry[0] }
+      end
+
+      # Compares two JSON values: numbers numerically, anything else as
+      # case-insensitive text. Nils sort last ascending, so a descending sort
+      # puts them first like PostgreSQL does.
+      private def compare_values(left : JSON::Any?, right : JSON::Any?) : Int32
+        left_raw = left.try(&.raw)
+        right_raw = right.try(&.raw)
+        return 0 if left_raw.nil? && right_raw.nil?
+        return 1 if left_raw.nil?
+        return -1 if right_raw.nil?
+
+        if left_number = number(left_raw)
+          if right_number = number(right_raw)
+            return left_number <=> right_number
+          end
+        end
+
+        left_raw.to_s.downcase <=> right_raw.to_s.downcase
+      end
+
+      # The exact value of a JSON number, or `nil` for anything else.
+      private def number(value) : BigDecimal?
+        case value
+        when Int64   then BigDecimal.new(value)
+        when Float64 then BigDecimal.new(value.to_s)
+        end
       end
 
       private def request_print_specs(context : HTTP::Server::Context, path : String) : Nil
