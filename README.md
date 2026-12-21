@@ -164,8 +164,9 @@ A request asks for at most 100 records
 per page (50 for `requests list`, the API's cap), and a `--limit` larger than
 that page size is fetched automatically across subsequent pages in the
 background until the requested number of records or the endpoint's available
-total is reached. Pagination stops early on a partial or empty page and
-respects the API's reported total pages and count. The other flags are the
+total is reached. A `--limit` above 100 needs the default ascending id sort.
+Pagination stops early on a partial or empty page and respects the API's
+reported total pages and count. The other flags are the
 filters the API supports, passed through under the API's names:
 a boolean flag is true when passed alone and takes `=true`/`=false` otherwise,
 and list filters are comma separated. `-S` is the short form of `--search`,
@@ -176,7 +177,8 @@ filters `--query` locally. `printer-manufacturers` filters and sorts its
 records locally. `printer-models` reads the global catalog and forwards
 `--query` as `q`, plus `--sort`, `--limit` and `--since`; its `q` matches model
 and manufacturer names, `--manufacturer` sends a numeric id (a name is resolved
-through the manufacturers catalog) and `--type` is filtered locally. `--sort`
+through the manufacturers catalog) and `--type` is filtered locally (records
+are read by id and sorted locally when `--type` filters). `--sort`
 takes a column name, optionally followed by
 `asc`/`desc`, or prefixed with `-` for descending. `printers list` sorts on the
 API with the keys `id`, `name`, `model`, `manufacturer`, `type` and `status`;
@@ -187,7 +189,7 @@ Values the API constrains are checked first: `--type` and `--request-type` take 
 friendly spelling of the fulfillment-requests `archived` filter),
 `--limit` (on every list, local or API-backed), the id and size filters and
 the `<id>` of `get`, `delete` and `update` need a positive number, and
-`--day-start`/`--day-finish` need a `YYYY-MM-DD` date. The list filters
+`--day-start`/`--day-finish` need a `YYYY-MM-DD` date. The local catalog lists
 validate too: `printers list` takes `--status` (`working`, `updating`, `broken`
 or `maintenance`), `--type` (`FDM` or `SLA`) and a non-empty `--manufacturer`,
 and `printer-models list` takes the same `--type` values, a `--manufacturer`

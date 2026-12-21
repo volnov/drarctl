@@ -11,14 +11,10 @@ module Drar
       # A `--manufacturer` value that names a manufacturer by id, not by name.
       ID = /\A[+-]?\d+\z/
 
-      # What the API calls each printer type, by its number.
-      TYPES = {"0" => "FDM", "1" => "SLA"}
-
       def examples : Array(String)
         [
           "drarctl printer-models list",
           "drarctl printer-models list --manufacturer=Prusa --type=FDM",
-          "drarctl printer-models list --query=MK4",
           "drarctl printer-models list --since=10 --limit=50",
         ]
       end
@@ -43,10 +39,25 @@ module Drar
         manufacturer(options)
       end
 
+      # Checked after the shared search flags, so a bad sort names itself first.
+      def validate_search(options : Options) : Nil
+        super
+        validate_cursor_limit(options, page_size(options))
+      end
+
+      # A limit above one page is only stable with the ascending id cursor.
+      private def validate_cursor_limit(options : Options, limit : Int32) : Nil
+        return if limit <= MAX_PAGE_SIZE
+        sort = marten_sort(options)
+        return if sort.nil? || sort == "id"
+
+        raise UsageError.new("--limit above #{MAX_PAGE_SIZE} needs the default id sort")
+      end
+
       def setup(parser : OptionParser, flags : Flags) : Nil
         setup_output parser, flags
         setup_search parser, flags
-        flags.on parser, "--limit=N", "Number of records to fetch (default 30; max 100 per page, larger limits paginate)"
+        flags.on parser, "--limit=N", "Number of records to fetch (default 30; max 100 per page, larger limits paginate on the id sort)"
         flags.on parser, "--since=ID", "Only list models with an id greater than ID"
         flags.on parser, "--type=TYPE", "Filter by printer type (#{PRINTER_TYPES.join(" or ")})"
         flags.on parser, "--manufacturer=ID|NAME", "Filter by manufacturer id or name"
@@ -66,18 +77,19 @@ module Drar
         add filters, "sort", marten_sort(options)
 
         type = choice(options, "type", PRINTER_TYPES)
-        limit = type ? nil : page_size(options)
-        raw, total = fetch_models(options, filters, since(options) || 0_i64, limit)
-        records = raw.map { |json| record(json) }
-
         if type
-          # The endpoint has no type filter, so it is applied here.
-          records = records.select { |entry| printer_type(entry["type"]?) == type }
+          # The endpoint has no type filter, so the whole catalog is read by
+          # id, then filtered and sorted here.
+          filters.delete("sort")
+          raw, _total = fetch_models(options, filters, since(options) || 0_i64, nil)
+          records = raw.map { |json| record(json) }.select { |entry| entry["type"]? == type }
+          records = sort_local(records, options)
           remember_total(records.size)
           records.first(page_size(options))
         else
+          raw, total = fetch_models(options, filters, since(options) || 0_i64, page_size(options))
           remember_total(total)
-          records
+          raw.map { |json| record(json) }
         end
       end
 
@@ -93,6 +105,7 @@ module Drar
         total = 0
         cursor = since
         first = true
+        cursor_pages = cursor_pagination?(filters)
 
         loop do
           remaining = limit.try { |value| value - records.size } || MAX_PAGE_SIZE
@@ -106,7 +119,7 @@ module Drar
           end
 
           records.concat(page.records)
-          break if stop_reading?(options, page, records, size, limit, total)
+          break if stop_reading?(page, records, size, limit, total, cursor_pages)
           last_id = page.records.last["id"]?.try(&.as_i64?)
           break unless last_id
           cursor = last_id
@@ -117,25 +130,42 @@ module Drar
 
       # Whether the records read so far fill the request or the catalog.
       private def stop_reading?(
-        options : Options,
         page : Page,
         records : Array(JSON::Any),
         size : Int32,
         limit : Int32?,
         total : Int32,
+        cursor_pages : Bool,
       ) : Bool
         return true if page.records.empty?
         return true if limit && records.size >= limit
         return true if total > 0 && records.size >= total
         # The id cursor is only stable for the default ascending id sort.
-        return true unless cursor_pagination?(options)
+        return true unless cursor_pages
 
         page.records.size < size
       end
 
-      private def cursor_pagination?(options : Options) : Bool
-        sort = marten_sort(options)
+      private def cursor_pagination?(filters : Hash(String, String)) : Bool
+        sort = filters["sort"]?
         sort.nil? || sort == "id"
+      end
+
+      # Orders *records* by `--sort` after a local filter.
+      private def sort_local(records : Array(Record), options : Options) : Array(Record)
+        sort = sort_order(options)
+        return records unless sort
+        return records if records.empty?
+
+        field, descending = sort_field(sort)
+        keyed = records.map_with_index { |record, index| {sort_key(record[field]?.to_s), index, record} }
+        keyed.sort! do |left, right|
+          order = (left[0] <=> right[0]) || 0
+          order = -order if descending
+          order = (left[1] <=> right[1]) || 0 if order == 0
+          order
+        end
+        keyed.map { |entry| entry[2] }
       end
 
       private def record(json : JSON::Any) : Record
@@ -155,7 +185,7 @@ module Drar
       private def manufacturer_id(options : Options) : String?
         value = manufacturer(options)
         return unless value
-        return value.to_i32.to_s if value.matches?(ID)
+        return value if value.matches?(ID)
 
         wanted = value.downcase
         options.client.printer_manufacturers.each do |entry|
@@ -168,20 +198,13 @@ module Drar
 
       # The checked `--manufacturer` value, or `nil` when it was not passed.
       private def manufacturer(options : Options) : String?
-        value = text(options, "manufacturer").try(&.strip)
+        value = text(options, "manufacturer")
         return unless value
-        raise UsageError.new("--manufacturer needs a value") if value.empty?
         return value unless value.matches?(ID)
-        number = value.to_i32?
+        number = value.to_i64?
         return value if number && number > 0
 
         raise UsageError.new("--manufacturer needs a positive number")
-      end
-
-      # The type of a model, with a numeric enum mapped to its name.
-      private def printer_type(value : Field) : String
-        text = value.to_s
-        TYPES[text]? || text.upcase
       end
 
       # The checked `--since` anchor, or `nil` when it was not passed.

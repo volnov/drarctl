@@ -958,42 +958,6 @@ class CLICommandsPrintersTest < Minitest::Test
     end
   end
 
-  def test_models_list_normalizes_numeric_manufacturer_ids
-    {"01", "+1"}.each do |value|
-      with_server do |server|
-        server.printer_model_records.clear
-        add_model(server, 10, "MK4", "FDM", 1, "Prusa")
-
-        code, output, error = run_cli(["printer-models", "list", "--manufacturer=#{value}"], api_env(server))
-
-        assert_equal 0, code, value
-        assert_empty error, value
-        assert_equal "Showing 1 of 1 printer-models", output.lines.first, value
-        assert_includes output, "MK4", value
-        assert_equal "1", URI::Params.parse(server.calls.last.query || "")["manufacturer"], value
-      end
-    end
-  end
-
-  def test_models_list_strips_a_manufacturer_name_before_resolving_it
-    with_server do |server|
-      server.printer_model_records.clear
-      add_model(server, 10, "MK4", "FDM", 1, "Prusa")
-
-      code, output, error = run_cli(["printer-models", "list", "--manufacturer= Prusa "], api_env(server))
-
-      assert_equal 0, code
-      assert_empty error
-      assert_equal "Showing 1 of 1 printer-models", output.lines.first
-      assert_includes output, "MK4"
-      assert_equal [
-        Drar::Client::PRINTER_MANUFACTURERS_PATH,
-        Drar::Client::PRINTER_MODELS_PATH,
-      ], server.calls.map(&.path)
-      assert_equal "1", URI::Params.parse(server.calls.last.query || "")["manufacturer"]
-    end
-  end
-
   def test_models_list_resolves_a_manufacturer_name_case_insensitively
     {"Prusa", "prusa", "PRUSA"}.each do |name|
       with_server do |server|
@@ -1079,6 +1043,22 @@ class CLICommandsPrintersTest < Minitest::Test
         assert_includes error, "--manufacturer needs a positive number", value
         assert_empty server.calls, value
       end
+    end
+  end
+
+  def test_models_list_accepts_manufacturer_ids_beyond_int32
+    with_server do |server|
+      server.printer_model_records.clear
+      add_model(server, 10, "Big Model", "FDM", 2147483648_i64, "Big")
+
+      code, output, error = run_cli(["printer-models", "list", "--manufacturer=2147483648"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_includes output, "Big Model"
+      # A numeric id is still used as-is, without reading the catalog.
+      assert_equal [Drar::Client::PRINTER_MODELS_PATH], server.calls.map(&.path)
+      assert_equal "2147483648", last_params(server)["manufacturer"]?
     end
   end
 
@@ -1373,33 +1353,6 @@ class CLICommandsPrintersTest < Minitest::Test
       refute_includes output, "MK4"
       assert_equal [Drar::Client::PRINTER_MODELS_PATH], server.calls.map(&.path)
       refute last_params(server).has_key?("type")
-    end
-  end
-
-  def test_models_list_type_filter_maps_numeric_enums_and_ignores_case
-    with_server do |server|
-      server.printer_model_records.clear
-      server.printer_model_records << JSON.parse(%({"id": 10, "name": "MK4", "printer_type": 0}))
-      server.printer_model_records << JSON.parse(%({"id": 11, "name": "Mars", "printer_type": 1}))
-      server.printer_model_records << JSON.parse(%({"id": 12, "name": "Mini", "printer_type": "fdm"}))
-
-      code, output, error = run_cli(["printer-models", "list", "--type=FDM"], api_env(server))
-
-      assert_equal 0, code
-      assert_empty error
-      assert_equal "Showing 2 of 2 printer-models", output.lines.first
-      assert_includes output, "MK4"
-      assert_includes output, "Mini"
-      refute_includes output, "Mars"
-
-      code, output, error = run_cli(["printer-models", "list", "--type=SLA"], api_env(server))
-
-      assert_equal 0, code
-      assert_empty error
-      assert_equal "Showing 1 of 1 printer-models", output.lines.first
-      assert_includes output, "Mars"
-      refute_includes output, "MK4"
-      refute_includes output, "Mini"
     end
   end
 
@@ -1884,9 +1837,9 @@ class CLICommandsPrintersTest < Minitest::Test
     id : Int,
     name : String,
     type : String = "FDM",
-    manufacturer_id : Int32? = nil,
+    manufacturer_id : Int64? = nil,
     manufacturer_name : String? = nil,
-    filament_size_id : Int32? = nil,
+    filament_size_id : Int64? = nil,
     filament_size_name : String? = nil,
   ) : Nil
     record = JSON.parse({

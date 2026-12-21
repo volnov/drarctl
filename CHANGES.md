@@ -57,7 +57,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   page's total count; local catalog lists use the filtered match count before
   `--limit`.
 - `printer-models list` shows `manufacturer` and `filament_size` columns with
-  each model's manufacturer and filament size names.
+  each model's manufacturer and filament size names, like `printers list`.
 
 ### Changed
 
@@ -66,6 +66,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `printer-models list` takes one `--manufacturer=ID|NAME` filter instead of
   `--manufacturer-id` and its `--manufacture-id` alias. A name is resolved to
   its id through the manufacturers catalog.
+- `printer-models list --limit` above 100 needs the default id sort.
 - Action help names a command's arguments, such as `<id>`, instead of the
   generic `<argument>`.
 - `--client-id` is an `auth login` flag only: other commands refuse it instead

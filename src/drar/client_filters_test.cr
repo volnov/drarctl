@@ -1,10 +1,63 @@
 require "minitest/autorun"
+require "uri"
 
 require "../drar"
 require "./fake"
 
 # :nodoc:
 class ClientFiltersTest < Minitest::Test
+  # The query parameters of the last call the fake server answered.
+  private def params(server : Drar::Fake::Server) : Hash(String, String)
+    URI::Params.parse(server.calls.last.query || "").to_h
+  end
+
+  def test_printer_models_reads_one_page_with_the_default_limit
+    Drar::Fake::Server.run do |server|
+      page = server.client.printer_models
+
+      assert_equal 1, page.page
+      assert_equal 1, page.total_count
+      assert_equal 10, page.records.first["id"].as_i
+      assert_equal Drar::Client::PRINTER_MODELS_PATH, server.calls.last.path
+      assert_equal({"limit" => "30"}, params(server))
+    end
+  end
+
+  def test_printer_models_sends_since_only_when_nonzero
+    Drar::Fake::Server.run do |server|
+      server.client.printer_models(since: 10_i64)
+
+      assert_equal({"limit" => "30", "since" => "10"}, params(server))
+
+      server.calls.clear
+      server.client.printer_models(since: 0_i64)
+
+      assert_equal({"limit" => "30"}, params(server))
+    end
+  end
+
+  def test_printer_models_sends_the_page_size
+    Drar::Fake::Server.run do |server|
+      server.client.printer_models(limit: 2)
+
+      assert_equal "2", params(server)["limit"]?
+    end
+  end
+
+  def test_printer_models_sends_every_filter
+    Drar::Fake::Server.run do |server|
+      server.client.printer_models(
+        filters: {"manufacturer" => "1", "q" => "MK4", "sort" => "-name"},
+      )
+
+      sent = params(server)
+      assert_equal "30", sent["limit"]?
+      assert_equal "1", sent["manufacturer"]?
+      assert_equal "MK4", sent["q"]?
+      assert_equal "-name", sent["sort"]?
+    end
+  end
+
   def test_requests_sends_filters_after_the_page
     Drar::Fake::Server.run do |server|
       server.client.requests(page: 1, per_page: 5, filters: {"type" => "print"})
