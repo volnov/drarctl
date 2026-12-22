@@ -152,15 +152,45 @@ module Drar
     # The stderr text for *ex*: field validation errors name the action and
     # list one bullet per field; other errors show the API's message.
     private def format_error(ex : Drar::Error, args : Array(String), env : Hash(String, String)) : String
+      words = Options.positional(args, env)
+      action = words.size >= 2 ? "#{words[0]} #{words[1]}" : nil
+      format_error ex, action, nil, nil, false
+    end
+
+    # The stderr text for a command that already knows its parsed flags.
+    private def format_error(ex : Drar::Error, command : Command, options : Options) : String
+      action = "#{command.resource} #{command.action}"
+      format_error ex, action, command, options.flags, options.verbose?
+    end
+
+    private def format_error(
+      ex : Drar::Error,
+      action : String?,
+      command : Command?,
+      flags : Flags?,
+      verbose : Bool,
+    ) : String
       fields = ex.field_errors
       return "drarctl: #{ex.message}" if fields.empty?
 
-      words = Options.positional(args, env)
-      action = words.size >= 2 ? "#{words[0]} #{words[1]}" : nil
       headline = action ? "#{action}: the server rejected these values" : "the server rejected these values"
       lines = ["drarctl: #{headline}"]
-      fields.each { |field, message| lines << "* #{field}: #{message}" }
+      fields.each { |field, message| lines << "* #{field_label(field, command, flags, verbose)}: #{message}" }
       lines.join("\n")
+    end
+
+    # The flag a server field error names, with the value the run passed and
+    # the API field when the flag does not already spell it.
+    private def field_label(field : String, command : Command?, flags : Flags?, verbose : Bool) : String
+      flag = command.try(&.field_flag(field))
+      flag = nil if flag && flags && !flags.declared?(flag)
+      return field unless flag
+
+      label = "--#{flag}"
+      value = flags.try(&.passed_value(flag))
+      label += "=#{value}" if value && !value.empty?
+      label += " (#{field})" if verbose || flag != field.tr("_", "-")
+      label
     end
 
     # Resource and action are the first two words that are not flags.
@@ -210,7 +240,7 @@ module Drar
 
       check_arguments command, options.arguments
 
-      execute command, options, output
+      execute command, options, output, error
     end
 
     # Handles the words that stand on their own — `--version`, no word at all,
@@ -267,10 +297,15 @@ module Drar
       end
     end
 
-    private def execute(command : Command, options : Options, output : IO) : Int32
+    private def execute(command : Command, options : Options, output : IO, error : IO) : Int32
       command.run options, output
     rescue ex : Drar::UnauthorizedError
       raise RefusedCredentialError.new(refused_message(options.api_url), cause: ex)
+    rescue ex : Drar::MissingCredentialError
+      raise ex
+    rescue ex : Drar::Error
+      error.puts format_error(ex, command, options)
+      EXIT_FAILURE
     end
 
     private def version(output : IO) : Nil

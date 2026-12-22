@@ -91,13 +91,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `invalid_scope`.
 - `auth login` makes a scheme-less verification URI clickable by treating it as
   HTTPS.
-- Validation errors print an action headline and one `* field: message`
-  bullet per field on stderr, for example
-  `drarctl: printers create: the server rejected these values` followed by
-  `* name: Це поле не може бути порожнім.`. They exit `1`, and `--verbose`
-  also traces the raw response body. An entry with the `null` or `invalid`
-  code and no message falls back to `is missing` or `is not valid`; a body
-  without usable fields falls back to a short status message.
+- Validation errors print an action headline and one bullet per field on
+  stderr, for example `drarctl: printers create: the server rejected these values`
+  followed by `* --x-size=235: Це поле не може бути порожнім.`. A bullet names
+  the CLI flag that set the field and the value the run passed; the API field
+  name follows in parentheses when the flag is not simply the field name with
+  dashes, and `--verbose` shows it for every field. They exit `1`, and
+  `--verbose` also traces the raw
+  response body. An entry with the `null` or `invalid` code and no message falls
+  back to `is missing` or `is not valid`; a body without usable fields falls
+  back to a short status message.
 - Error messages no longer show the HTTP status: the API's explanation is
   shown alone, or a short generic message when the body has none.
 - A long-lived `drarctl>` shell now picks up session file changes made by

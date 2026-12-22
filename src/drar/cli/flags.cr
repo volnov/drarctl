@@ -81,6 +81,17 @@ module Drar
         !self[name].presence.nil?
       end
 
+      # Whether *name* was declared by this run's command.
+      def declared?(name : String) : Bool
+        @declared.includes?(name)
+      end
+
+      # What *name* was passed on the command line, or `nil` when it was not
+      # passed or only came from its environment variable.
+      def passed_value(name : String) : String?
+        @values[name]?
+      end
+
       # *name* split on its commas, the blank entries dropped.
       def list(name : String) : Array(String)
         value = self[name]

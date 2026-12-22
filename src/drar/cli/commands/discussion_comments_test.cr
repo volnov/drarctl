@@ -1,5 +1,7 @@
+require "http/server"
 require "json"
 require "minitest/autorun"
+require "socket"
 require "uri"
 
 require "../../cli"
@@ -31,6 +33,24 @@ class CLICommandsDiscussionCommentsTest < Minitest::Test
   # The query parameters of the last call the fake server answered.
   private def last_params(server : Drar::Fake::Server) : URI::Params
     URI::Params.parse(server.calls.last.query || "")
+  end
+
+  # An in-process server answering every request with *body* and *status*, for
+  # response shapes the fake discussion endpoint cannot produce.
+  private def with_json_stub(body : String, status : HTTP::Status = HTTP::Status::OK, &)
+    server = HTTP::Server.new do |context|
+      context.response.status = status
+      context.response.content_type = "application/json"
+      context.response.print body
+    end
+    address = server.bind_tcp("127.0.0.1", 0)
+    spawn { server.listen unless server.closed? }
+
+    begin
+      yield "http://#{address.address}:#{address.port}"
+    ensure
+      server.close
+    end
   end
 
   def test_list_writes_one_aligned_row_per_comment
@@ -261,6 +281,33 @@ class CLICommandsDiscussionCommentsTest < Minitest::Test
       ["parent_comment_id", "rating", "pros", "cons", "public"].each do |field|
         refute body.as_h.has_key?(field)
       end
+    end
+  end
+
+  def test_create_maps_snake_case_api_fields_to_kebab_case_flags
+    body = <<-JSON
+      {"success":false,"error":{"fields":{"commentable_type":["is missing"],"parent_comment_id":["is missing"],"content":["is missing"]}}}
+      JSON
+    args = [
+      "discussion-comments", "create",
+      "--commentable-type=DiscussionThread",
+      "--commentable-id=301",
+      "--content=Same here.",
+      "--parent-comment-id=500",
+    ]
+    with_json_stub(body, HTTP::Status::UNPROCESSABLE_ENTITY) do |url|
+      env = {"DRAR_API_URL" => url, "DRAR_ACCESS_TOKEN" => "some-token"}
+      code, output, error = run_cli(args, env)
+
+      assert_equal 1, code
+      assert_empty output
+      assert_equal(
+        "drarctl: discussion-comments create: the server rejected these values\n" \
+        "* --commentable-type=DiscussionThread: is missing\n" \
+        "* --parent-comment-id=500: is missing\n" \
+        "* --content=Same here.: is missing\n",
+        error,
+      )
     end
   end
 

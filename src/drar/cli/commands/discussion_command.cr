@@ -19,6 +19,12 @@ module Drar
         id_argument(options)
       end
 
+      # Discussion payload keys are their flags with underscores turned into
+      # dashes. The formatter drops the ones the command did not declare.
+      def field_flag(field : String) : String?
+        field.tr("_", "-")
+      end
+
       # The value *name* was passed as, refusing an empty one.
       def value(options : Options, name : String) : String
         text = options.flags[name].to_s

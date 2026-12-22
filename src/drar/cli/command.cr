@@ -45,6 +45,12 @@ module Drar
       def setup(parser : OptionParser, flags : Flags) : Nil
       end
 
+      # The CLI flag that sets the API field *field*, or `nil` when no flag
+      # does. It maps a server validation error back to what the user typed.
+      def field_flag(field : String) : String?
+        nil
+      end
+
       # The positive integer id named by the command's first argument, as a
       # plain decimal.
       #

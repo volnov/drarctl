@@ -1382,8 +1382,8 @@ class CLICommandsPrintersTest < Minitest::Test
       assert_empty output
       assert_equal(
         "drarctl: printers create: the server rejected these values\n" \
-        "* name: is too long (maximum is 255 characters)\n" \
-        "* custom_name: is too long (maximum is 255 characters)\n",
+        "* --name=#{long_name}: is too long (maximum is 255 characters)\n" \
+        "* --name=#{long_name} (custom_name): is too long (maximum is 255 characters)\n",
         error,
       )
       refute_includes error, %({"success":false})
@@ -1421,8 +1421,8 @@ class CLICommandsPrintersTest < Minitest::Test
       assert_empty output
       assert_equal(
         "drarctl: printers create: the server rejected these values\n" \
-        "* name: is too long (maximum is 255 characters)\n" \
-        "* custom_name: is too long (maximum is 255 characters)\n",
+        "* --name=#{long_custom_name}: is too long (maximum is 255 characters)\n" \
+        "* --name=#{long_custom_name} (custom_name): is too long (maximum is 255 characters)\n",
         error,
       )
       assert_equal 2, server.calls.size
@@ -1446,8 +1446,8 @@ class CLICommandsPrintersTest < Minitest::Test
       assert_includes(
         error,
         "drarctl: printers create: the server rejected these values\n" \
-        "* name: is too long (maximum is 255 characters)\n" \
-        "* custom_name: is too long (maximum is 255 characters)\n",
+        "* --name=#{long_name} (name): is too long (maximum is 255 characters)\n" \
+        "* --name=#{long_name} (custom_name): is too long (maximum is 255 characters)\n",
       )
       assert_includes(
         error,
@@ -1477,9 +1477,96 @@ class CLICommandsPrintersTest < Minitest::Test
       assert_empty output
       assert_equal(
         "drarctl: printers update: the server rejected these values\n" \
-        "* custom_name: is too long (maximum is 255 characters)\n",
+        "* --custom-name=#{long_custom_name}: is too long (maximum is 255 characters)\n",
         error,
       )
+    end
+  end
+
+  def test_create_maps_api_fields_to_the_flags_and_shows_the_values_that_were_passed
+    body = <<-JSON
+      {"success":false,"error":{"fields":{"x_size":[{"code":"invalid","message":"is not a number"}],"printer_manufacturer_id":["is missing"],"name":["is missing"],"custom_name":["is missing"],"printer_type":["is missing"],"printer_model_id":["is missing"]}}}
+      JSON
+    args = [
+      "printers", "create",
+      "--name=Workshop",
+      "--x-size=100", "--x-size=250",
+      "--y-size=210", "--z-size=220",
+      "--type=FDM", "--manufacturer=3",
+    ]
+    with_json_stub(body, HTTP::Status::UNPROCESSABLE_ENTITY) do |url|
+      env = {"DRAR_API_URL" => url, "DRAR_ACCESS_TOKEN" => "some-token"}
+      code, output, error = run_cli(args, env)
+
+      assert_equal 1, code
+      assert_empty output
+      assert_equal(
+        "drarctl: printers create: the server rejected these values\n" \
+        "* --x-size=250: is not a number\n" \
+        "* --manufacturer=3 (printer_manufacturer_id): is missing\n" \
+        "* --name=Workshop: is missing\n" \
+        "* --name=Workshop (custom_name): is missing\n" \
+        "* --type=FDM (printer_type): is missing\n" \
+        "* --model (printer_model_id): is missing\n",
+        error,
+      )
+    end
+  end
+
+  def test_update_maps_api_fields_to_update_flags_not_create_flags
+    body = <<-JSON
+      {"success":false,"error":{"fields":{"custom_name":["is missing"],"printer_type":["is missing"],"printer_manufacturer_id":["is missing"],"x_size":["is missing"]}}}
+      JSON
+    args = [
+      "printers", "update", "7",
+      "--custom-name=Shop",
+      "--printer-type=FDM",
+      "--printer-manufacturer-id=3",
+    ]
+    with_json_stub(body, HTTP::Status::UNPROCESSABLE_ENTITY) do |url|
+      env = {"DRAR_API_URL" => url, "DRAR_ACCESS_TOKEN" => "some-token"}
+      code, output, error = run_cli(args, env)
+
+      assert_equal 1, code
+      assert_empty output
+      assert_equal(
+        "drarctl: printers update: the server rejected these values\n" \
+        "* --custom-name=Shop: is missing\n" \
+        "* --printer-type=FDM: is missing\n" \
+        "* --printer-manufacturer-id=3: is missing\n" \
+        "* --x-size: is missing\n",
+        error,
+      )
+    end
+  end
+
+  def test_an_api_field_without_a_flag_mapping_keeps_its_raw_name
+    body = %({"success":false,"error":{"fields":{"x_size":["is not a number"],"mystery_field":["is missing"]}}})
+    with_json_stub(body, HTTP::Status::UNPROCESSABLE_ENTITY) do |url|
+      env = {"DRAR_API_URL" => url, "DRAR_ACCESS_TOKEN" => "some-token"}
+      code, output, error = run_cli(["printers", "update", "7", "--x-size=250"], env)
+
+      assert_equal 1, code
+      assert_empty output
+      assert_equal(
+        "drarctl: printers update: the server rejected these values\n" \
+        "* --x-size=250: is not a number\n" \
+        "* mystery_field: is missing\n",
+        error,
+      )
+    end
+  end
+
+  def test_verbose_shows_the_api_field_even_when_the_flag_name_matches
+    body = %({"success":false,"error":{"fields":{"x_size":["is not a number"]}}})
+    with_json_stub(body, HTTP::Status::UNPROCESSABLE_ENTITY) do |url|
+      env = {"DRAR_API_URL" => url, "DRAR_ACCESS_TOKEN" => "some-token"}
+      code, output, error = run_cli(["printers", "update", "7", "--x-size=250", "--verbose"], env)
+
+      assert_equal 1, code
+      assert_empty output
+      assert_includes error, "* --x-size=250 (x_size): is not a number\n"
+      refute_includes error, "(x_size) (x_size)"
     end
   end
 

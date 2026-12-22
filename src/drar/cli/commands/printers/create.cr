@@ -30,6 +30,10 @@ module Drar
         {"image_url", "image-url"},
       ]
 
+      # The flag that sets each API field. `name` is filled by `--name`, or by
+      # a model when one is given; the label names the flag that can override it.
+      FIELD_FLAGS = FIELDS.to_h.merge({"name" => "name"})
+
       # The fields every create must send when no model is given, and the flag
       # that sets each. A model fills them in.
       REQUIRED = [
@@ -59,6 +63,11 @@ module Drar
         flags.on parser, "--model=ID|NAME", "Printer model id or name; fills the other fields"
         flags.on parser, "--filament-size=ID|NAME", "Filament size id or case-insensitive name; a number is an id (overrides the model)"
         flags.on parser, "--image-url=URL", "Printer image URL (overrides the model)"
+      end
+
+      # Maps a server field error back to the flag that sets it.
+      def field_flag(field : String) : String?
+        FIELD_FLAGS[field]?
       end
 
       def run(options : Options, output : IO) : Int32

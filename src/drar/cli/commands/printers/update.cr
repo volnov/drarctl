@@ -35,6 +35,14 @@ module Drar
         {"image_url", "image-url"},
       ]
 
+      # The flag that sets each API field, including the separate status call.
+      FIELD_FLAGS = FIELDS.to_h.merge({"status" => "status"})
+
+      # Maps a server field error back to the flag that sets it.
+      def field_flag(field : String) : String?
+        FIELD_FLAGS[field]?
+      end
+
       def setup(parser : OptionParser, flags : Flags) : Nil
         flags.on parser, "--name=NAME", "Printer name"
         flags.on parser, "--custom-name=NAME", "Custom printer name"

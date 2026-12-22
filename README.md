@@ -217,13 +217,15 @@ flag at once. An
 unknown or ambiguous model name stops with a usage error. Sizes and ids must
 be positive integers and no flag takes an empty value. A bad value stops with
 a usage error (exit `2`) before the create request is sent. The API's `422` validation
-errors are printed on stderr with an action headline and one `* field: message`
-bullet per field, for example:
+errors are printed on stderr with an action headline and one bullet per field.
+Each bullet names the flag that set the field and, when it was passed, its value;
+the API field name follows in parentheses when the flag is not simply the field
+name with dashes, and `--verbose` shows it for every field, for example:
 
 ```text
 drarctl: printers create: the server rejected these values
-* name: Це поле не може бути порожнім.
-* x_size: Це поле не може бути порожнім.
+* --manufacturer=9 (printer_manufacturer_id): Це поле не може бути порожнім.
+* --x-size=235: Це поле не може бути порожнім.
 ```
 
 They exit `1`; `--verbose` also traces the raw response body.
