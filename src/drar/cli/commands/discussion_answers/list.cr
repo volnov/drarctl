@@ -40,7 +40,7 @@ module Drar
         setup_pagination parser, flags
         setup_output parser, flags
         flags.on parser, "--discussion-thread-id=ID", "Discussion thread id (required)"
-        flags.on parser, "--sort=SORT", "Sort order (field, optionally asc or desc)"
+        flags.on parser, "--sort=SORT", "Sort order: FIELD or -FIELD, comma separated"
       end
 
       def records_for(options : Options) : Array(Record)

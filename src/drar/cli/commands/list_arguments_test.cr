@@ -39,6 +39,8 @@ class CLICommandsListArgumentsTest < Minitest::Test
     {"--scope=veteran", "scope", "veteran"},
     {"--scope=special", "scope", "special"},
     {"--sort=created_at", "sort", "created_at"},
+    {"--sort=-created_at", "sort", "-created_at"},
+    {"--sort=created_at,-id", "sort", "created_at,-id"},
     {"--difficulty=1,2", "difficulty", "1,2"},
     {"--category=3", "category", "3"},
     {"--filament-type=1,2", "filament_type", "1,2"},
@@ -203,6 +205,36 @@ class CLICommandsListArgumentsTest < Minitest::Test
     end
   end
 
+  def test_requests_refuses_values_that_are_not_marten_syntax
+    [
+      "name desc",
+      "name asc",
+      "-name desc",
+      "-name asc",
+      "name sideways",
+      "name id",
+      "- name",
+      "--name",
+      "name,",
+      ",name",
+      "name,,id",
+      "-",
+    ].each do |value|
+      with_server do |server|
+        code, output, error = run_cli(["requests", "list", "--sort=#{value}"], api_env(server))
+
+        assert_equal 2, code, value
+        assert_empty output, value
+        assert_equal(
+          "drarctl: --sort must be FIELD or -FIELD, comma separated, not #{value.inspect}\n",
+          error,
+          value,
+        )
+        assert_empty server.calls, value
+      end
+    end
+  end
+
   def test_requests_boolean_filters_take_a_bare_or_explicit_value
     REQUEST_BOOLEANS.each do |name|
       parameter = name.tr("-", "_")
@@ -295,6 +327,8 @@ class CLICommandsListArgumentsTest < Minitest::Test
       {"--query=Tourniquet", "query", "Tourniquet"},
       {"--search=Tourniquet", "query", "Tourniquet"},
       {"--sort=created_at", "sort", "created_at"},
+      {"--sort=-created_at", "sort", "-created_at"},
+      {"--sort=created_at,-id", "sort", "created_at,-id"},
       {"--request-id=10", "request_id", "10"},
       {"--product-code=ABC-123", "product_code", "ABC-123"},
       {"--request-type=print", "request_type", "print"},
@@ -413,6 +447,8 @@ class CLICommandsListArgumentsTest < Minitest::Test
       {"--query=Tourniquet", "query", "Tourniquet"},
       {"--search=Tourniquet", "query", "Tourniquet"},
       {"--sort=created_at", "sort", "created_at"},
+      {"--sort=-created_at", "sort", "-created_at"},
+      {"--sort=created_at,-id", "sort", "created_at,-id"},
       {"--day-start=2025-05-01", "day_start", "2025-05-01"},
     ].each do |flag, name, value|
       assert_query(["fulfillment-reports", "list", flag], defaults({name => value}))
@@ -510,7 +546,7 @@ class CLICommandsListArgumentsTest < Minitest::Test
       assert_equal 0, code
       assert_empty error
       assert_help output, "--query=TEXT", "Search query"
-      assert_help output, "--sort=SORT", "Sort order (field, optionally asc or desc)"
+      assert_help output, "--sort=SORT", "Sort order: FIELD or -FIELD, comma separated"
       assert_includes output, "--search=TEXT"
       assert_includes output, "-S"
     end

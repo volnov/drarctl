@@ -11,7 +11,7 @@ module Drar
       def examples : Array(String)
         [
           "drarctl printers list",
-          "drarctl printers list --sort=\"name desc\" --limit=10",
+          "drarctl printers list --sort=-name --limit=10",
           "drarctl printers list --web",
         ]
       end

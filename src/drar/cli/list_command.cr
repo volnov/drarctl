@@ -20,6 +20,9 @@ module Drar
       # The first page a list reads.
       DEFAULT_PAGE = 1
 
+      # A sort key names a column: letters, digits, underscore or dot.
+      SORT_FIELD = /\A[A-Za-z0-9_.]+\z/
+
       # What the API calls each request type.
       REQUEST_TYPES = %w[print soldering]
 
@@ -98,7 +101,7 @@ module Drar
       def setup_search(parser : OptionParser, flags : Flags) : Nil
         flags.on parser, "--query=TEXT", "Search query"
         flags.on parser, "-S TEXT", "--search=TEXT", "Alias for --query", name: "search"
-        flags.on parser, "--sort=SORT", "Sort order (field, optionally asc or desc)"
+        flags.on parser, "--sort=SORT", "Sort order: FIELD or -FIELD, comma separated"
       end
 
       # The fields `--sort` accepts, or `nil` when any field is allowed.
@@ -201,9 +204,13 @@ module Drar
         aliased(options, "query", "search")
       end
 
-      # The sort order `--sort` names.
+      # The validated `--sort` value in Marten format: `field` or `-field`,
+      # comma separated.
       def sort_order(options : Options) : String?
-        text(options, "sort")
+        value = text(options, "sort")
+        return unless value
+
+        sort_keys(value).map { |field, descending| descending ? "-#{field}" : field }.join(',')
       end
 
       # Whether this list takes the shared `--query`/`--search` flags.
@@ -217,12 +224,15 @@ module Drar
         sort = sort_order(options)
         return unless sort
 
-        field, _descending = sort_field(sort)
         fields = sortable_fields
         return unless fields
-        return if fields.includes?(field)
 
-        raise UsageError.new("--sort has no field #{field.inspect}: pick one of #{fields.join(", ")}")
+        sort.split(',').each do |key|
+          field = key.starts_with?('-') ? key[1..] : key
+          next if fields.includes?(field)
+
+          raise UsageError.new("--sort has no field #{field.inspect}: pick one of #{fields.join(", ")}")
+        end
       end
 
       # Adds the search and sort the flags name to *filters*.
@@ -231,19 +241,22 @@ module Drar
         add filters, "sort", sort_order(options)
       end
 
-      # The sort in the API's Marten format: `field` or `-field` for descending.
+      # The sort in the API's Marten format: `field` or `-field` for descending,
+      # comma separated for several keys.
       def marten_sort(options : Options) : String?
         sort = sort_order(options)
         return unless sort
 
-        field, descending = sort_field(sort)
-        field = sort_field_name(field)
-        descending ? "-#{field}" : field
+        sort.split(',').map do |key|
+          descending = key.starts_with?('-')
+          field = sort_field_name(descending ? key[1..] : key)
+          descending ? "-#{field}" : field
+        end.join(',')
       end
 
       # Narrows *records* to the ones matching `--query`, then orders them by
-      # `--sort` when the list sorts locally: a field name, optionally followed
-      # by `asc`/`desc` or prefixed with `-` for descending. Ties keep their
+      # `--sort` when the list sorts locally: `field` or `-field`, comma
+      # separated, with the leftmost key the most significant. Ties keep their
       # original order in both directions.
       def narrow(records : Array(Record), options : Options) : Array(Record)
         if query = search_query(options)
@@ -258,15 +271,19 @@ module Drar
         return records unless sorts_locally?
         return records if records.empty?
 
-        field, descending = sort_field(sort)
-        keyed = records.map_with_index { |record, index| {sort_key(record[field]?.to_s), index, record} }
-        keyed.sort! do |left, right|
-          order = (left[0] <=> right[0]) || 0
-          order = -order if descending
-          order = (left[1] <=> right[1]) || 0 if order == 0
-          order
+        sort.split(',').reverse_each do |key|
+          descending = key.starts_with?('-')
+          field = descending ? key[1..] : key
+          keyed = records.map_with_index { |record, index| {sort_key(record[field]?.to_s), index, record} }
+          keyed.sort! do |left, right|
+            order = (left[0] <=> right[0]) || 0
+            order = -order if descending
+            order = (left[1] <=> right[1]) || 0 if order == 0
+            order
+          end
+          records = keyed.map { |entry| entry[2] }
         end
-        keyed.map { |entry| entry[2] }
+        records
       end
 
       # Narrows *records* to those whose *field* matches *flag*
@@ -299,20 +316,18 @@ module Drar
         end
       end
 
-      # The field and direction `--sort` names: `name`, `name desc`, `name asc`
-      # or `-name`. An explicit direction wins over the leading `-`.
-      private def sort_field(value : String) : {String, Bool}
-        value = value.strip
-        negative = value.starts_with?('-')
-        value = value.lchop('-').strip if negative
+      # The field and direction of every `--sort` key: `field` or `-field`,
+      # comma separated. Anything else is a usage error.
+      private def sort_keys(value : String) : Array({String, Bool})
+        value.split(',', remove_empty: false).map do |key|
+          descending = key.starts_with?('-')
+          field = descending ? key[1..] : key
+          unless field.matches?(SORT_FIELD)
+            raise UsageError.new("--sort must be FIELD or -FIELD, comma separated, not #{value.inspect}")
+          end
 
-        field, _, direction = value.partition(' ')
-        direction = direction.strip.downcase
-        unless direction.empty? || direction == "asc" || direction == "desc"
-          raise UsageError.new("--sort direction must be asc or desc, not #{direction.inspect}")
+          {field, descending}
         end
-
-        {field, direction.empty? ? negative : direction == "desc"}
       end
 
       # The positive number *name* was passed as, or `nil`.

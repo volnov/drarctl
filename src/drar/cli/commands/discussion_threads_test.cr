@@ -182,19 +182,21 @@ class CLICommandsDiscussionThreadsTest < Minitest::Test
   end
 
   def test_list_sends_the_filters_and_sort_as_query_parameters
-    with_server do |server|
-      code, _output, error = run_cli(
-        ["discussion-threads", "list", "--discussable-type=Printer", "--discussable-id=7", "--sort=created_at desc"],
-        api_env(server),
-      )
+    {"--sort=-created_at" => "-created_at", "--sort=created_at,-id" => "created_at,-id"}.each do |flag, expected|
+      with_server do |server|
+        code, _output, error = run_cli(
+          ["discussion-threads", "list", "--discussable-type=Printer", "--discussable-id=7", flag],
+          api_env(server),
+        )
 
-      assert_equal 0, code
-      assert_empty error
-      assert_equal Drar::Client::DISCUSSION_THREADS_PATH, server.calls.last.path
-      params = last_params(server)
-      assert_equal "Printer", params["discussable_type"]
-      assert_equal "7", params["discussable_id"]
-      assert_equal "created_at desc", params["sort"]
+        assert_equal 0, code, flag
+        assert_empty error, flag
+        assert_equal Drar::Client::DISCUSSION_THREADS_PATH, server.calls.last.path
+        params = last_params(server)
+        assert_equal "Printer", params["discussable_type"]
+        assert_equal "7", params["discussable_id"]
+        assert_equal expected, params["sort"], flag
+      end
     end
   end
 
@@ -423,7 +425,7 @@ class CLICommandsDiscussionThreadsTest < Minitest::Test
       page = server.client.discussion_threads(
         page: 1,
         per_page: 1,
-        filters: {"discussable_type" => "Product", "discussable_id" => "1", "sort" => "created_at desc"},
+        filters: {"discussable_type" => "Product", "discussable_id" => "1", "sort" => "-created_at"},
       )
 
       assert_equal 1, page.page
@@ -437,7 +439,7 @@ class CLICommandsDiscussionThreadsTest < Minitest::Test
       assert_equal "1", params["per_page"]
       assert_equal "Product", params["discussable_type"]
       assert_equal "1", params["discussable_id"]
-      assert_equal "created_at desc", params["sort"]
+      assert_equal "-created_at", params["sort"]
     end
   end
 

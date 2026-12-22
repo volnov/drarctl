@@ -46,7 +46,7 @@ module Drar
         setup_output parser, flags
         flags.on parser, "--commentable-type=TYPE", "What the comment belongs to: #{COMMENTABLE_TYPES.join(", ")} (required)"
         flags.on parser, "--commentable-id=ID|CODE", "Commentable id or product code (required)"
-        flags.on parser, "--sort=SORT", "Sort order (field, optionally asc or desc)"
+        flags.on parser, "--sort=SORT", "Sort order: FIELD or -FIELD, comma separated"
       end
 
       def records_for(options : Options) : Array(Record)

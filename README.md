@@ -185,8 +185,9 @@ records locally. `printer-models` reads the global catalog and forwards
 the printer type id (`FDM` is 0, `SLA` is 1); its `q` matches model and
 manufacturer names, and `--manufacturer` sends a numeric id (a name is resolved
 through the manufacturers catalog). `--sort`
-takes a column name, optionally followed by
-`asc`/`desc`, or prefixed with `-` for descending. `printers list` sorts on the
+takes a Marten sort: a column name, or `-` before it for descending, with
+several keys comma separated (for example `name` or `-created_at,name`).
+`printers list` sorts on the
 API with the keys `id`, `name`, `model`, `manufacturer`, `type` and `status`;
 its filters read every page before applying `--limit`.
 Values the API constrains are checked first: `requests list --type` and `--request-type` take `print` or `soldering`,

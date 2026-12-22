@@ -277,6 +277,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `printers list --sort` is sent to `GET /api/user_printers` in Marten format
   (`field` or `-field`), mapped from `id`, `name`, `model`, `manufacturer`,
   `type` and `status`. `size` is no longer accepted.
+- Every list `--sort` takes Marten syntax only: `field` or `-field`, comma
+  separated for several keys. `field asc`/`field desc` are refused with a usage
+  error, and the value is forwarded unchanged (after the printer mapping).
 - The `printers` resource help now says it adds, edits, changes the status of
   and deletes printers instead of only listing them, and the printer commands
   document their actions with examples.

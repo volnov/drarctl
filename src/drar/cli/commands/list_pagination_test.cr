@@ -757,8 +757,8 @@ class CLICommandsListPaginationTest < Minitest::Test
       add_printer(server, 3, "Bravo")
 
       {
-        "--sort=name"      => {"Alpha", "name"},
-        "--sort=name desc" => {"Charlie", "-name"},
+        "--sort=name"  => {"Alpha", "name"},
+        "--sort=-name" => {"Charlie", "-name"},
       }.each do |sort, expected|
         expected_name, sent = expected
         server.calls.clear
@@ -791,7 +791,7 @@ class CLICommandsListPaginationTest < Minitest::Test
       server.printer_model_records << JSON.parse(%({"id": 2, "name": "Alpha", "printer_type": "FDM"}))
       server.printer_model_records << JSON.parse(%({"id": 3, "name": "Bravo", "printer_type": "FDM"}))
 
-      {"--sort=name" => {"Alpha", "name"}, "--sort=name desc" => {"Charlie", "-name"}}.each do |sort, expected|
+      {"--sort=name" => {"Alpha", "name"}, "--sort=-name" => {"Charlie", "-name"}}.each do |sort, expected|
         expected_name, sent = expected
         server.calls.clear
         code, output, error = run_cli(["printer-models", "list", sort, "--limit=1"], api_env(server))
@@ -939,7 +939,7 @@ class CLICommandsListPaginationTest < Minitest::Test
   end
 
   def test_printer_models_rejects_a_non_id_sort_with_a_limit_above_the_page_cap
-    ["--sort=name", "--sort=id desc"].each do |sort|
+    ["--sort=name", "--sort=-id", "--sort=id,name"].each do |sort|
       with_server do |server|
         code, output, error = run_cli(
           ["printer-models", "list", "--limit=120", sort],
@@ -1061,7 +1061,7 @@ class CLICommandsListPaginationTest < Minitest::Test
       server.printer_manufacturer_records << JSON.parse(%({"id": 2, "name": "Alpha"}))
       server.printer_manufacturer_records << JSON.parse(%({"id": 3, "name": "Bravo"}))
 
-      {"--sort=name" => "Alpha", "--sort=name desc" => "Charlie"}.each do |sort, expected_name|
+      {"--sort=name" => "Alpha", "--sort=-name" => "Charlie"}.each do |sort, expected_name|
         code, output, error = run_cli(["printer-manufacturers", "list", sort, "--limit=1"], api_env(server))
 
         assert_equal 0, code

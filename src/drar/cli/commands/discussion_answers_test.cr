@@ -128,18 +128,20 @@ class CLICommandsDiscussionAnswersTest < Minitest::Test
   end
 
   def test_list_sends_the_filter_and_sort_as_query_parameters
-    with_server do |server|
-      code, _output, error = run_cli(
-        ["discussion-answers", "list", "--discussion-thread-id=301", "--sort=created_at desc"],
-        api_env(server),
-      )
+    {"--sort=-created_at" => "-created_at", "--sort=created_at,-id" => "created_at,-id"}.each do |flag, expected|
+      with_server do |server|
+        code, _output, error = run_cli(
+          ["discussion-answers", "list", "--discussion-thread-id=301", flag],
+          api_env(server),
+        )
 
-      assert_equal 0, code
-      assert_empty error
-      assert_equal Drar::Client::DISCUSSION_ANSWERS_PATH, server.calls.last.path
-      params = last_params(server)
-      assert_equal "301", params["discussion_thread_id"]
-      assert_equal "created_at desc", params["sort"]
+        assert_equal 0, code, flag
+        assert_empty error, flag
+        assert_equal Drar::Client::DISCUSSION_ANSWERS_PATH, server.calls.last.path
+        params = last_params(server)
+        assert_equal "301", params["discussion_thread_id"]
+        assert_equal expected, params["sort"], flag
+      end
     end
   end
 
@@ -327,7 +329,7 @@ class CLICommandsDiscussionAnswersTest < Minitest::Test
       page = server.client.discussion_answers(
         page: 2,
         per_page: 1,
-        filters: {"discussion_thread_id" => "301", "sort" => "created_at desc"},
+        filters: {"discussion_thread_id" => "301", "sort" => "-created_at"},
       )
 
       assert_equal 2, page.page
@@ -339,7 +341,7 @@ class CLICommandsDiscussionAnswersTest < Minitest::Test
       assert_equal "2", params["page"]
       assert_equal "1", params["per_page"]
       assert_equal "301", params["discussion_thread_id"]
-      assert_equal "created_at desc", params["sort"]
+      assert_equal "-created_at", params["sort"]
     end
   end
 

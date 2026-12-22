@@ -181,6 +181,15 @@ class CLICommandsPrintersTest < Minitest::Test
     assert_includes output, "--web"
   end
 
+  def test_list_help_shows_the_marten_sort_example
+    code, output, error = run_cli(["printers", "list", "--help"], no_env)
+
+    assert_equal 0, code
+    assert_empty error
+    assert_includes output, "drarctl printers list --sort=-name --limit=10"
+    refute_includes output, "--sort=\"name desc\""
+  end
+
   def test_list_web_prints_the_printers_url_without_calling_the_api
     with_server do |server|
       code, output, error = run_cli(["printers", "list", "--web"], api_env(server))
@@ -3032,22 +3041,30 @@ class CLICommandsPrintersTest < Minitest::Test
     end
   end
 
-  def test_sort_forwards_the_marten_field_and_direction
+  def test_sort_forwards_the_marten_value
     {
-      "--sort=name"       => "name",
-      "--sort=name asc"   => "name",
-      "--sort=name desc"  => "-name",
-      "--sort=-name"      => "-name",
-      "--sort=-name desc" => "-name",
-      "--sort=-name asc"  => "name",
+      "--sort=name"     => "name",
+      "--sort=-name"    => "-name",
+      "--sort=name,-id" => "name,-id",
     }.each do |flag, expected|
       with_server do |server|
         code, _output, error = run_cli(["printers", "list", flag], api_env(server))
 
         assert_equal 0, code, flag
         assert_empty error, flag
-        assert_equal "page=1&per_page=30&sort=#{expected}", queries(server).last, flag
+        assert_equal expected, last_params(server)["sort"]?, flag
       end
+    end
+  end
+
+  def test_sort_forwards_multiple_keys_as_one_query_parameter
+    with_server do |server|
+      code, _output, error = run_cli(["printers", "list", "--sort=name,-id"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      params = URI::Params.parse(server.calls.last.query || "").to_a
+      assert_equal [{"sort", "name,-id"}], params.select { |name, _| name == "sort" }
     end
   end
 
@@ -3070,12 +3087,28 @@ class CLICommandsPrintersTest < Minitest::Test
     end
   end
 
+  def test_sort_maps_display_keys_and_keeps_the_descending_prefix
+    {
+      "model"        => "printer_model_id",
+      "manufacturer" => "printer_manufacturer_id",
+      "type"         => "printer_type",
+    }.each do |field, column|
+      with_server do |server|
+        code, _output, error = run_cli(["printers", "list", "--sort=-#{field}"], api_env(server))
+
+        assert_equal 0, code, field
+        assert_empty error, field
+        assert_equal "-#{column}", last_params(server)["sort"]?, field
+      end
+    end
+  end
+
   def test_list_shows_the_api_order_without_re_sorting
     with_server do |server|
       add_printer(server, 40, "Zebra")
 
       code, output, error = run_cli(
-        ["printers", "list", "--format=json", "--sort=name desc"],
+        ["printers", "list", "--format=json", "--sort=-name"],
         api_env(server),
       )
 
@@ -3093,7 +3126,7 @@ class CLICommandsPrintersTest < Minitest::Test
       server.printer_records << JSON.parse(%({"id": 51, "name": "Server Last", "custom_name": "Alpha"}))
 
       code, output, error = run_cli(
-        ["printers", "list", "--format=json", "--query=l", "--sort=name desc"],
+        ["printers", "list", "--format=json", "--query=l", "--sort=-name"],
         api_env(server),
       )
 
@@ -3439,6 +3472,7 @@ class CLICommandsPrintersTest < Minitest::Test
       assert_equal 2, code
       assert_empty output
       assert_includes error, %(--sort has no field "nope")
+      assert_empty server.calls
     end
   end
 
@@ -3453,13 +3487,47 @@ class CLICommandsPrintersTest < Minitest::Test
     end
   end
 
-  def test_sort_refuses_an_unknown_direction
-    with_server do |server|
-      code, output, error = run_cli(["printers", "list", "--sort=name sideways"], api_env(server))
+  def test_sort_refuses_an_unknown_field_in_any_comma_separated_key
+    ["nope", "name,nope"].each do |value|
+      with_server do |server|
+        code, output, error = run_cli(["printers", "list", "--sort=#{value}"], api_env(server))
 
-      assert_equal 2, code
-      assert_empty output
-      assert_includes error, %(--sort direction must be asc or desc, not "sideways")
+        assert_equal 2, code, value
+        assert_empty output, value
+        assert_includes error, %(--sort has no field "nope"), value
+        assert_includes error, "pick one of", value
+        assert_empty server.calls, value
+      end
+    end
+  end
+
+  def test_sort_refuses_values_that_are_not_marten_syntax
+    [
+      "name desc",
+      "name asc",
+      "-name desc",
+      "-name asc",
+      "name sideways",
+      "name id",
+      "- name",
+      "--name",
+      "name,",
+      ",name",
+      "name,,id",
+      "-",
+    ].each do |value|
+      with_server do |server|
+        code, output, error = run_cli(["printers", "list", "--sort=#{value}"], api_env(server))
+
+        assert_equal 2, code, value
+        assert_empty output, value
+        assert_equal(
+          "drarctl: --sort must be FIELD or -FIELD, comma separated, not #{value.inspect}\n",
+          error,
+          value,
+        )
+        assert_empty server.calls, value
+      end
     end
   end
 
@@ -3495,13 +3563,58 @@ class CLICommandsPrintersTest < Minitest::Test
       add_manufacturer(server, 51, "Tie A")
       add_manufacturer(server, 52, "Tie A")
 
-      ["--sort=name", "--sort=name desc"].each do |flag|
+      ["--sort=name", "--sort=-name"].each do |flag|
         code, output, error = run_cli(["printer-manufacturers", "list", "--format=json", flag], api_env(server))
 
         assert_equal 0, code
         assert_empty error
         assert_equal ["50", "51", "52"], relative_order(output, ["50", "51", "52"])
       end
+    end
+  end
+
+  def test_manufacturers_sort_by_several_keys_left_to_right
+    with_server do |server|
+      server.printer_manufacturer_records.clear
+      add_manufacturer(server, 1, "Alpha")
+      add_manufacturer(server, 2, "Zulu")
+      add_manufacturer(server, 3, "Alpha")
+
+      code, output, error = run_cli(
+        ["printer-manufacturers", "list", "--format=json", "--sort=name,-id"],
+        api_env(server),
+      )
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal ["3", "1", "2"], relative_order(output, ["1", "2", "3"])
+
+      code, output, error = run_cli(
+        ["printer-manufacturers", "list", "--format=json", "--sort=name"],
+        api_env(server),
+      )
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal ["1", "3", "2"], relative_order(output, ["1", "2", "3"])
+    end
+  end
+
+  def test_manufacturers_sort_by_name_keeps_ties_in_their_original_order
+    with_server do |server|
+      server.printer_manufacturer_records.clear
+      add_manufacturer(server, 1, "Beta")
+      add_manufacturer(server, 3, "Alpha")
+      add_manufacturer(server, 2, "Alpha")
+
+      code, output, error = run_cli(
+        ["printer-manufacturers", "list", "--format=json", "--sort=name"],
+        api_env(server),
+      )
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal ["3", "2", "1"], relative_order(output, ["1", "2", "3"])
     end
   end
 
@@ -3543,14 +3656,16 @@ class CLICommandsPrintersTest < Minitest::Test
       add_manufacturer(server, 9007199254740993, "Larger")
       add_manufacturer(server, 9007199254740992, "Smaller")
 
-      code, output, error = run_cli(["printer-manufacturers", "list", "--format=json", "--sort=id"], api_env(server))
+      {
+        "--sort=id"  => ["9007199254740992", "9007199254740993"],
+        "--sort=-id" => ["9007199254740993", "9007199254740992"],
+      }.each do |flag, expected|
+        code, output, error = run_cli(["printer-manufacturers", "list", "--format=json", flag], api_env(server))
 
-      assert_equal 0, code
-      assert_empty error
-      assert_equal(
-        ["9007199254740992", "9007199254740993"],
-        relative_order(output, ["9007199254740992", "9007199254740993"]),
-      )
+        assert_equal 0, code, flag
+        assert_empty error, flag
+        assert_equal expected, relative_order(output, ["9007199254740992", "9007199254740993"]), flag
+      end
     end
   end
 
@@ -3559,7 +3674,7 @@ class CLICommandsPrintersTest < Minitest::Test
       add_manufacturer(server, 60, "1")
       add_manufacturer(server, 61, "01")
 
-      ["--sort=name", "--sort=name desc"].each do |flag|
+      ["--sort=name", "--sort=-name"].each do |flag|
         code, output, error = run_cli(["printer-manufacturers", "list", "--format=json", flag], api_env(server))
 
         assert_equal 0, code
@@ -3593,7 +3708,7 @@ class CLICommandsPrintersTest < Minitest::Test
       assert_empty error
       assert_equal ["63", "64"], relative_order(output, ["63", "64"])
 
-      code, output, error = run_cli(["printer-manufacturers", "list", "--format=json", "--sort=name desc"], api_env(server))
+      code, output, error = run_cli(["printer-manufacturers", "list", "--format=json", "--sort=-name"], api_env(server))
 
       assert_equal 0, code
       assert_empty error
@@ -3601,13 +3716,30 @@ class CLICommandsPrintersTest < Minitest::Test
     end
   end
 
-  def test_api_list_refuses_an_unknown_sort_direction_before_the_request
+  def test_api_list_refuses_an_invalid_sort_value_before_the_request
     with_server do |server|
       code, output, error = run_cli(["requests", "list", "--sort=created_at sideways"], api_env(server))
 
       assert_equal 2, code
       assert_empty output
-      assert_includes error, %(--sort direction must be asc or desc, not "sideways")
+      assert_equal(
+        "drarctl: --sort must be FIELD or -FIELD, comma separated, not \"created_at sideways\"\n",
+        error,
+      )
+      assert_empty server.calls
+    end
+  end
+
+  def test_local_list_refuses_an_invalid_sort_value
+    with_server do |server|
+      code, output, error = run_cli(["printer-manufacturers", "list", "--sort=name desc"], api_env(server))
+
+      assert_equal 2, code
+      assert_empty output
+      assert_equal(
+        "drarctl: --sort must be FIELD or -FIELD, comma separated, not \"name desc\"\n",
+        error,
+      )
       assert_empty server.calls
     end
   end
@@ -3615,6 +3747,17 @@ class CLICommandsPrintersTest < Minitest::Test
   def test_models_list_refuses_an_unknown_sort_field
     with_server do |server|
       code, output, error = run_cli(["printer-models", "list", "--sort=bogus"], api_env(server))
+
+      assert_equal 2, code
+      assert_empty output
+      assert_includes error, %(--sort has no field "bogus")
+      assert_empty server.calls
+    end
+  end
+
+  def test_manufacturers_list_refuses_an_unknown_sort_field
+    with_server do |server|
+      code, output, error = run_cli(["printer-manufacturers", "list", "--sort=bogus"], api_env(server))
 
       assert_equal 2, code
       assert_empty output
@@ -3639,7 +3782,7 @@ class CLICommandsPrintersTest < Minitest::Test
       server.printer_manufacturer_records << JSON.parse(%({"id": 50, "name": "Zebra"}))
 
       code, output, error = run_cli(
-        ["printer-manufacturers", "list", "--format=json", "--sort=name desc"],
+        ["printer-manufacturers", "list", "--format=json", "--sort=-name"],
         api_env(server),
       )
 
