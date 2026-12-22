@@ -343,8 +343,8 @@ class CLICommandsPrintersTest < Minitest::Test
     {"x-size", "250"},
     {"y-size", "210"},
     {"z-size", "220"},
-    {"printer-type", "FDM"},
-    {"printer-manufacturer-id", "1"},
+    {"type", "FDM"},
+    {"manufacturer", "1"},
   ]
 
   # Every flag `printers create` requires when --model is absent, and a valid
@@ -434,6 +434,7 @@ class CLICommandsPrintersTest < Minitest::Test
 
       body = JSON.parse(call.body.not_nil!)
       assert_equal "Prusa MK4", body["name"].as_s
+      assert_equal "Prusa MK4", body["custom_name"].as_s
       assert_equal "FDM", body["printer_type"].as_s
       assert_equal 250, body["x_size"].as_i
       assert_equal 210, body["y_size"].as_i
@@ -451,7 +452,7 @@ class CLICommandsPrintersTest < Minitest::Test
   def test_create_reports_every_missing_required_flag_at_once
     assert_create_usage_exactly(
       ["printers", "create"],
-      "printers create needs --name, --x-size, --y-size, --z-size, --printer-type, --printer-manufacturer-id",
+      "printers create needs --name, --x-size, --y-size, --z-size, --type, --manufacturer",
     )
   end
 
@@ -459,15 +460,15 @@ class CLICommandsPrintersTest < Minitest::Test
     [
       {
         ["--name=Prusa MK4"],
-        "printers create needs --x-size, --y-size, --z-size, --printer-type, --printer-manufacturer-id",
+        "printers create needs --x-size, --y-size, --z-size, --type, --manufacturer",
       },
       {
-        ["--name=Prusa MK4", "--x-size=250", "--printer-type=FDM"],
-        "printers create needs --y-size, --z-size, --printer-manufacturer-id",
+        ["--name=Prusa MK4", "--x-size=250", "--type=FDM"],
+        "printers create needs --y-size, --z-size, --manufacturer",
       },
       {
-        ["--y-size=210", "--printer-manufacturer-id=1"],
-        "printers create needs --name, --x-size, --z-size, --printer-type",
+        ["--y-size=210", "--manufacturer=1"],
+        "printers create needs --name, --x-size, --z-size, --type",
       },
     ].each do |flags, message|
       assert_create_usage_exactly(["printers", "create"] + flags, message)
@@ -876,7 +877,8 @@ class CLICommandsPrintersTest < Minitest::Test
   def test_create_validates_other_flags_before_resolving_a_model
     [
       {["--model=10", "--x-size=abc"], "--x-size needs a positive number"},
-      {["--model=10", "--printer-type=bogus"], "--printer-type must be one of FDM, SLA"},
+      {["--model=10", "--type=bogus"], "--type must be one of FDM, SLA"},
+      {["--model=10", "--manufacturer=0"], "--manufacturer needs a positive number"},
     ].each do |flags, message|
       assert_create_usage(["printers", "create"] + flags, message)
     end
@@ -885,13 +887,12 @@ class CLICommandsPrintersTest < Minitest::Test
   def test_create_validates_every_flag_before_reading_the_model_catalog
     [
       {"--name=", "--name needs a value"},
-      {"--custom-name=", "--custom-name needs a value"},
       {"--x-size=0", "--x-size needs a positive number"},
       {"--y-size=-1", "--y-size needs a positive number"},
       {"--z-size=abc", "--z-size needs a positive number"},
-      {"--printer-type=resin", "--printer-type must be one of FDM, SLA"},
-      {"--printer-manufacturer-id=0", "--printer-manufacturer-id needs a positive number"},
-      {"--filament-size-id=-1", "--filament-size-id needs a positive number"},
+      {"--type=resin", "--type must be one of FDM, SLA"},
+      {"--manufacturer=0", "--manufacturer needs a positive number"},
+      {"--filament-size=-1", "--filament-size needs a positive number"},
       {"--image-url=", "--image-url needs a value"},
     ].each do |flag, message|
       assert_create_usage(["printers", "create", "--model=10", flag], message)
@@ -900,14 +901,13 @@ class CLICommandsPrintersTest < Minitest::Test
 
   def test_create_overrides_each_model_field_with_its_flag
     [
-      {"--name=Override Name", "name", %("Override Name")},
-      {"--custom-name=Override Custom", "custom_name", %("Override Custom")},
+      {"--name=Override Name", "custom_name", %("Override Name")},
       {"--x-size=101", "x_size", "101"},
       {"--y-size=202", "y_size", "202"},
       {"--z-size=303", "z_size", "303"},
-      {"--printer-type=sla", "printer_type", %("SLA")},
-      {"--printer-manufacturer-id=7", "printer_manufacturer_id", "7"},
-      {"--filament-size-id=8", "filament_size_id", "8"},
+      {"--type=sla", "printer_type", %("SLA")},
+      {"--manufacturer=7", "printer_manufacturer_id", "7"},
+      {"--filament-size=8", "filament_size_id", "8"},
       {"--image-url=https://example.test/override.png", "image_url", %("https://example.test/override.png")},
     ].each do |flag, field, expected|
       with_server do |server|
@@ -959,14 +959,13 @@ class CLICommandsPrintersTest < Minitest::Test
     with_server do |server|
       args = [
         "printers", "create", "--model=10",
-        "--name=Prusa MK4",
+        "--name=Workshop",
         "--x-size=250",
         "--y-size=210",
         "--z-size=220",
-        "--printer-type=sla",
-        "--printer-manufacturer-id=1",
-        "--custom-name=Workshop",
-        "--filament-size-id=3",
+        "--type=sla",
+        "--manufacturer=1",
+        "--filament-size=3",
         "--image-url=https://example.test/prusa-mk4.png",
       ]
       code, _output, error = run_cli(args, api_env(server))
@@ -975,7 +974,7 @@ class CLICommandsPrintersTest < Minitest::Test
       assert_empty error
       body = JSON.parse(server.calls.last.body.not_nil!)
       assert_equal 10, body["printer_model_id"].as_i
-      assert_equal "Prusa MK4", body["name"].as_s
+      assert_equal "MK4", body["name"].as_s
       assert_equal 250, body["x_size"].as_i
       assert_equal 210, body["y_size"].as_i
       assert_equal 220, body["z_size"].as_i
@@ -1032,7 +1031,7 @@ class CLICommandsPrintersTest < Minitest::Test
       assert_create_usage(create_args({flag => ""}), "--#{flag} needs a value")
     end
 
-    ["custom-name", "filament-size-id", "image-url"].each do |flag|
+    ["filament-size", "image-url"].each do |flag|
       assert_create_usage(create_args({flag => ""}), "--#{flag} needs a value")
     end
   end
@@ -1049,6 +1048,20 @@ class CLICommandsPrintersTest < Minitest::Test
     assert_create_usage(["printers", "create", "--printer-model-id=10"], "--printer-model-id")
   end
 
+  def test_create_refuses_the_removed_custom_name_flag
+    with_server do |server|
+      code, output, error = run_cli(
+        ["printers", "create", "--model=10", "--custom-name=Workshop"],
+        api_env(server),
+      )
+
+      assert_equal 2, code
+      assert_empty output
+      assert_includes error, "--custom-name"
+      assert_empty server.calls
+    end
+  end
+
   def test_create_rejects_non_positive_or_overflow_sizes_before_the_api_call
     ["x-size", "y-size", "z-size"].each do |flag|
       ["0", "-1", "abc", "1.5", "2147483648"].each do |value|
@@ -1057,15 +1070,106 @@ class CLICommandsPrintersTest < Minitest::Test
     end
   end
 
-  def test_create_rejects_non_positive_or_overflow_ids_before_the_api_call
-    ["printer-manufacturer-id", "filament-size-id"].each do |flag|
-      ["0", "-1", "abc", "1.5", "9223372036854775808"].each do |value|
-        assert_create_usage(create_args({flag => value}), "--#{flag} needs a positive number")
-      end
+  def test_create_rejects_non_positive_or_overflow_filament_size_ids_before_the_api_call
+    ["0", "-1", "9223372036854775808"].each do |value|
+      assert_create_usage(create_args({"filament-size" => value}), "--filament-size needs a positive number")
     end
   end
 
-  def test_create_accepts_fdm_and_sla_in_any_case_and_normalizes_them
+  def test_create_resolves_a_filament_size_name_to_its_id
+    with_server do |server|
+      code, _output, error = run_cli(create_args({"filament-size" => "1.75"}), api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal ["/api/my/dictionary", Drar::Client::USER_PRINTERS_PATH], server.calls.map(&.path)
+      body = JSON.parse(server.calls.last.body.not_nil!)
+      assert_equal 3, body["filament_size_id"].as_i
+    end
+  end
+
+  def test_create_matches_a_filament_size_name_ignoring_case
+    with_server do |server|
+      code, _output, error = run_cli(create_args({"filament-size" => "N/A"}), api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal ["/api/my/dictionary", Drar::Client::USER_PRINTERS_PATH], server.calls.map(&.path)
+      body = JSON.parse(server.calls.last.body.not_nil!)
+      assert_equal 4, body["filament_size_id"].as_i
+    end
+  end
+
+  def test_create_uses_a_numeric_filament_size_id_without_reading_the_dictionary
+    with_server do |server|
+      code, _output, error = run_cli(create_args({"filament-size" => "5"}), api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal [Drar::Client::USER_PRINTERS_PATH], server.calls.map(&.path)
+      body = JSON.parse(server.calls.last.body.not_nil!)
+      assert_equal 5, body["filament_size_id"].as_i
+    end
+  end
+
+  def test_create_treats_a_numeric_filament_size_as_an_id_not_a_size_name
+    with_server do |server|
+      # The dictionary has id 2 => "3" and id 3 => "1.75": the number 3 is the
+      # id of "1.75", not the id whose size is named "3".
+      code, _output, error = run_cli(create_args({"filament-size" => "3"}), api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      body = JSON.parse(server.calls.last.body.not_nil!)
+      assert_equal 3, body["filament_size_id"].as_i
+    end
+  end
+
+  def test_create_rejects_a_filament_size_name_not_in_the_dictionary
+    with_server do |server|
+      code, output, error = run_cli(create_args({"filament-size" => "9.99"}), api_env(server))
+
+      assert_equal 2, code
+      assert_empty output
+      assert_includes error, %(--filament-size has no filament size "9.99")
+      assert_equal ["/api/my/dictionary"], server.calls.map(&.path)
+    end
+  end
+
+  def test_create_rejects_an_ambiguous_filament_size_name
+    with_server do |server|
+      server.filament_size_records << JSON.parse(%({"id": 6, "size": "1.75"}))
+
+      code, output, error = run_cli(create_args({"filament-size" => "1.75"}), api_env(server))
+
+      assert_equal 2, code
+      assert_empty output
+      assert_includes error, %(--filament-size "1.75" matches several filament sizes; pass the id)
+      refute server.calls.any? { |call| call.method == "POST" && call.path == Drar::Client::USER_PRINTERS_PATH }
+    end
+  end
+
+  def test_create_refuses_the_old_filament_size_id_flag
+    with_server do |server|
+      code, output, error = run_cli(
+        ["printers", "create", "--model=10", "--filament-size-id=3"],
+        api_env(server),
+      )
+
+      assert_equal 2, code
+      assert_empty output
+      assert_includes error, "--filament-size-id"
+      assert_empty server.calls
+    end
+  end
+
+  def test_create_rejects_non_positive_or_overflow_manufacturer_ids_before_the_api_call
+    ["0", "-1", "9223372036854775808"].each do |value|
+      assert_create_usage(create_args({"manufacturer" => value}), "--manufacturer needs a positive number")
+    end
+  end
+
+  def test_create_accepts_type_names_and_ids_and_normalizes_them
     {
       "FDM" => "FDM",
       "fdm" => "FDM",
@@ -1073,37 +1177,114 @@ class CLICommandsPrintersTest < Minitest::Test
       "SLA" => "SLA",
       "sla" => "SLA",
       "Sla" => "SLA",
+      "0"   => "FDM",
+      "1"   => "SLA",
     }.each do |value, expected|
       with_server do |server|
-        code, _output, error = run_cli(create_args({"printer-type" => value}), api_env(server))
+        code, _output, error = run_cli(create_args({"type" => value}), api_env(server))
 
-        assert_equal 0, code
-        assert_empty error
+        assert_equal 0, code, value
+        assert_empty error, value
         body = JSON.parse(server.calls.last.body.not_nil!)
-        assert_equal expected, body["printer_type"].as_s
+        assert_equal expected, body["printer_type"].as_s, value
       end
     end
   end
 
-  def test_create_rejects_an_unknown_printer_type_before_the_api_call
-    ["resin", "bogus"].each do |value|
-      assert_create_usage(create_args({"printer-type" => value}), "--printer-type must be one of FDM, SLA")
+  def test_create_rejects_an_unknown_type_before_the_api_call
+    ["resin", "bogus", "2", "-1", "1.5"].each do |value|
+      assert_create_usage(create_args({"type" => value}), "--type must be one of FDM, SLA")
+    end
+  end
+
+  def test_create_resolves_a_manufacturer_name_case_insensitively
+    {
+      "Prusa"  => 1,
+      "prusa"  => 1,
+      "PRUSA"  => 1,
+      "Elegoo" => 2,
+    }.each do |name, id|
+      with_server do |server|
+        code, _output, error = run_cli(create_args({"manufacturer" => name}), api_env(server))
+
+        assert_equal 0, code, name
+        assert_empty error, name
+        assert_equal [
+          Drar::Client::PRINTER_MANUFACTURERS_PATH,
+          Drar::Client::USER_PRINTERS_PATH,
+        ], server.calls.map(&.path), name
+        body = JSON.parse(server.calls.last.body.not_nil!)
+        assert_equal id, body["printer_manufacturer_id"].as_i, name
+      end
+    end
+  end
+
+  def test_create_rejects_an_ambiguous_manufacturer_name
+    with_server do |server|
+      server.printer_manufacturer_records << JSON.parse(%({"id": 3, "name": "Prusa"}))
+
+      code, output, error = run_cli(create_args({"manufacturer" => "Prusa"}), api_env(server))
+
+      assert_equal 2, code
+      assert_empty output
+      assert_includes error, %(--manufacturer "Prusa" matches several printer manufacturers; pass the id)
+      refute server.calls.any? { |call| call.method == "POST" && call.path == Drar::Client::USER_PRINTERS_PATH }
+    end
+  end
+
+  def test_create_uses_a_numeric_manufacturer_id_without_reading_the_catalog
+    with_server do |server|
+      code, _output, error = run_cli(create_args({"manufacturer" => "2"}), api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal [Drar::Client::USER_PRINTERS_PATH], server.calls.map(&.path)
+      body = JSON.parse(server.calls.last.body.not_nil!)
+      assert_equal 2, body["printer_manufacturer_id"].as_i
+    end
+  end
+
+  def test_create_rejects_a_manufacturer_name_not_in_the_catalog
+    ["Nope", "abc", "1.5"].each do |name|
+      with_server do |server|
+        code, output, error = run_cli(create_args({"manufacturer" => name}), api_env(server))
+
+        assert_equal 2, code, name
+        assert_empty output, name
+        assert_includes error, %(--manufacturer has no printer manufacturer "#{name}"), name
+        assert_equal [Drar::Client::PRINTER_MANUFACTURERS_PATH], server.calls.map(&.path), name
+      end
+    end
+  end
+
+  def test_create_validates_type_and_manufacturer_before_reading_the_catalog
+    [
+      {"--type=bogus", "--type must be one of FDM, SLA"},
+      {"--manufacturer=0", "--manufacturer needs a positive number"},
+    ].each do |flag, message|
+      with_server do |server|
+        code, output, error = run_cli(["printers", "create", "--model=10", flag], api_env(server))
+
+        assert_equal 2, code, flag
+        assert_empty output, flag
+        assert_includes error, message, flag
+        assert_empty server.calls, flag
+      end
     end
   end
 
   def test_create_sends_every_optional_flag_with_json_types
     with_server do |server|
       args = create_args({
-        "name"                    => "Prusa MK4",
-        "custom-name"             => "Workshop",
-        "x-size"                  => "250",
-        "y-size"                  => "210",
-        "z-size"                  => "220",
-        "printer-type"            => "SLA",
-        "printer-manufacturer-id" => "1",
-        "model"                   => "10",
-        "filament-size-id"        => "3",
-        "image-url"               => "https://example.test/prusa-mk4.png",
+        "name"          => "Workshop",
+        "x-size"        => "250",
+        "y-size"        => "210",
+        "z-size"        => "220",
+        "type"          => "SLA",
+        "manufacturer"  => "1",
+        "model"         => "10",
+        "filament-size" => "3",
+        "image-url"     => "https://example.test/prusa-mk4.png",
       })
       code, output, error = run_cli(args, api_env(server))
 
@@ -1120,7 +1301,7 @@ class CLICommandsPrintersTest < Minitest::Test
         custom_name filament_size_id image_url name printer_manufacturer_id
         printer_model_id printer_type x_size y_size z_size
       ], body.as_h.keys.sort!
-      assert_equal "Prusa MK4", body["name"].as_s
+      assert_equal "MK4", body["name"].as_s
       assert_equal "Workshop", body["custom_name"].as_s
       assert_equal "SLA", body["printer_type"].as_s
       assert_equal "https://example.test/prusa-mk4.png", body["image_url"].as_s
@@ -1142,9 +1323,9 @@ class CLICommandsPrintersTest < Minitest::Test
       body = JSON.parse(server.calls.last.body.not_nil!)
 
       assert_equal %w[
-        name printer_manufacturer_id printer_type x_size y_size z_size
+        custom_name name printer_manufacturer_id printer_type x_size y_size z_size
       ], body.as_h.keys.sort!
-      ["custom_name", "image_url", "printer_model_id", "filament_size_id"].each do |field|
+      ["image_url", "printer_model_id", "filament_size_id"].each do |field|
         refute body.as_h.has_key?(field)
       end
     end
@@ -1178,6 +1359,33 @@ class CLICommandsPrintersTest < Minitest::Test
     end
   end
 
+  def test_create_sets_name_and_custom_name_from_name_without_a_model
+    with_server do |server|
+      code, _output, error = run_cli(create_args({"name" => "Workshop"}), api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      body = JSON.parse(server.calls.last.body.not_nil!)
+      assert_equal "Workshop", body["name"].as_s
+      assert_equal "Workshop", body["custom_name"].as_s
+    end
+  end
+
+  def test_create_with_a_model_keeps_the_model_name_and_sets_custom_name_from_name
+    with_server do |server|
+      code, _output, error = run_cli(
+        ["printers", "create", "--model=10", "--name=Workshop"],
+        api_env(server),
+      )
+
+      assert_equal 0, code
+      assert_empty error
+      body = JSON.parse(server.calls.last.body.not_nil!)
+      assert_equal "MK4", body["name"].as_s
+      assert_equal "Workshop", body["custom_name"].as_s
+    end
+  end
+
   def test_create_reports_a_422_validation_error_from_the_api
     with_server do |server|
       long_name = "a" * 256
@@ -1187,7 +1395,8 @@ class CLICommandsPrintersTest < Minitest::Test
       assert_empty output
       assert_equal(
         "drarctl: printers create: the server rejected these values\n" \
-        "* name: is too long (maximum is 255 characters)\n",
+        "* name: is too long (maximum is 255 characters)\n" \
+        "* custom_name: is too long (maximum is 255 characters)\n",
         error,
       )
       refute_includes error, %({"success":false})
@@ -1199,6 +1408,7 @@ class CLICommandsPrintersTest < Minitest::Test
       assert_equal "/api/user_printers", call.path
       body = JSON.parse(call.body.not_nil!)
       assert_equal 256, body["name"].as_s.size
+      assert_equal 256, body["custom_name"].as_s.size
     end
   end
 
@@ -1206,7 +1416,18 @@ class CLICommandsPrintersTest < Minitest::Test
     with_server do |server|
       long_name = "a" * 256
       long_custom_name = "b" * 256
-      args = create_args({"name" => long_name, "custom-name" => long_custom_name})
+      server.printer_model_records.clear
+      server.printer_model_records << JSON.parse({
+        "id"                      => 30,
+        "name"                    => long_name,
+        "printer_type"            => "FDM",
+        "x_size"                  => 250,
+        "y_size"                  => 210,
+        "z_size"                  => 220,
+        "printer_manufacturer_id" => 1,
+        "filament_size_id"        => 1,
+      }.to_json)
+      args = ["printers", "create", "--model=30", "--name=#{long_custom_name}"]
       code, output, error = run_cli(args, api_env(server))
 
       assert_equal 1, code
@@ -1217,7 +1438,7 @@ class CLICommandsPrintersTest < Minitest::Test
         "* custom_name: is too long (maximum is 255 characters)\n",
         error,
       )
-      assert_equal 1, server.calls.size
+      assert_equal 2, server.calls.size
 
       call = server.calls.last
       assert_equal "POST", call.method
@@ -1238,11 +1459,12 @@ class CLICommandsPrintersTest < Minitest::Test
       assert_includes(
         error,
         "drarctl: printers create: the server rejected these values\n" \
-        "* name: is too long (maximum is 255 characters)\n",
+        "* name: is too long (maximum is 255 characters)\n" \
+        "* custom_name: is too long (maximum is 255 characters)\n",
       )
       assert_includes(
         error,
-        %({"success":false,"error":{"fields":{"name":[{"code":"too_long","message":"is too long (maximum is 255 characters)"}]}}}),
+        %({"success":false,"error":{"fields":{"name":[{"code":"too_long","message":"is too long (maximum is 255 characters)"}],"custom_name":[{"code":"too_long","message":"is too long (maximum is 255 characters)"}]}}}),
       )
       assert_equal 1, server.calls.size
 
@@ -1251,6 +1473,7 @@ class CLICommandsPrintersTest < Minitest::Test
       assert_equal "/api/user_printers", call.path
       body = JSON.parse(call.body.not_nil!)
       assert_equal 256, body["name"].as_s.size
+      assert_equal 256, body["custom_name"].as_s.size
     end
   end
 
@@ -1554,6 +1777,12 @@ class CLICommandsPrintersTest < Minitest::Test
     assert_includes model_line.not_nil!, "--model=ID|NAME"
     refute output.lines.any?(&.strip.starts_with?("--printer-model-id")),
       "the help still lists --printer-model-id"
+    refute output.lines.any?(&.strip.starts_with?("--printer-type")),
+      "the help still lists --printer-type"
+    refute output.lines.any?(&.strip.starts_with?("--printer-manufacturer-id")),
+      "the help still lists --printer-manufacturer-id"
+    refute output.lines.any?(&.strip.starts_with?("--custom-name")),
+      "the help still lists --custom-name"
 
     assert_includes output, "FDM"
     assert_includes output, "SLA"

@@ -201,6 +201,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   required flag at once, validates positive sizes and ids and rejects empty
   flag values. `--printer-type` accepts `FDM` or `SLA` in any case and sends
   the uppercase value.
+- `printers create` takes `--type=ID|NAME` instead of `--printer-type` and
+  `--manufacturer=ID|NAME` instead of `--printer-manufacturer-id`: the type
+  accepts `FDM`/`SLA` or the ids `0`/`1`, and the manufacturer accepts a
+  positive id or a catalog name. `--custom-name` is removed; `--name` is the
+  custom name and also fills the API's required name when no `--model` is given.
+  `--filament-size=ID|NAME` replaces `--filament-size-id` and resolves a size
+  name through the dictionary.
 - `printers update` validates its flags like `printers create`: sizes and ids
   are positive integers, `--printer-type` accepts `FDM` or `SLA` in any case,
   `--status` takes a known status and empty values are refused before the API

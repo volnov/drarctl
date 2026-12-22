@@ -9,52 +9,54 @@ module Drar
       getter action : String = "create"
       getter summary : String = "Add a printer to the account"
 
-      # What the API accepts for a printer's type.
-      TYPES = %w[FDM SLA]
+      # What the API accepts for a printer's type, and the id each name has.
+      TYPES    = %w[FDM SLA]
+      TYPE_IDS = {"FDM" => 0, "SLA" => 1}
+
+      # A numeric `--manufacturer` or `--filament-size` value: an id, not a name.
+      ID = /\A[+-]?\d+\z/
 
       # The JSON field each flag sets, in request order.
       FIELDS = [
-        {"name", "name"},
-        {"custom_name", "custom-name"},
+        {"custom_name", "name"},
         {"x_size", "x-size"},
         {"y_size", "y-size"},
         {"z_size", "z-size"},
-        {"printer_type", "printer-type"},
-        {"printer_manufacturer_id", "printer-manufacturer-id"},
+        {"printer_type", "type"},
+        {"printer_manufacturer_id", "manufacturer"},
         {"printer_model_id", "model"},
-        {"filament_size_id", "filament-size-id"},
+        {"filament_size_id", "filament-size"},
         {"image_url", "image-url"},
       ]
 
       # The fields every create must send when no model is given, and the flag
       # that sets each. A model fills them in.
       REQUIRED = [
-        {"name", "name"},
+        {"custom_name", "name"},
         {"x_size", "x-size"},
         {"y_size", "y-size"},
         {"z_size", "z-size"},
-        {"printer_type", "printer-type"},
-        {"printer_manufacturer_id", "printer-manufacturer-id"},
+        {"printer_type", "type"},
+        {"printer_manufacturer_id", "manufacturer"},
       ]
 
       def examples : Array(String)
         [
-          %(drarctl printers create --name="Prusa MK4" --x-size=250 --y-size=210 --z-size=220 --printer-type=FDM --printer-manufacturer-id=1),
+          %(drarctl printers create --name="Prusa MK4" --x-size=250 --y-size=210 --z-size=220 --type=FDM --manufacturer=1),
           %(drarctl printers create --model=MK4),
-          %(drarctl printers create --model=MK4 --custom-name="Workshop MK4"),
+          %(drarctl printers create --model=MK4 --name="Workshop MK4"),
         ]
       end
 
       def setup(parser : OptionParser, flags : Flags) : Nil
-        flags.on parser, "--name=NAME", "Printer name (required unless --model is given; overrides it)"
-        flags.on parser, "--custom-name=NAME", "Custom printer name (null with --model unless given)"
+        flags.on parser, "--name=NAME", "Custom printer name, also the API name without --model (required unless --model is given; overrides it)"
         flags.on parser, "--x-size=N", "X build volume in mm (required unless --model is given; overrides it)"
         flags.on parser, "--y-size=N", "Y build volume in mm (required unless --model is given; overrides it)"
         flags.on parser, "--z-size=N", "Z build volume in mm (required unless --model is given; overrides it)"
-        flags.on parser, "--printer-type=TYPE", "Printer type: #{TYPES.join(" or ")} (required unless --model is given; overrides it)"
-        flags.on parser, "--printer-manufacturer-id=N", "Printer manufacturer id (required unless --model is given; overrides it)"
+        flags.on parser, "--type=ID|NAME", "Printer type: #{TYPES.join(" or ")}, or the type id 0 or 1 (required unless --model is given; overrides it)"
+        flags.on parser, "--manufacturer=ID|NAME", "Printer manufacturer id or case-insensitive name; a number is an id (required unless --model is given; overrides it)"
         flags.on parser, "--model=ID|NAME", "Printer model id or name; fills the other fields"
-        flags.on parser, "--filament-size-id=N", "Filament size id (overrides the model)"
+        flags.on parser, "--filament-size=ID|NAME", "Filament size id or case-insensitive name; a number is an id (overrides the model)"
         flags.on parser, "--image-url=URL", "Printer image URL (overrides the model)"
       end
 
@@ -63,7 +65,9 @@ module Drar
         require_fields(raw)
         model = raw.delete("printer_model_id")
         # Validate the locally known flags before the catalog reads of a model.
-        fields = build_fields(raw)
+        fields = build_fields(options, raw)
+        # The API needs a name; without a model the custom name stands in.
+        fields["name"] = fields["custom_name"] unless model
         fields = autofill_model(options, model).merge(fields) if model
         json = options.client.create_printer(fields)
         id = json["id"]?.try(&.to_s)
@@ -210,27 +214,79 @@ module Drar
         records
       end
 
-      private def build_fields(raw : Hash(String, String)) : Hash(String, String?)
+      private def build_fields(options : Options, raw : Hash(String, String)) : Hash(String, String?)
         fields = {} of String => String?
         FIELDS.each do |key, flag|
           value = raw[key]?
           next unless value
-          fields[key] = typed_value(key, flag, value)
+          fields[key] = typed_value(options, key, flag, value)
         end
         fields
       end
 
-      private def typed_value(key : String, flag : String, value : String) : String
+      private def typed_value(options : Options, key : String, flag : String, value : String) : String
         case key
         when "x_size", "y_size", "z_size"
           positive_i32(value, flag).to_s
-        when "printer_manufacturer_id", "printer_model_id", "filament_size_id"
+        when "printer_manufacturer_id"
+          manufacturer_id(options, value)
+        when "filament_size_id"
+          filament_size_id(options, value)
+        when "printer_model_id"
           positive_i64(value, flag).to_s
         when "printer_type"
           printer_type(value)
         else
           value
         end
+      end
+
+      # The id --manufacturer names: a positive id, or a name matched
+      # case-insensitively in the manufacturers catalog.
+      private def manufacturer_id(options : Options, value : String) : String
+        if value.matches?(ID)
+          number = value.to_i64?
+          raise UsageError.new("--manufacturer needs a positive number") unless number && number > 0
+
+          return number.to_s
+        end
+
+        wanted = value.downcase
+        ids = options.client.printer_manufacturers.compact_map do |entry|
+          name = Fields.value(entry, "name")
+          next unless name && name.downcase == wanted
+
+          Fields.value(entry, "id")
+        end.uniq!
+
+        return ids.first if ids.size == 1
+        raise UsageError.new(%(--manufacturer has no printer manufacturer "#{value}")) if ids.empty?
+
+        raise UsageError.new(%(--manufacturer "#{value}" matches several printer manufacturers; pass the id))
+      end
+
+      # The id --filament-size names: a positive id, or a size matched
+      # case-insensitively in the dictionary.
+      private def filament_size_id(options : Options, value : String) : String
+        if value.matches?(ID)
+          number = value.to_i64?
+          raise UsageError.new("--filament-size needs a positive number") unless number && number > 0
+
+          return number.to_s
+        end
+
+        wanted = value.downcase
+        ids = options.client.filament_sizes.compact_map do |entry|
+          size = Fields.value(entry, "size")
+          next unless size && size.downcase == wanted
+
+          Fields.value(entry, "id")
+        end.uniq!
+
+        return ids.first if ids.size == 1
+        raise UsageError.new(%(--filament-size has no filament size "#{value}")) if ids.empty?
+
+        raise UsageError.new(%(--filament-size "#{value}" matches several filament sizes; pass the id))
       end
 
       private def positive_i32(value : String, flag : String) : Int32
@@ -248,7 +304,11 @@ module Drar
       private def printer_type(value : String) : String
         type = value.upcase
         return type if TYPES.includes?(type)
-        raise UsageError.new("--printer-type must be one of #{TYPES.join(", ")}")
+        if number = value.to_i32?
+          TYPE_IDS.each { |name, id| return name if id == number }
+        end
+
+        raise UsageError.new("--type must be one of #{TYPES.join(", ")}")
       end
     end
 

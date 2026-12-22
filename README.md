@@ -88,9 +88,9 @@ drarctl printers list [--limit=N] [--status=STATUS] [--type=TYPE]
     [--manufacturer=NAME] [--query=TEXT] [-S TEXT] [--search=TEXT]
     [--sort=SORT] [--web]
 drarctl printers create [--model=ID|NAME]
-    [--name=NAME --x-size=N --y-size=N --z-size=N --printer-type=TYPE
-    --printer-manufacturer-id=ID] [--custom-name=NAME]
-    [--filament-size-id=ID] [--image-url=URL]
+    [--name=NAME --x-size=N --y-size=N --z-size=N --type=ID|NAME
+    --manufacturer=ID|NAME]
+    [--filament-size=ID|NAME] [--image-url=URL]
 drarctl printers update <id> [--status=STATUS] [flags]
 drarctl printers delete <id>
 drarctl printer-manufacturers list [--limit=N] [--query=TEXT] [-S TEXT]
@@ -204,16 +204,19 @@ with a usage error (exit `2`) before the API is called or `--web` opens.
 `printers create` takes `--model=ID|NAME`, a printer model id or name. It reads
 the model from the printer-model catalog and sends the full printer payload:
 the model's name, type, sizes, manufacturer id, filament size id (`0` when the
-model has none) and image URL (`null` when missing), plus `--custom-name`
-(`null` unless given). `--name`, `--x-size`, `--y-size`, `--z-size`,
-`--printer-type` (`FDM` or `SLA`, case-insensitive),
-`--printer-manufacturer-id`, `--filament-size-id` and `--image-url` override
-the model. Without `--model`, `--name`, `--x-size`, `--y-size`, `--z-size`,
-`--printer-type` and `--printer-manufacturer-id` are all required and only the
-given fields are sent. It reports every missing required flag at once. An
+model has none) and image URL (`null` when missing), plus `--name` as the
+custom name (`null` unless given). `--x-size`, `--y-size`, `--z-size`,
+`--type` (`FDM` or `SLA`, case-insensitive, or the type id `0` or `1`),
+`--manufacturer` (a manufacturer id or case-insensitive name; a number is an
+id), `--filament-size` (an id or case-insensitive size name from the
+dictionary; a number is an id) and `--image-url` override the model. Without
+`--model`, `--name`, `--x-size`, `--y-size`, `--z-size`, `--type` and
+`--manufacturer` are all required, and `--name` also fills the API's required
+name. It reports every missing required
+flag at once. An
 unknown or ambiguous model name stops with a usage error. Sizes and ids must
 be positive integers and no flag takes an empty value. A bad value stops with
-a usage error (exit `2`) before the API is called. The API's `422` validation
+a usage error (exit `2`) before the create request is sent. The API's `422` validation
 errors are printed on stderr with an action headline and one `* field: message`
 bullet per field, for example:
 

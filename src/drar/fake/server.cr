@@ -77,6 +77,7 @@ module Drar
       getter printer_records : Array(JSON::Any)
       getter printer_model_records : Array(JSON::Any)
       getter printer_manufacturer_records : Array(JSON::Any)
+      getter filament_size_records : Array(JSON::Any)
       getter fulfillment_request_records : Array(JSON::Any)
       getter fulfillment_report_records : Array(JSON::Any)
       getter discussion_thread_records : Array(JSON::Any)
@@ -100,6 +101,12 @@ module Drar
         @printer_manufacturer_records = [
           JSON.parse(%({"id": 1, "name": "Prusa"})),
           JSON.parse(%({"id": 2, "name": "Elegoo"})),
+        ]
+        @filament_size_records = [
+          JSON.parse(%({"id": 2, "size": "3"})),
+          JSON.parse(%({"id": 3, "size": "1.75"})),
+          JSON.parse(%({"id": 4, "size": "n/a"})),
+          JSON.parse(%({"id": 5, "size": "2.85"})),
         ]
         @printer_model_records = [
           JSON.parse(%({"id": 10, "name": "MK4", "printer_type": "FDM", "x_size": 250, "y_size": 210, "z_size": 220, "printer_manufacturer_id": 1, "printer_manufacturer": {"id": 1, "name": "Prusa"}, "filament_size_id": 1, "filament_size": {"id": 1, "name": "1.75"}})),
@@ -345,6 +352,8 @@ module Drar
           context.response.print(printer_manufacturer_records.to_json)
         elsif path == Client::USER_PRINTERS_PATH
           list context, request, sorted_printer_records(request)
+        elsif path == Client::MY_DICTIONARY_PATH
+          context.response.print({"filament_sizes" => filament_size_records}.to_json)
         else
           read_account context, request, path
         end
