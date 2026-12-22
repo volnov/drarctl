@@ -89,12 +89,21 @@ class CLICommandsCatalogCacheTest < Minitest::Test
       code, _output, error = run_cli(["printer-manufacturers", "list", "--verbose"], api_env(server))
 
       assert_equal 0, code
-      refute error.lines.any?(&.includes?("Cache "))
+      miss = error.lines.find do |line|
+        line.includes?("Cache miss") && line.includes?(Drar::Client::PRINTER_MANUFACTURERS_PATH)
+      end
+      refute_nil miss, "the first run did not trace a cache miss"
+      refute_includes miss.not_nil!, "Cache hit"
+      miss_file = traced_file(miss.not_nil!)
+      assert_equal miss_file, File.expand_path(miss_file)
+      assert miss_file.starts_with?("#{cache_dir(server)}/")
 
       code, _output, error = run_cli(["printer-manufacturers", "list", "--verbose"], api_env(server))
 
       assert_equal 0, code
-      hit = error.lines.find(&.includes?("Cache hit key=manufacturers "))
+      hit = error.lines.find do |line|
+        line.includes?("Cache hit") && line.includes?(Drar::Client::PRINTER_MANUFACTURERS_PATH)
+      end
       refute_nil hit
       refute_includes hit.not_nil!, "Cache miss"
       refute_includes hit.not_nil!, "(fetching from the API)"
@@ -112,12 +121,21 @@ class CLICommandsCatalogCacheTest < Minitest::Test
       code, _output, error = run_cli(["printers", "create", "--model=MK4", "--verbose"], api_env(server))
 
       assert_equal 0, code
-      refute error.lines.any?(&.includes?("Cache "))
+      miss = error.lines.find do |line|
+        line.includes?("Cache miss") && line.includes?(Drar::Client::PRINTER_MODELS_PATH)
+      end
+      refute_nil miss, "the first run did not trace a cache miss"
+      refute_includes miss.not_nil!, "Cache hit"
+      miss_file = traced_file(miss.not_nil!)
+      assert_equal miss_file, File.expand_path(miss_file)
+      assert miss_file.starts_with?("#{cache_dir(server)}/")
 
       code, _output, error = run_cli(["printers", "create", "--model=MK4", "--verbose"], api_env(server))
 
       assert_equal 0, code
-      hit = error.lines.find(&.includes?("Cache hit key=printer_models "))
+      hit = error.lines.find do |line|
+        line.includes?("Cache hit") && line.includes?(Drar::Client::PRINTER_MODELS_PATH)
+      end
       refute_nil hit
       refute_includes hit.not_nil!, "Cache miss"
       refute_includes hit.not_nil!, "(fetching from the API)"

@@ -322,10 +322,13 @@ Two more variables are not flags: `DRAR_SESSION_FILE` moves the session file,
 and `DRAR_PASSPHRASE` is the passphrase that encrypts it. See
 [the session file](#the-session-file).
 
-Catalog lookups that resolve a name to an id are cached for 24 hours under
-`$XDG_CACHE_HOME/drarctl` (or `~/.cache/drarctl`). `DRAR_CACHE_DIR` moves the
-cache and `DRAR_CACHE_TTL` sets its lifetime in seconds (`0` disables it).
-Printer types (`FDM`, `SLA`) and filament sizes are built in, not fetched.
+API GET responses are cached under `$XDG_CACHE_HOME/drarctl` (or
+`~/.cache/drarctl`), following `Cache-Control`, `Expires`, `Age`, `Date` and
+`ETag`. Entries belong to one API URL and one set of credentials.
+`DRAR_CACHE_DIR` moves the cache and `DRAR_CACHE_TTL` sets the fallback lifetime
+in seconds (`0` disables it). A mutation drops the entries for the resource it
+changed. Printer types (`FDM`, `SLA`) and filament sizes are built in, not
+fetched.
 
 A flag beats its environment variable. `auth login` needs a client id from
 `--client-id` or `DRAR_CLIENT_ID` unless a terminal can prompt for it; without
@@ -364,14 +367,15 @@ stderr:
 
 ```text
 Session file=/tmp/drarctl-1000/session.json
-Cache hit key=manufacturers file=/home/user/.cache/drarctl/cache-1f....json
+Cache miss key=GET https://api.drukarmy.org.ua/api/requests?page=1&per_page=30 auth=1f2e3d4c5b6a7988 file=/home/user/.cache/drarctl/cache-1f....json
 Request method=GET url=https://api.drukarmy.org.ua/api/requests?page=1&per_page=30 headers=HTTP::Headers{...} body=
 Response status=200 OK headers=HTTP::Headers{...} body={...}
 ```
 
-A cache hit names the entry file; without a hit line the data came from the
-API. The request line carries the method, URL, headers and body, credentials
-included. The response line carries the status, headers and body, including the
+Cache lines name the entry file and say whether it was a hit, miss,
+revalidation or invalidation. The request line carries the method, URL, headers
+and body, credentials included. The response line carries the status, headers
+and body, including the
 raw validation body that normal errors summarize as field bullets. The User-Agent
 (`drarctl/v<version> (<os>/<arch>)`, for example
 `drarctl/v0.1.0 (linux/amd64)`) is visible in the request headers. The payload

@@ -73,38 +73,29 @@ module Drar
     def get(key : String, now : Time = Time.utc) : JSON::Any?
       return if @ttl <= Time::Span.zero
 
-      file = path(key)
-      info = File.info?(file, follow_symlinks: false)
-      # Only a regular file of ours is read: a symlink or another user's file
-      # in a shared directory is not an entry this cache wrote.
-      return unless info.try(&.file?) && info.try(&.owner_id) == LibC.getuid.to_s
-
-      text = File.read(file)
-      entry = JSON.parse(text)
-      return unless entry["version"]?.try(&.as_i?) == VERSION
-      return unless entry["key"]?.try(&.as_s?) == key
-
-      expires_at = entry["expires_at"]?.try(&.as_i64?)
-      return unless expires_at
-      return if now.to_unix >= expires_at
-
-      entry["value"]?
-    rescue File::NotFoundError
-      nil
-    rescue File::Error | JSON::ParseException
-      nil
+      entry = read_entry(path(key), now, key)
+      entry.try { |value| value["value"]? }
     end
 
     # Stores *value* under *key* until it expires. A zero TTL disables the
     # cache, so nothing is written.
     def set(key : String, value : JSON::Any, now : Time = Time.utc) : Nil
+      set(key, value, now, @ttl)
+    end
+
+    # Stores *value* under *key* for *ttl*, so one entry can outlive or
+    # underlive the cache's own lifetime.
+    def set(key : String, value : JSON::Any, now : Time, ttl : Time::Span) : Nil
       return if @ttl <= Time::Span.zero
+
+      ttl = ttl.clamp(Time::Span.zero, MAX_TTL)
+      return if ttl <= Time::Span.zero
 
       ensure_directory
       atomic_write(path(key), {
         "version"    => VERSION,
         "key"        => key,
-        "expires_at" => (now + @ttl).to_unix,
+        "expires_at" => (now + ttl).to_unix,
         "value"      => value,
       }.to_json)
     rescue ex : File::Error
@@ -135,6 +126,24 @@ module Drar
       nil
     end
 
+    # Removes every entry whose key starts with *prefix*, and returns the files
+    # it removed. Entries are matched by their stored key, since a file name is
+    # only a digest.
+    def delete_matching(prefix : String) : Array(String)
+      removed = [] of String
+      Dir.glob(File.join(@directory, "#{FILE_PREFIX}*.json")).each do |file|
+        entry = read_entry(file)
+        key = entry.try(&.["key"]?.try(&.as_s?))
+        next unless key.try(&.starts_with?(prefix))
+
+        File.delete(file)
+        removed << file
+      rescue File::Error
+        nil
+      end
+      removed
+    end
+
     # Removes every entry this cache wrote, including leftover temporary files.
     def clear : Nil
       Dir.glob(File.join(@directory, "#{FILE_PREFIX}*.json*")).each do |file|
@@ -142,6 +151,31 @@ module Drar
       rescue File::Error
         nil
       end
+    end
+
+    # One stored entry, or `nil` when its file is missing, unreadable, corrupt,
+    # foreign, of another version, for another key, or expired at *now*.
+    private def read_entry(file : String, now : Time? = nil, key : String? = nil) : JSON::Any?
+      info = File.info?(file, follow_symlinks: false)
+      # Only a regular file of ours is read: a symlink or another user's file
+      # in a shared directory is not an entry this cache wrote.
+      return unless info.try(&.file?) && info.try(&.owner_id) == LibC.getuid.to_s
+
+      entry = JSON.parse(File.read(file))
+      return unless entry["version"]?.try(&.as_i?) == VERSION
+      return unless key.nil? || entry["key"]?.try(&.as_s?) == key
+
+      if now
+        expires_at = entry["expires_at"]?.try(&.as_i64?)
+        return unless expires_at
+        return if now.to_unix >= expires_at
+      end
+
+      entry
+    rescue File::NotFoundError
+      nil
+    rescue File::Error | JSON::ParseException
+      nil
     end
 
     private def ensure_directory : Nil

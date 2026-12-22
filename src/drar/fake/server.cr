@@ -67,6 +67,25 @@ module Drar
       property verification_uri : String? = nil
       property verification_uri_complete : String? = nil
 
+      # An API path prefix, such as `/v2`, that routing strips while the
+      # recorded call keeps the full path.
+      property path_prefix : String = ""
+
+      # Extra headers every answer carries, for cache tests.
+      property response_headers : HTTP::Headers = HTTP::Headers.new
+
+      # Extra headers for the answers to one request path, merged over
+      # `response_headers`.
+      getter path_headers : Hash(String, HTTP::Headers) = Hash(String, HTTP::Headers).new
+
+      # The ETag of one request path. A request whose `If-None-Match` matches
+      # it is answered `304 Not Modified`.
+      getter etags : Hash(String, String) = Hash(String, String).new
+
+      # A forced failure for one request path: the status and body to answer
+      # with instead of the endpoint's own answer.
+      getter path_failures : Hash(String, Tuple(HTTP::Status, String)) = Hash(String, Tuple(HTTP::Status, String)).new
+
       # Makes the token endpoint answer *token_failure* with *token_failure_body*
       # instead of a token, for the failure paths.
       property token_failure : HTTP::Status? = nil
@@ -186,8 +205,53 @@ module Drar
         body = request.body.try(&.gets_to_end)
         calls << Call.new(request.method, request.path, request.query, request.headers, body)
         context.response.content_type = "application/json"
+        copy_headers(context.response.headers, response_headers)
+        path_headers[request.path]?.try { |headers| copy_headers(context.response.headers, headers) }
 
+        if failure = path_failures[request.path]?
+          context.response.status = failure[0]
+          context.response.print(failure[1])
+          return
+        end
+
+        return if not_modified(context, request)
+
+        strip_path_prefix(request)
         route context, request, body
+      end
+
+      # Removes the optional API path prefix before routing, so a client
+      # pointed at `.../v2` still reaches the same endpoints. The call is
+      # recorded with the full path.
+      private def strip_path_prefix(request : HTTP::Request) : Nil
+        prefix = path_prefix
+        return if prefix.empty?
+
+        path = request.path
+        return unless path == prefix || path.starts_with?("#{prefix}/")
+
+        stripped = path[prefix.size..]?
+        request.path = stripped.nil? || stripped.empty? ? "/" : stripped
+      end
+
+      # Adds every header of *source* to *target*.
+      private def copy_headers(target : HTTP::Headers, source : HTTP::Headers) : Nil
+        source.each do |name, values|
+          values.each { |value| target.add(name, value) }
+        end
+      end
+
+      # Answers a conditional request whose ETag still matches, and otherwise
+      # sends the path's current ETag. Says whether the request was answered.
+      private def not_modified(context : HTTP::Server::Context, request : HTTP::Request) : Bool
+        etag = etags[request.path]?
+        return false unless etag
+
+        context.response.headers["ETag"] = etag
+        return false unless request.headers["If-None-Match"]? == etag
+
+        context.response.status = HTTP::Status::NOT_MODIFIED
+        true
       end
 
       private def route(context : HTTP::Server::Context, request : HTTP::Request, body : String?) : Nil

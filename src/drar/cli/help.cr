@@ -22,17 +22,20 @@ module Drar
         },
         {
           name:    "cache",
-          summary: "How catalog lookups are cached",
+          summary: "How API responses are cached",
           body:    <<-TEXT,
-            Printer manufacturers and models are reference data. A lookup keeps its
-            answer on disk for 24 hours, so repeated commands do not ask the API
-            again.
+            API GET responses are kept on disk and reused while their HTTP headers
+            say they are fresh (Cache-Control max-age, Expires, Age and Date). A
+            stale answer with an ETag is checked with a conditional request.
+            no-store and no-cache are honored, and a mutation drops the entries
+            for the resource it changed. Entries belong to one API URL and one
+            set of credentials.
 
             The cache lives under $XDG_CACHE_HOME/drarctl, or ~/.cache/drarctl.
-            DRAR_CACHE_DIR moves it and DRAR_CACHE_TTL sets its lifetime in seconds;
-            0 disables the cache. With --verbose a cache hit names its cache file.
-            Printer types (FDM, SLA) and filament sizes are built in, so they are
-            never fetched.
+            DRAR_CACHE_DIR moves it and DRAR_CACHE_TTL sets the fallback lifetime
+            in seconds; 0 disables the cache. With --verbose every lookup names its
+            file and says hit, miss, revalidate or invalidate. Printer types (FDM,
+            SLA) and filament sizes are built in, so they are never fetched.
 
             Delete the directory to force a fresh read at any time.
             TEXT

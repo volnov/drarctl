@@ -1,3 +1,4 @@
+require "digest/sha256"
 require "http/client"
 require "json"
 require "log"
@@ -6,6 +7,7 @@ require "uri"
 
 require "./error"
 require "./cache"
+require "./http_cache"
 require "./session"
 require "./version"
 
@@ -454,85 +456,61 @@ module Drar
     end
 
     # `GET /api/printers/manufacturers`: the printer manufacturers catalog,
-    # cached when the client has a cache. *refresh* reads the API again.
+    # cached by its HTTP headers when the client has a cache. *refresh* reads
+    # the API again.
     def printer_manufacturers(refresh : Bool = false) : Array(JSON::Any)
-      cached("manufacturers", refresh) do
-        body = auth_request("GET", PRINTER_MANUFACTURERS_PATH).body
-        json = JSON.parse(body)
-        manufacturers = json.as_a? || json["results"]?.try(&.as_a?)
+      body = auth_request("GET", PRINTER_MANUFACTURERS_PATH, cacheable: true, refresh: refresh).body
+      json = JSON.parse(body)
+      manufacturers = json.as_a? || json["results"]?.try(&.as_a?)
 
-        manufacturers || raise Error.new("the API returned no manufacturer list")
-      end
+      manufacturers || raise Error.new("the API returned no manufacturer list")
+      # An empty catalog is not kept: the API may have answered before the
+      # data was ready.
+      invalidate_cache(PRINTER_MANUFACTURERS_PATH) if manufacturers.empty?
+      manufacturers
     rescue JSON::ParseException
       raise Error.new("the API returned no manufacturer list")
     end
 
-    # The whole printer model catalog, read page by page and cached when the
-    # client has a cache. *refresh* reads the API again.
+    # The whole printer model catalog, read page by page and cached by its
+    # HTTP headers when the client has a cache. *refresh* reads the API again.
     def printer_model_catalog(refresh : Bool = false) : Array(JSON::Any)
-      cached("printer_models", refresh) do
-        records = [] of JSON::Any
-        total = 0
-        cursor = 0_i64
+      records = [] of JSON::Any
+      total = 0
+      cursor = 0_i64
 
-        loop do
-          page = printer_models(cursor, MAX_PAGE_SIZE)
-          total = page.total_count if records.empty?
-          records.concat(page.records)
-          break if page.records.empty?
-          break if page.records.size < MAX_PAGE_SIZE
-          break if total > 0 && records.size >= total
+      loop do
+        page = printer_models(cursor, MAX_PAGE_SIZE, cacheable: true, refresh: refresh)
+        total = page.total_count if records.empty?
+        records.concat(page.records)
+        break if page.records.empty?
+        break if page.records.size < MAX_PAGE_SIZE
+        break if total > 0 && records.size >= total
 
-          last_id = page.records.last["id"]?.try(&.as_i64?)
-          break unless last_id
+        last_id = page.records.last["id"]?.try(&.as_i64?)
+        break unless last_id
 
-          cursor = last_id
-        end
-
-        records
-      end
-    end
-
-    # Reads a catalog through the cache, or straight from the API without one.
-    # An empty catalog is not kept: the API may have answered before the data
-    # was ready.
-    private def cached(key : String, refresh : Bool, & : -> Array(JSON::Any)) : Array(JSON::Any)
-      cache = @cache
-      return yield unless cache
-
-      entry = cache_key(key)
-      file = cache.path(entry)
-      unless refresh
-        if value = cache.get(entry)
-          if list = value.as_a?
-            unless list.empty?
-              Log.trace { "Cache hit key=#{key} file=#{file}" }
-              return list
-            end
-          end
-        end
+        cursor = last_id
       end
 
-      records = yield
-      cache.set(entry, JSON::Any.new(records.map { |record| record })) unless records.empty?
+      # An empty catalog is not kept: the API may have answered before the
+      # data was ready.
+      invalidate_cache(PRINTER_MODELS_PATH) if records.empty?
       records
-    end
-
-    # Entries belong to one API, so two servers never share a catalog, and a
-    # trailing slash or host spelling does not split one API's entries.
-    private def cache_key(key : String) : String
-      scheme = @tls ? "https" : "http"
-      "v#{Cache::VERSION} #{scheme}://#{@host}:#{@port}#{@base_path} #{key}"
     end
 
     # `GET /api/printers/models`: one page of the printer model catalog.
     # *since* is an anchor ID (only models with a larger id are returned),
     # *limit* is the page size, and *filters* carries the API's own parameters
-    # (`manufacturer`, `q`, `sort`, `type`).
+    # (`manufacturer`, `q`, `sort`, `type`). The catalog reader marks its pages
+    # *cacheable*; a direct page read follows the response headers only.
     def printer_models(
       since : Int64 = 0_i64,
       limit : Int32 = DEFAULT_PAGE_SIZE,
       filters : Hash(String, String) = {} of String => String,
+      *,
+      cacheable : Bool = false,
+      refresh : Bool = false,
     ) : Page
       params = {"limit" => limit.to_s}
       params["since"] = since.to_s unless since == 0
@@ -542,7 +520,13 @@ module Drar
         params[name] = value
       end
 
-      response = auth_request("GET", PRINTER_MODELS_PATH, params: params)
+      response = auth_request(
+        "GET",
+        PRINTER_MODELS_PATH,
+        params: params,
+        cacheable: cacheable,
+        refresh: refresh,
+      )
       Page.parse(response.body, 1, limit)
     rescue JSON::ParseException
       raise Error.new("the API returned no model list")
@@ -820,18 +804,33 @@ module Drar
 
     # Sends an authenticated request, refreshing once when the token expired or
     # the API refuses it.
+    #
+    # A GET goes through the HTTP cache when the client has one. *cacheable*
+    # marks reference data that may use the configured lifetime when the
+    # response names none; *refresh* skips the lookup but stores the answer.
     def auth_request(
       method : String,
       endpoint : String,
       params : Hash(String, String)? = nil,
       form : Hash(String, String)? = nil,
       json : String? = nil,
+      cacheable : Bool = false,
+      refresh : Bool = false,
     ) : HTTP::Client::Response
       refresh_if_expired
       token = @session.access_token!
 
       begin
-        exec(method, endpoint, params: params, form: form, json: json, authorization: "Bearer #{token}")
+        exec(
+          method,
+          endpoint,
+          params: params,
+          form: form,
+          json: json,
+          authorization: "Bearer #{token}",
+          cacheable: cacheable,
+          refresh: refresh,
+        )
       rescue ex : UnauthorizedError
         raise ex unless refresh_on_unauthorized?
 
@@ -843,6 +842,8 @@ module Drar
           form: form,
           json: json,
           authorization: "Bearer #{@session.access_token!}",
+          cacheable: cacheable,
+          refresh: refresh,
         )
       end
     end
@@ -914,12 +915,127 @@ module Drar
       form : Hash(String, String)? = nil,
       json : String? = nil,
       authorization : String? = nil,
+      cacheable : Bool = false,
+      refresh : Bool = false,
     ) : HTTP::Client::Response
+      if method.upcase == "GET" && (cache = @cache)
+        return cached_exec(cache, method, endpoint, params, form, json, authorization, cacheable, refresh)
+      end
+
       response = raw_exec(method, endpoint, params: params, form: form, json: json, authorization: authorization)
       error = Error.from_response(response)
       raise error if error
 
+      invalidate_after(method, endpoint) unless method.upcase == "GET"
       response
+    end
+
+    # A GET through the HTTP cache: reuse a fresh entry, revalidate a stale one
+    # with its validator, and store what the headers allow.
+    private def cached_exec(
+      cache : Cache,
+      method : String,
+      endpoint : String,
+      params : Hash(String, String)?,
+      form : Hash(String, String)?,
+      json : String?,
+      authorization : String?,
+      cacheable : Bool,
+      refresh : Bool,
+    ) : HTTP::Client::Response
+      http_cache = HTTPCache.new(cache)
+      key = http_cache_key(method, endpoint, params, authorization)
+      file = cache.path(key)
+      now = Time.utc
+      entry = refresh ? nil : http_cache.lookup(key)
+
+      if entry
+        if entry.fresh?(now)
+          Log.trace { "Cache hit key=#{key} file=#{file}" }
+          return entry.to_response
+        end
+        if entry.validator
+          Log.trace { "Cache revalidate key=#{key} file=#{file}" }
+        else
+          Log.trace { "Cache miss key=#{key} file=#{file}" }
+        end
+      else
+        Log.trace { "Cache miss key=#{key} file=#{file}" }
+      end
+
+      etag = entry.try(&.etag)
+      modified = entry.try(&.last_modified)
+      response = raw_exec(
+        method,
+        endpoint,
+        params: params,
+        form: form,
+        json: json,
+        authorization: authorization,
+        if_none_match: etag,
+        if_modified_since: etag ? nil : modified,
+      )
+
+      if response.status.not_modified? && entry
+        return http_cache.revalidate(key, entry, response, now, cacheable ? cache.ttl : nil).to_response
+      end
+
+      error = Error.from_response(response)
+      raise error if error
+
+      http_cache.store(key, response, now, cacheable ? cache.ttl : nil)
+      response
+    end
+
+    # The key of one request: method, normalized URL, sorted query and the
+    # credential scope, so two accounts never share an answer.
+    private def http_cache_key(
+      method : String,
+      endpoint : String,
+      params : Hash(String, String)?,
+      authorization : String?,
+    ) : String
+      path = "#{@base_path}#{endpoint}"
+      if params && !params.empty?
+        sorted = Hash(String, String).new
+        params.keys.sort!.each { |name| sorted[name] = params[name] }
+        path = "#{path}?#{URI::Params.encode(sorted)}"
+      end
+
+      key = "#{method.upcase} #{request_url(path)}"
+      if authorization
+        key = "#{key} auth=#{Digest::SHA256.hexdigest(authorization)[0, 16]}"
+      end
+      key
+    end
+
+    # Drops cached answers for the resource a successful mutation touched.
+    private def invalidate_after(method : String, endpoint : String) : Nil
+      return if method.upcase == "GET"
+
+      invalidate_cache(resource_path(endpoint))
+    end
+
+    # Removes every GET entry under *path* and traces what it removed.
+    private def invalidate_cache(path : String) : Nil
+      cache = @cache
+      return unless cache
+
+      prefix = "GET #{request_url("#{@base_path}#{path}")}"
+      removed = HTTPCache.new(cache).invalidate(prefix)
+      if file = removed.first?
+        Log.trace { "Cache invalidate path=#{path} file=#{file} removed=#{removed.size}" }
+      else
+        Log.trace { "Cache invalidate path=#{path} removed=0" }
+      end
+    end
+
+    # The resource a path belongs to: `/api/printers/models/1` is printers,
+    # and the account's own records keep their `/api/my/<name>` root.
+    private def resource_path(endpoint : String) : String
+      segments = endpoint.split('/').reject(&.empty?)
+      depth = segments[1]? == "my" ? 3 : 2
+      "/#{segments.first(depth).join('/')}"
     end
 
     private def raw_exec(
@@ -929,12 +1045,16 @@ module Drar
       form : Hash(String, String)? = nil,
       json : String? = nil,
       authorization : String? = nil,
+      if_none_match : String? = nil,
+      if_modified_since : String? = nil,
     ) : HTTP::Client::Response
       headers = HTTP::Headers.new
       headers["Accept"] = "application/json"
       headers["User-Agent"] = @user_agent
       headers["Connection"] = "Keep-Alive"
       headers["Authorization"] = authorization if authorization
+      headers["If-None-Match"] = if_none_match if if_none_match
+      headers["If-Modified-Since"] = if_modified_since if if_modified_since
 
       body = nil
       if form

@@ -38,10 +38,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A session file that is a symlink or another user's is refused, a mode widened
   past `0600` is tightened on read, and `auth logout` warns when it cannot
   remove the file.
-- Catalog lookups are cached for 24 hours under the XDG cache directory;
-  `DRAR_CACHE_DIR` and `DRAR_CACHE_TTL` tune it. Printer types and filament
-  sizes are built-in constants.
-- `--verbose` traces cache hits with the cache file path.
+- API GET responses are cached under the XDG cache directory by their HTTP
+  headers (`Cache-Control`, `Expires`, `Age`, `Date`, `ETag`), with conditional
+  revalidation and mutation invalidation; `DRAR_CACHE_DIR` and
+  `DRAR_CACHE_TTL` tune it. Printer types and filament sizes are built-in
+  constants.
+- `--verbose` traces cache hits, misses, revalidations and invalidations with
+  the cache file path.
 - `auth login` refuses to replace an encrypted session file with a plain one
   when no passphrase is available.
 - `drarctl info` prints the current session's API URL, client id, access token,
