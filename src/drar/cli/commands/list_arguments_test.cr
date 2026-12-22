@@ -73,13 +73,18 @@ class CLICommandsListArgumentsTest < Minitest::Test
   # A command and a flag it declares, passed with an empty value.
   EMPTY_LIST_VALUES = [
     {["requests", "list"], "--query"},
+    {["requests", "list"], "--day-start"},
+    {["requests", "list"], "--day-finish"},
     {["fulfillment-requests", "list"], "--limit"},
     {["fulfillment-requests", "list"], "--state"},
     {["fulfillment-requests", "list"], "--query"},
     {["fulfillment-requests", "list"], "--search"},
     {["fulfillment-requests", "list"], "--sort"},
+    {["fulfillment-requests", "list"], "--day-start"},
+    {["fulfillment-requests", "list"], "--day-finish"},
     {["fulfillment-reports", "list"], "--limit"},
     {["fulfillment-reports", "list"], "--day-start"},
+    {["fulfillment-reports", "list"], "--day-finish"},
     {["printers", "list"], "--limit"},
   ]
 
@@ -322,6 +327,24 @@ class CLICommandsListArgumentsTest < Minitest::Test
     end
   end
 
+  def test_requests_day_filters_pass_through
+    assert_query(
+      ["requests", "list", "--day-start=2025-05-01"],
+      defaults({"day_start" => "2025-05-01"}),
+    )
+    assert_query(
+      ["requests", "list", "--day-finish=2025-06-01"],
+      defaults({"day_end" => "2025-06-01"}),
+    )
+  end
+
+  def test_requests_day_filters_send_together
+    assert_query(
+      ["requests", "list", "--day-start=2025-05-01", "--day-finish=2025-06-01"],
+      defaults({"day_start" => "2025-05-01", "day_end" => "2025-06-01"}),
+    )
+  end
+
   def test_fulfillment_requests_passes_each_filter_through
     [
       {"--query=Tourniquet", "query", "Tourniquet"},
@@ -442,6 +465,24 @@ class CLICommandsListArgumentsTest < Minitest::Test
     end
   end
 
+  def test_fulfillment_requests_day_filters_pass_through
+    assert_query(
+      ["fulfillment-requests", "list", "--day-start=2025-05-01"],
+      defaults({"day_start" => "2025-05-01"}),
+    )
+    assert_query(
+      ["fulfillment-requests", "list", "--day-finish=2025-06-01"],
+      defaults({"day_end" => "2025-06-01"}),
+    )
+  end
+
+  def test_fulfillment_requests_day_filters_send_together
+    assert_query(
+      ["fulfillment-requests", "list", "--day-start=2025-05-01", "--day-finish=2025-06-01"],
+      defaults({"day_start" => "2025-05-01", "day_end" => "2025-06-01"}),
+    )
+  end
+
   def test_fulfillment_reports_passes_each_filter_through
     [
       {"--query=Tourniquet", "query", "Tourniquet"},
@@ -459,6 +500,17 @@ class CLICommandsListArgumentsTest < Minitest::Test
     assert_query(
       ["fulfillment-reports", "list", "--day-finish=2025-06-01"],
       defaults({"day_end" => "2025-06-01", "day_finish" => "2025-06-01"}),
+    )
+  end
+
+  def test_fulfillment_reports_day_filters_send_together
+    assert_query(
+      ["fulfillment-reports", "list", "--day-start=2025-05-01", "--day-finish=2025-06-01"],
+      defaults({
+        "day_start"  => "2025-05-01",
+        "day_end"    => "2025-06-01",
+        "day_finish" => "2025-06-01",
+      }),
     )
   end
 
@@ -633,6 +685,70 @@ class CLICommandsListArgumentsTest < Minitest::Test
     end
   end
 
+  def test_date_filtering_lists_reject_invalid_dates
+    [
+      ["requests", "list"],
+      ["fulfillment-requests", "list"],
+      ["fulfillment-reports", "list"],
+    ].each do |command|
+      {"--day-start", "--day-finish"}.each do |flag|
+        ["2025-13-01", "yesterday", "2025-1-1", "2025-01-01junk", "2025-02-29"].each do |value|
+          assert_usage(
+            command + ["#{flag}=#{value}"],
+            "#{flag} must be a date like YYYY-MM-DD",
+          )
+        end
+      end
+    end
+  end
+
+  def test_date_filtering_lists_reject_a_day_start_after_the_day_finish
+    [
+      ["requests", "list"],
+      ["fulfillment-requests", "list"],
+      ["fulfillment-reports", "list"],
+    ].each do |command|
+      assert_usage(
+        command + ["--day-start=2025-06-02", "--day-finish=2025-06-01"],
+        "--day-start must not be after --day-finish",
+      )
+    end
+  end
+
+  def test_date_filtering_lists_accept_equal_day_start_and_day_finish
+    assert_query(
+      ["requests", "list", "--day-start=2025-06-01", "--day-finish=2025-06-01"],
+      defaults({"day_start" => "2025-06-01", "day_end" => "2025-06-01"}),
+    )
+    assert_query(
+      ["fulfillment-requests", "list", "--day-start=2025-06-01", "--day-finish=2025-06-01"],
+      defaults({"day_start" => "2025-06-01", "day_end" => "2025-06-01"}),
+    )
+    assert_query(
+      ["fulfillment-reports", "list", "--day-start=2025-06-01", "--day-finish=2025-06-01"],
+      defaults({
+        "day_start"  => "2025-06-01",
+        "day_end"    => "2025-06-01",
+        "day_finish" => "2025-06-01",
+      }),
+    )
+  end
+
+  def test_date_filtering_lists_document_the_day_range_flags
+    [
+      ["requests", "list"],
+      ["fulfillment-requests", "list"],
+      ["fulfillment-reports", "list"],
+    ].each do |command|
+      code, output, error = run_cli(command + ["--help"], no_env)
+
+      assert_equal 0, code
+      assert_empty error
+      assert_help output, "--day-start=DATE", "Start date, YYYY-MM-DD"
+      assert_help output, "--day-finish=DATE", "End date, YYYY-MM-DD"
+    end
+  end
+
   def test_several_request_filters_send_together
     assert_query(
       ["requests", "list", "--type=print", "--scope=medical", "--query=Tourniquet", "--special"],
@@ -720,6 +836,66 @@ class CLICommandsListArgumentsTest < Minitest::Test
       assert_empty error
       assert_equal 101, JSON.parse(output).as_a.size
       assert_equal ["page=1&per_page=100", "page=2&per_page=100"], server.calls.map { |call| call.query || "" }
+    end
+  end
+
+  def test_requests_day_filters_apply_to_every_page
+    with_server do |server|
+      server.request_records.clear
+      60.times { |index| server.request_records << JSON.parse(%({"id": #{index + 1}})) }
+
+      code, output, error = run_cli(
+        ["requests", "list", "--limit=51", "--day-start=2025-05-01", "--day-finish=2025-06-01", "--format=json"],
+        api_env(server),
+      )
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal 51, JSON.parse(output).as_a.size
+      assert_equal [
+        {"page" => "1", "per_page" => "50", "day_start" => "2025-05-01", "day_end" => "2025-06-01"},
+        {"page" => "2", "per_page" => "50", "day_start" => "2025-05-01", "day_end" => "2025-06-01"},
+      ], server.calls.map { |call| URI::Params.parse(call.query || "").to_h }
+    end
+  end
+
+  def test_fulfillment_requests_day_filters_apply_to_every_page
+    with_server do |server|
+      server.fulfillment_request_records.clear
+      120.times { |index| server.fulfillment_request_records << JSON.parse(%({"id": #{index + 1}})) }
+
+      code, output, error = run_cli(
+        ["fulfillment-requests", "list", "--limit=101", "--day-start=2025-05-01", "--day-finish=2025-06-01", "--format=json"],
+        api_env(server),
+      )
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal 101, JSON.parse(output).as_a.size
+      assert_equal [
+        {"page" => "1", "per_page" => "100", "day_start" => "2025-05-01", "day_end" => "2025-06-01"},
+        {"page" => "2", "per_page" => "100", "day_start" => "2025-05-01", "day_end" => "2025-06-01"},
+      ], server.calls.map { |call| URI::Params.parse(call.query || "").to_h }
+    end
+  end
+
+  def test_fulfillment_reports_day_filters_apply_to_every_page
+    with_server do |server|
+      server.fulfillment_report_records.clear
+      120.times { |index| server.fulfillment_report_records << JSON.parse(%({"id": #{index + 1}})) }
+
+      code, output, error = run_cli(
+        ["fulfillment-reports", "list", "--limit=101", "--day-start=2025-05-01", "--day-finish=2025-06-01", "--format=json"],
+        api_env(server),
+      )
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal 101, JSON.parse(output).as_a.size
+      assert_equal [
+        {"page" => "1", "per_page" => "100", "day_start" => "2025-05-01", "day_end" => "2025-06-01", "day_finish" => "2025-06-01"},
+        {"page" => "2", "per_page" => "100", "day_start" => "2025-05-01", "day_end" => "2025-06-01", "day_finish" => "2025-06-01"},
+      ], server.calls.map { |call| URI::Params.parse(call.query || "").to_h }
     end
   end
 

@@ -36,9 +36,7 @@ module Drar
         setup_limit parser, flags
         setup_output parser, flags
         setup_search parser, flags
-
-        flags.on parser, "--day-start=DATE", "Start date, YYYY-MM-DD"
-        flags.on parser, "--day-finish=DATE", "End date, YYYY-MM-DD"
+        setup_dates parser, flags
       end
 
       def records_for(options : Options) : Array(Record)
@@ -64,13 +62,10 @@ module Drar
         filters = Hash(String, String).new
 
         add_search filters, options
-        add filters, "day_start", date(options, "day-start")
         # The endpoint declares `day_finish`, but its date-range helper reads
         # `day_end` (the name the API's own specs pass). Send both so the
         # filter keeps working whichever name the API settles on.
-        finish = date(options, "day-finish")
-        add filters, "day_end", finish
-        add filters, "day_finish", finish
+        add_dates filters, options, day_finish: true
 
         filters
       end

@@ -44,6 +44,7 @@ module Drar
         [
           "drarctl requests list",
           "drarctl requests list --type=soldering --limit=10",
+          "drarctl requests list --day-start=2024-01-01 --day-finish=2024-01-31",
           "drarctl requests list --query=\"enclosure\" --sort=created_at",
           "drarctl requests list --region=\"Дніпропетровська\" --special",
         ]
@@ -68,6 +69,7 @@ module Drar
         setup_limit parser, flags
         setup_output parser, flags
         setup_search parser, flags
+        setup_dates parser, flags
 
         flags.on parser, "--type=TYPE", "Request type: #{REQUEST_TYPES.join(" or ")} (default print)"
         flags.on parser, "--scope=SCOPE", "Request scope: #{REQUEST_SCOPES.join(", ")} (default engineering)"
@@ -99,6 +101,7 @@ module Drar
         filters = Hash(String, String).new
 
         add_search filters, options
+        add_dates filters, options
         add filters, "type", choice(options, "type", REQUEST_TYPES)
         add filters, "scope", choice(options, "scope", REQUEST_SCOPES)
         add filters, "difficulty", text(options, "difficulty")

@@ -14,6 +14,7 @@ module Drar
         [
           "drarctl fulfillment-requests list",
           "drarctl fulfillment-requests list --state=archived",
+          "drarctl fulfillment-requests list --day-start=2024-01-01 --day-finish=2024-01-31",
           "drarctl fulfillment-requests list --request-type=print --limit=10",
           "drarctl fulfillment-requests list --query=Tourniquet --sort=created_at",
         ]
@@ -37,6 +38,7 @@ module Drar
         setup_limit parser, flags
         setup_output parser, flags
         setup_search parser, flags
+        setup_dates parser, flags
 
         flags.on parser, "--archived [=BOOL]", "Filter by archived (true when passed alone)"
         flags.on parser, "--state=STATE", "Archive state (not the request state): #{ARCHIVE_STATES.join(", ")}"
@@ -71,6 +73,7 @@ module Drar
       private def filters(options : Options) : Hash(String, String)
         filters = Hash(String, String).new
         add_search filters, options
+        add_dates filters, options
         archived = boolean(options, "archived")
         state = choice(options, "state", ARCHIVE_STATES)
 

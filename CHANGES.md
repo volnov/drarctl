@@ -71,6 +71,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `requests list --region` accepts full Ukrainian region names or the oblast
   name without ` область`, validates them case-insensitively, rejects unknown
   or empty names, and sends their canonical names to the API.
+- `requests list` and `fulfillment-requests list` take `--day-start=DATE` and
+  `--day-finish=DATE`, validate the dates and their order, and forward
+  `day_start`/`day_end` to the API.
+- The date-filtered lists share one validator: an inverted
+  `--day-start`/`--day-finish` range is a usage error on `fulfillment-reports`
+  too.
 
 ### Changed
 

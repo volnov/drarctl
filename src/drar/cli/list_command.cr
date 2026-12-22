@@ -104,6 +104,12 @@ module Drar
         flags.on parser, "--sort=SORT", "Sort order: FIELD or -FIELD, comma separated"
       end
 
+      # Declares the inclusive date range flags shared by lists that filter by day.
+      def setup_dates(parser : OptionParser, flags : Flags) : Nil
+        flags.on parser, "--day-start=DATE", "Start date, YYYY-MM-DD"
+        flags.on parser, "--day-finish=DATE", "End date, YYYY-MM-DD"
+      end
+
       # The fields `--sort` accepts, or `nil` when any field is allowed.
       def sortable_fields : Array(String)?
       end
@@ -396,6 +402,27 @@ module Drar
         end
 
         value
+      end
+
+      # The validated `--day-start` and `--day-finish` values, or `nil` without
+      # the flag. A range that starts after it ends is a usage error.
+      def day_range(options : Options) : {String?, String?}
+        start = date(options, "day-start")
+        finish = date(options, "day-finish")
+        if start && finish && start > finish
+          raise UsageError.new("--day-start must not be after --day-finish")
+        end
+
+        {start, finish}
+      end
+
+      # Adds the date range to *filters* under the API's names. With *day_finish*
+      # also send `day_finish` for the endpoint that declares it but reads `day_end`.
+      def add_dates(filters : Hash(String, String), options : Options, *, day_finish : Bool = false) : Nil
+        start, finish = day_range(options)
+        add filters, "day_start", start
+        add filters, "day_end", finish
+        add filters, "day_finish", finish if day_finish
       end
 
       # Adds *name* to *filters* when *value* is not `nil`.

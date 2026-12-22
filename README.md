@@ -102,10 +102,10 @@ drarctl printer-models list [--limit=N] [--since=ID]
 
 drarctl requests list [--limit=N]
     [--query=TEXT] [-S TEXT] [--search=TEXT] [--type=TYPE]
-    [--scope=SCOPE] [--sort=SORT] [--difficulty=LIST]
-    [--category=LIST] [--filament-type=LIST] [--printer-type=LIST]
-    [--nozzle-diameter=LIST] [--product-color=LIST] [--region=LIST]
-    [--special[=BOOL]] [--special-for-user[=BOOL]]
+    [--scope=SCOPE] [--sort=SORT] [--day-start=DATE] [--day-finish=DATE]
+    [--difficulty=LIST] [--category=LIST] [--filament-type=LIST]
+    [--printer-type=LIST] [--nozzle-diameter=LIST] [--product-color=LIST]
+    [--region=LIST] [--special[=BOOL]] [--special-for-user[=BOOL]]
     [--quality-control[=BOOL]] [--quality-check-passed[=BOOL]]
     [--post-processing-enabled[=BOOL]]
     [--min-product-size=MM] [--max-product-size=MM] [--web]
@@ -113,6 +113,7 @@ drarctl requests get <id>
 
 drarctl fulfillment-requests list [--limit=N]
     [--query=TEXT] [-S TEXT] [--search=TEXT] [--sort=SORT]
+    [--day-start=DATE] [--day-finish=DATE]
     [--archived[=BOOL]] [--state=STATE] [--request-id=ID]
     [--product-code=CODE] [--request-type=TYPE] [--web]
 drarctl fulfillment-requests get <id>
@@ -196,7 +197,11 @@ Values the API constrains are checked first: `requests list --type` and `--reque
 friendly spelling of the fulfillment-requests `archived` filter),
 `--limit` (on every list, local or API-backed), the id and size filters and
 the `<id>` of `get`, `delete` and `update` need a positive number, and
-`--day-start`/`--day-finish` need a `YYYY-MM-DD` date. The local catalog lists
+`--day-start`/`--day-finish` on `requests`, `fulfillment-requests` and
+`fulfillment-reports` need a `YYYY-MM-DD` date, with `--day-start` not after
+`--day-finish`. The dates are inclusive and sent to the API as `day_start` and
+`day_end`; `fulfillment-reports` also sends the endpoint's `day_finish` name.
+The local catalog lists
 validate too: `printers list` takes `--status` (`working`, `updating`, `broken`
 or `maintenance`), `--type` (`FDM` or `SLA`, case-insensitively, or the type id
 `0` or `1`) and a `--manufacturer` that is a positive id or a name, and
