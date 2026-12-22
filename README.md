@@ -91,7 +91,7 @@ drarctl printers create [--model=ID|NAME]
     [--name=NAME --x-size=N --y-size=N --z-size=N --type=ID|NAME
     --manufacturer=ID|NAME]
     [--filament-size=ID|NAME] [--image-url=URL]
-drarctl printers update <id> [--status=STATUS] [flags]
+drarctl printers update <id> --status=STATUS
 drarctl printers delete <id>
 drarctl printer-manufacturers list [--limit=N] [--query=TEXT] [-S TEXT]
     [--search=TEXT] [--sort=SORT] [--web]
@@ -229,9 +229,9 @@ drarctl: printers create: the server rejected these values
 ```
 
 They exit `1`; `--verbose` also traces the raw response body.
-`printers update` validates the values it is given the same way, and
-`--status` takes `working`, `updating`, `broken` or `maintenance`. Use it to
-change a printer's status.
+`printers update` only changes a printer's status: `--status` takes `working`,
+`updating`, `broken` or `maintenance`. The printer's model, manufacturer and
+other fields are not editable, matching the web app.
 
 The discussion commands read and write the community threads, answers and
 comments. `discussion-threads` works on a `--discussable-type` (`Product`,

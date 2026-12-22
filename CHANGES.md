@@ -214,10 +214,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   custom name and also fills the API's required name when no `--model` is given.
   `--filament-size=ID|NAME` replaces `--filament-size-id` and resolves a size
   name from the built-in filament sizes.
-- `printers update` validates its flags like `printers create`: sizes and ids
-  are positive integers, `--printer-type` accepts `FDM` or `SLA` in any case,
-  `--status` takes a known status and empty values are refused before the API
-  is called.
+- `printers update` only changes a printer's status, matching the web app: it
+  takes `--status` and no longer edits any other field. The old `--name`,
+  `--custom-name`, size, `--printer-type`, `--printer-manufacturer-id`,
+  `--printer-model-id`, `--filament-size-id` and `--image-url` flags are
+  removed.
 - `printers status` is removed: change a printer's status with
   `printers update <id> --status`.
 - The `<id>` of `get`, `delete` and `update` commands must be a positive

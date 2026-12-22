@@ -1465,19 +1465,18 @@ class CLICommandsPrintersTest < Minitest::Test
   end
 
   def test_update_validation_error_uses_the_update_action_in_the_headline
-    long_custom_name = "b" * 256
     body = <<-JSON
-      {"success":false,"error":{"fields":{"custom_name":[{"code":"too_long","message":"is too long (maximum is 255 characters)"}]}}}
+      {"success":false,"error":{"fields":{"status":[{"code":"invalid","message":"is not included in the list"}]}}}
       JSON
     with_json_stub(body, HTTP::Status::UNPROCESSABLE_ENTITY) do |url|
       env = {"DRAR_API_URL" => url, "DRAR_ACCESS_TOKEN" => "some-token"}
-      code, output, error = run_cli(["printers", "update", "7", "--custom-name=#{long_custom_name}"], env)
+      code, output, error = run_cli(["printers", "update", "7", "--status=working"], env)
 
       assert_equal 1, code
       assert_empty output
       assert_equal(
         "drarctl: printers update: the server rejected these values\n" \
-        "* --custom-name=#{long_custom_name}: is too long (maximum is 255 characters)\n",
+        "* --status=working: is not included in the list\n",
         error,
       )
     end
@@ -1515,14 +1514,9 @@ class CLICommandsPrintersTest < Minitest::Test
 
   def test_update_maps_api_fields_to_update_flags_not_create_flags
     body = <<-JSON
-      {"success":false,"error":{"fields":{"custom_name":["is missing"],"printer_type":["is missing"],"printer_manufacturer_id":["is missing"],"x_size":["is missing"]}}}
+      {"success":false,"error":{"fields":{"status":["is not included in the list"],"custom_name":["is missing"],"printer_type":["is missing"],"printer_manufacturer_id":["is missing"],"x_size":["is missing"]}}}
       JSON
-    args = [
-      "printers", "update", "7",
-      "--custom-name=Shop",
-      "--printer-type=FDM",
-      "--printer-manufacturer-id=3",
-    ]
+    args = ["printers", "update", "7", "--status=working"]
     with_json_stub(body, HTTP::Status::UNPROCESSABLE_ENTITY) do |url|
       env = {"DRAR_API_URL" => url, "DRAR_ACCESS_TOKEN" => "some-token"}
       code, output, error = run_cli(args, env)
@@ -1531,10 +1525,11 @@ class CLICommandsPrintersTest < Minitest::Test
       assert_empty output
       assert_equal(
         "drarctl: printers update: the server rejected these values\n" \
-        "* --custom-name=Shop: is missing\n" \
-        "* --printer-type=FDM: is missing\n" \
-        "* --printer-manufacturer-id=3: is missing\n" \
-        "* --x-size: is missing\n",
+        "* --status=working: is not included in the list\n" \
+        "* custom_name: is missing\n" \
+        "* printer_type: is missing\n" \
+        "* printer_manufacturer_id: is missing\n" \
+        "* x_size: is missing\n",
         error,
       )
     end
@@ -1544,13 +1539,13 @@ class CLICommandsPrintersTest < Minitest::Test
     body = %({"success":false,"error":{"fields":{"x_size":["is not a number"],"mystery_field":["is missing"]}}})
     with_json_stub(body, HTTP::Status::UNPROCESSABLE_ENTITY) do |url|
       env = {"DRAR_API_URL" => url, "DRAR_ACCESS_TOKEN" => "some-token"}
-      code, output, error = run_cli(["printers", "update", "7", "--x-size=250"], env)
+      code, output, error = run_cli(["printers", "update", "7", "--status=working"], env)
 
       assert_equal 1, code
       assert_empty output
       assert_equal(
         "drarctl: printers update: the server rejected these values\n" \
-        "* --x-size=250: is not a number\n" \
+        "* x_size: is not a number\n" \
         "* mystery_field: is missing\n",
         error,
       )
@@ -1558,15 +1553,15 @@ class CLICommandsPrintersTest < Minitest::Test
   end
 
   def test_verbose_shows_the_api_field_even_when_the_flag_name_matches
-    body = %({"success":false,"error":{"fields":{"x_size":["is not a number"]}}})
+    body = %({"success":false,"error":{"fields":{"status":["is not included in the list"]}}})
     with_json_stub(body, HTTP::Status::UNPROCESSABLE_ENTITY) do |url|
       env = {"DRAR_API_URL" => url, "DRAR_ACCESS_TOKEN" => "some-token"}
-      code, output, error = run_cli(["printers", "update", "7", "--x-size=250", "--verbose"], env)
+      code, output, error = run_cli(["printers", "update", "7", "--status=working", "--verbose"], env)
 
       assert_equal 1, code
       assert_empty output
-      assert_includes error, "* --x-size=250 (x_size): is not a number\n"
-      refute_includes error, "(x_size) (x_size)"
+      assert_includes error, "* --status=working (status): is not included in the list\n"
+      refute_includes error, "(status) (status)"
     end
   end
 
@@ -1873,20 +1868,41 @@ class CLICommandsPrintersTest < Minitest::Test
       "no example uses --model without --name"
   end
 
-  def test_update_sends_a_put_with_only_the_provided_fields
-    with_server do |server|
-      code, _output, error = run_cli(["printers", "update", "7", "--custom-name=Bar"], api_env(server))
+  def test_create_help_lists_the_filament_sizes
+    code, output, error = run_cli(["printers", "create", "--help"], no_env)
 
-      assert_equal 0, code
-      assert_empty error
+    assert_equal 0, code
+    assert_empty error
+    line = output.lines.find(&.strip.starts_with?("--filament-size=ID|NAME"))
+    assert line, "the help does not list --filament-size=ID|NAME"
+    assert_includes line.not_nil!, "(3, 1.75, n/a, 2.85)"
+  end
 
-      call = server.calls.last
-      assert_equal "PUT", call.method
-      assert_equal "#{Drar::Client::USER_PRINTERS_PATH}/7", call.path
+  def test_update_refuses_every_removed_field_flag
+    {
+      "--name=Workshop"                                => "drarctl: unknown flag --name=Workshop\n",
+      "--x-size=250"                                   => "drarctl: unknown flag --x-size=250\n",
+      "--y-size=210"                                   => "drarctl: unknown flag --y-size=210\n",
+      "--z-size=220"                                   => "drarctl: unknown flag --z-size=220\n",
+      "--type=FDM"                                     => "drarctl: unknown flag --type=FDM\n",
+      "--manufacturer=1"                               => "drarctl: unknown flag --manufacturer=1\n",
+      "--model=10"                                     => "drarctl: unknown flag --model=10\n",
+      "--filament-size=3"                              => "drarctl: unknown flag --filament-size=3\n",
+      "--image-url=https://example.test/prusa-mk4.png" => "drarctl: unknown flag --image-url=https://example.test/prusa-mk4.png\n",
+      "--custom-name=Workshop"                         => "drarctl: unknown flag --custom-name=Workshop\n",
+      "--printer-type=FDM"                             => "drarctl: unknown flag --printer-type=FDM\n",
+      "--printer-manufacturer-id=1"                    => "drarctl: unknown flag --printer-manufacturer-id=1\n",
+      "--printer-model-id=10"                          => "drarctl: unknown flag --printer-model-id=10\n",
+      "--filament-size-id=3"                           => "drarctl: unknown flag --filament-size-id=3\n",
+    }.each do |flag, message|
+      with_server do |server|
+        code, output, error = run_cli(["printers", "update", "7", flag], signed_out_env(server))
 
-      body = JSON.parse(call.body.not_nil!)
-      assert_equal "Bar", body["custom_name"].as_s
-      refute body.as_h.has_key?("name")
+        assert_equal 2, code, flag
+        assert_empty output, flag
+        assert_equal message, error, flag
+        assert_empty server.calls, flag
+      end
     end
   end
 
@@ -1916,10 +1932,13 @@ class CLICommandsPrintersTest < Minitest::Test
 
       assert_equal 0, code
       assert_empty error
+      assert_equal ["/api/user_printers/status/7"], server.calls.map(&.path)
 
       call = server.calls.last
       assert_equal "PUT", call.method
-      assert_equal "#{Drar::Client::USER_PRINTERS_PATH}/status/7", call.path
+      assert_equal "/api/user_printers/status/7", call.path
+      body = JSON.parse(call.body.not_nil!)
+      assert_equal "updating", body["status"].as_s
     end
   end
 
@@ -1937,6 +1956,32 @@ class CLICommandsPrintersTest < Minitest::Test
     assert_equal 0, code
     assert_empty error
     assert_includes output, "Usage: drarctl printers update <id> [flags]"
+  end
+
+  def test_update_help_documents_only_status
+    code, output, error = run_cli(["printers", "update", "--help"], no_env)
+
+    assert_equal 0, code
+    assert_empty error
+    assert_includes output, "--status=STATUS"
+    [
+      "--name",
+      "--x-size",
+      "--y-size",
+      "--z-size",
+      "--type",
+      "--manufacturer",
+      "--model",
+      "--filament-size",
+      "--image-url",
+      "--custom-name",
+      "--printer-type",
+      "--printer-manufacturer-id",
+      "--printer-model-id",
+      "--filament-size-id",
+    ].each do |flag|
+      refute_includes output, flag
+    end
   end
 
   def test_update_rejects_an_unknown_status_before_the_api_call
@@ -1996,18 +2041,21 @@ class CLICommandsPrintersTest < Minitest::Test
     assert_equal statuses, advertised_statuses(update_output)
   end
 
-  def test_update_with_maintenance_status_calls_the_status_endpoint
-    with_server do |server|
-      code, _output, error = run_cli(["printers", "update", "7", "--status=maintenance"], api_env(server))
+  def test_update_accepts_every_printer_status
+    ["working", "updating", "broken", "maintenance"].each do |status|
+      with_server do |server|
+        code, _output, error = run_cli(["printers", "update", "7", "--status=#{status}"], api_env(server))
 
-      assert_equal 0, code
-      assert_empty error
+        assert_equal 0, code, status
+        assert_empty error, status
+        assert_equal ["/api/user_printers/status/7"], server.calls.map(&.path), status
 
-      call = server.calls.last
-      assert_equal "PUT", call.method
-      assert_equal "#{Drar::Client::USER_PRINTERS_PATH}/status/7", call.path
-      body = JSON.parse(call.body.not_nil!)
-      assert_equal "maintenance", body["status"].as_s
+        call = server.calls.last
+        assert_equal "PUT", call.method, status
+        assert_equal "/api/user_printers/status/7", call.path, status
+        body = JSON.parse(call.body.not_nil!)
+        assert_equal status, body["status"].as_s, status
+      end
     end
   end
 
@@ -2038,16 +2086,14 @@ class CLICommandsPrintersTest < Minitest::Test
   end
 
   def test_update_refuses_an_id_that_is_not_a_positive_number_before_the_api_call
-    [["--name=Workshop"], ["--status=working"]].each do |flags|
-      ["0", "-1", "abc", "1.5", "2147483648"].each do |id|
-        with_server do |server|
-          code, output, error = run_cli(["printers", "update"] + flags + ["--", id], api_env(server))
+    ["0", "-1", "abc", "1.5", "2147483648"].each do |id|
+      with_server do |server|
+        code, output, error = run_cli(["printers", "update", "--status=working", "--", id], api_env(server))
 
-          assert_equal 2, code
-          assert_empty output
-          assert_equal "drarctl: printers update id needs a positive number\n", error
-          assert_empty server.calls
-        end
+        assert_equal 2, code
+        assert_empty output
+        assert_equal "drarctl: printers update id needs a positive number\n", error
+        assert_empty server.calls
       end
     end
   end
@@ -3453,13 +3499,13 @@ class CLICommandsPrintersTest < Minitest::Test
     assert_create_usage_exactly(create_args_without("name"), "printers create needs --name")
   end
 
-  def test_update_without_fields_is_a_usage_error
+  def test_update_without_status_is_a_usage_error
     with_server do |server|
       code, output, error = run_cli(["printers", "update", "7"], api_env(server))
 
       assert_equal 2, code
       assert_empty output
-      assert_match "printers update needs at least one field", error
+      assert_equal "drarctl: printers update needs --status\n", error
       assert_empty server.calls
     end
   end

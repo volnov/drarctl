@@ -211,7 +211,6 @@ module Drar
     MY_NOTIFICATIONS_PATH         = "/api/my/notifications"
     MY_USER_NOTIFICATIONS_PATH    = "/api/my/user_notifications"
     MY_NOTIFICATION_SETTINGS_PATH = "/api/my/settings/notifications"
-    MY_DICTIONARY_PATH            = "/api/my/dictionary"
 
     DEVICE_CODE_GRANT = "urn:ietf:params:oauth:grant-type:device_code"
 
@@ -466,20 +465,6 @@ module Drar
       end
     rescue JSON::ParseException
       raise Error.new("the API returned no manufacturer list")
-    end
-
-    # `GET /api/my/dictionary`: the account's enum values, such as the
-    # filament sizes.
-    def dictionary : JSON::Any
-      JSON.parse(auth_request("GET", MY_DICTIONARY_PATH).body)
-    rescue JSON::ParseException
-      raise Error.new("the API returned no dictionary")
-    end
-
-    # The filament sizes the dictionary lists, each with an `id` and a `size`.
-    def filament_sizes : Array(JSON::Any)
-      sizes = dictionary["filament_sizes"]?.try(&.as_a?)
-      sizes || raise Error.new("the API returned no filament size list")
     end
 
     # The whole printer model catalog, read page by page and cached when the

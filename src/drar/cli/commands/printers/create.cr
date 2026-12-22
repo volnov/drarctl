@@ -61,7 +61,7 @@ module Drar
         flags.on parser, "--type=ID|NAME", "Printer type: #{TYPES.join(" or ")}, or the type id 0 or 1 (required unless --model is given; overrides it)"
         flags.on parser, "--manufacturer=ID|NAME", "Printer manufacturer id or case-insensitive name; a number is an id (required unless --model is given; overrides it)"
         flags.on parser, "--model=ID|NAME", "Printer model id or name; fills the other fields"
-        flags.on parser, "--filament-size=ID|NAME", "Filament size id or case-insensitive name; a number is an id (overrides the model)"
+        flags.on parser, "--filament-size=ID|NAME", "Filament size id or case-insensitive name (#{Dictionary::FILAMENT_SIZES.values.join(", ")}); a number is an id (overrides the model)"
         flags.on parser, "--image-url=URL", "Printer image URL (overrides the model)"
       end
 
