@@ -45,7 +45,7 @@ class CLICommandsListArgumentsTest < Minitest::Test
     {"--printer-type=0", "printer_type", "0"},
     {"--nozzle-diameter=0.4,0.6", "nozzle_diameter", "0.4,0.6"},
     {"--product-color=black,white", "color", "black,white"},
-    {"--region=kharkiv", "region", "kharkiv"},
+    {"--region=харківська область", "region", "Харківська область"},
     {"--owned-request=7", "owned_request", "7"},
     {"--min-product-size=10", "min_product_size", "10"},
     {"--max-product-size=250", "max_product_size", "250"},

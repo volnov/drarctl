@@ -1,5 +1,6 @@
 require "json"
 require "minitest/autorun"
+require "uri"
 
 require "../../cli"
 require "../test_helper"
@@ -10,6 +11,11 @@ class CLICommandsRequestsTest < Minitest::Test
 
   def no_env : Hash(String, String)
     Hash(String, String).new
+  end
+
+  # The parameters of the last API call, decoded.
+  private def query(server : Drar::Fake::Server) : URI::Params
+    URI::Params.parse(server.calls.last.query || "")
   end
 
   def test_list_writes_one_aligned_row_per_request
@@ -163,6 +169,149 @@ class CLICommandsRequestsTest < Minitest::Test
     assert_equal 2, code
     assert_empty output
     assert_match "requests list takes no arguments", error
+  end
+
+  def test_list_forwards_a_region
+    with_server do |server|
+      code, _output, error = run_cli(["requests", "list", "--region=Харківська область"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "Харківська область", query(server)["region"]?
+    end
+  end
+
+  def test_list_forwards_several_regions_in_one_parameter
+    with_server do |server|
+      code, _output, error = run_cli(
+        ["requests", "list", "--region=Київська область,Львівська область"],
+        api_env(server),
+      )
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal ["Київська область,Львівська область"], query(server).fetch_all("region")
+    end
+  end
+
+  def test_list_region_ignores_case_and_surrounding_space
+    with_server do |server|
+      code, _output, error = run_cli(["requests", "list", "--region=  харківська область  "], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "Харківська область", query(server)["region"]?
+    end
+  end
+
+  def test_list_forwards_a_short_oblast_name
+    with_server do |server|
+      code, _output, error = run_cli(["requests", "list", "--region=Харківська"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "Харківська область", query(server)["region"]?
+    end
+  end
+
+  def test_list_forwards_a_short_oblast_name_that_was_previously_unknown
+    with_server do |server|
+      code, _output, error = run_cli(["requests", "list", "--region=Одеська"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "Одеська область", query(server)["region"]?
+    end
+  end
+
+  def test_list_forwards_a_mixed_list_of_short_and_full_region_names
+    with_server do |server|
+      code, _output, error = run_cli(
+        ["requests", "list", "--region=Київська,Львівська область"],
+        api_env(server),
+      )
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal ["Київська область,Львівська область"], query(server).fetch_all("region")
+    end
+  end
+
+  def test_list_region_ignores_case_and_surrounding_space_for_a_short_name
+    with_server do |server|
+      code, _output, error = run_cli(["requests", "list", "--region=  харківська  "], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "Харківська область", query(server)["region"]?
+    end
+  end
+
+  def test_list_refuses_an_unknown_region_after_a_known_one
+    with_server do |server|
+      code, output, error = run_cli(
+        ["requests", "list", "--region=Київська область,Невідома"],
+        api_env(server),
+      )
+
+      assert_equal 2, code
+      assert_empty output
+      assert_includes error, "--region has an unknown region: Невідома"
+      assert_empty server.calls
+    end
+  end
+
+  def test_list_region_ignores_case_for_ukrainian_letters
+    with_server do |server|
+      code, _output, error = run_cli(["requests", "list", "--region=івано-франківська область"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "Івано-Франківська область", query(server)["region"]?
+    end
+  end
+
+  def test_list_region_accepts_the_autonomous_republic_without_an_oblast_suffix
+    with_server do |server|
+      code, _output, error = run_cli(["requests", "list", "--region=автономна республіка крим"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "Автономна Республіка Крим", query(server)["region"]?
+    end
+  end
+
+  def test_list_refuses_an_unknown_region
+    with_server do |server|
+      code, output, error = run_cli(["requests", "list", "--region=Невідома"], api_env(server))
+
+      assert_equal 2, code
+      assert_empty output
+      assert_includes error, "--region has an unknown region: Невідома"
+      assert_empty server.calls
+    end
+  end
+
+  def test_list_refuses_an_empty_region_in_the_list
+    with_server do |server|
+      code, output, error = run_cli(["requests", "list", "--region=Харківська область,"], api_env(server))
+
+      assert_equal 2, code
+      assert_empty output
+      assert_includes error, "--region has an empty region name"
+      assert_empty server.calls
+    end
+  end
+
+  def test_list_refuses_an_empty_region_value
+    with_server do |server|
+      code, output, error = run_cli(["requests", "list", "--region="], api_env(server))
+
+      assert_equal 2, code
+      assert_empty output
+      assert_includes error, "--region needs a value"
+      assert_empty server.calls
+    end
   end
 
   def test_list_keeps_a_fixed_field_order_even_when_values_are_missing

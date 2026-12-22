@@ -265,6 +265,13 @@ next line), `progress` (`reserved / printed / shipped`), `deadline_date`,
 `size` and `filament_size`. A field
 the API leaves out is a blank cell (or `null` in JSON), and nested objects
 are never dumped as JSON. `get` renders one record as a key/value table.
+
+`requests list --region` takes the web app's Ukrainian region names, either
+full (`Дніпропетровська область`) or the oblast name without the ` область`
+suffix (`Дніпропетровська`), comma separated. Names are matched
+case-insensitively, trimmed and sent in their canonical full spelling; an
+unknown or empty name is a usage error.
+
 `requests get` groups selected text output into `product` (name, variant and
 pressman images), `location` (locality, region and country), `print_details`
 (arrays joined by commas, filament type IDs mapped to names, HTML stripped and

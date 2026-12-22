@@ -10,12 +10,42 @@ module Drar
       getter action : String = "list"
       getter summary : String = "List the requests available to the account"
 
+      # The region names the web app knows. The API matches them against the
+      # request's stored region exactly.
+      REGIONS = [
+        "Автономна Республіка Крим",
+        "Вінницька область",
+        "Волинська область",
+        "Дніпропетровська область",
+        "Донецька область",
+        "Житомирська область",
+        "Закарпатська область",
+        "Запорізька область",
+        "Івано-Франківська область",
+        "Київська область",
+        "Кіровоградська область",
+        "Луганська область",
+        "Львівська область",
+        "Миколаївська область",
+        "Одеська область",
+        "Полтавська область",
+        "Рівненська область",
+        "Сумська область",
+        "Тернопільська область",
+        "Харківська область",
+        "Херсонська область",
+        "Хмельницька область",
+        "Черкаська область",
+        "Чернівецька область",
+        "Чернігівська область",
+      ]
+
       def examples : Array(String)
         [
           "drarctl requests list",
           "drarctl requests list --type=soldering --limit=10",
           "drarctl requests list --query=\"enclosure\" --sort=created_at",
-          "drarctl requests list --region=kharkiv --special",
+          "drarctl requests list --region=\"Дніпропетровська\" --special",
         ]
       end
 
@@ -78,7 +108,7 @@ module Drar
         add filters, "printer_type", text(options, "printer-type")
         add filters, "nozzle_diameter", text(options, "nozzle-diameter")
         add filters, "color", text(options, "product-color")
-        add filters, "region", text(options, "region")
+        add filters, "region", region(options)
         add filters, "owned_request", optional_positive(options, "owned-request").try(&.to_s)
         add filters, "special", boolean(options, "special")
         add filters, "special_for_user", boolean(options, "special-for-user")
@@ -89,6 +119,28 @@ module Drar
         add filters, "max_product_size", optional_positive(options, "max-product-size").try(&.to_s)
 
         filters
+      end
+
+      # The comma-separated regions, checked against the web app's names and
+      # returned in their canonical spelling.
+      private def region(options : Options) : String?
+        value = text(options, "region")
+        return unless value
+
+        names = value.split(',').map(&.strip)
+        raise UsageError.new("--region has an empty region name") if names.any?(&.empty?)
+
+        names.map do |name|
+          region = REGIONS.find { |known| region_key(known) == region_key(name) }
+          raise UsageError.new("--region has an unknown region: #{name}") unless region
+
+          region
+        end.join(',')
+      end
+
+      # A region matches by its full or short name, ignoring case.
+      private def region_key(name : String) : String
+        name.downcase.rchop(" область")
       end
 
       # One request as a row. Every column is present even when the record

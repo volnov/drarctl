@@ -68,6 +68,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `notifications list|get|read` reads the account's notifications (scope
   `notifications`). `list` shows every notification, and `list --unread` reads
   the unread ones from the active endpoint.
+- `requests list --region` accepts full Ukrainian region names or the oblast
+  name without ` область`, validates them case-insensitively, rejects unknown
+  or empty names, and sends their canonical names to the API.
 
 ### Changed
 
