@@ -207,8 +207,17 @@ then fills in that model's details. `--name`, `--x-size`, `--y-size`,
 `--printer-manufacturer-id` override them, and are all required when no
 `--model` is given. It reports every missing required flag at once. Sizes and
 ids must be positive integers and no flag takes an empty value. A bad value
-stops with a usage error (exit `2`) before the API is called; the API's `422`
-validation errors are reported as errors.
+stops with a usage error (exit `2`) before the API is called. The API's `422`
+validation errors are printed on stderr with an action headline and one
+`* field: message` bullet per field, for example:
+
+```text
+drarctl: printers create: the server rejected these values
+* name: Це поле не може бути порожнім.
+* x_size: Це поле не може бути порожнім.
+```
+
+They exit `1`; `--verbose` also traces the raw response body.
 `printers update` validates the values it is given the same way, and
 `--status` takes `working`, `updating`, `broken` or `maintenance`. Use it to
 change a printer's status.
@@ -289,7 +298,7 @@ revokes the connection.
 | `--web`            | `DRAR_WEB_URL`   | `https://app.drukarmy.org.ua`       | Open a list in the web app (a list flag)      |
 | `--color`          | —                | on a TTY                           | Colorize text output                          |
 | `--no-color`       | —                | —                                  | Do not colorize text output                   |
-| `--verbose`        | —                | off                                | Trace each request and response to stderr     |
+| `--verbose`        | —                | off                                | Trace requests, responses and raw error bodies to stderr |
 | `--insecure`       | —                | off                                | Skip TLS certificate verification             |
 | `-h`, `--help`     | —                | —                                  | Help for the program, a resource or an action |
 | `--version`        | —                | —                                  | Print the version and what it was built from  |
@@ -343,7 +352,8 @@ Response status=200 OK headers=HTTP::Headers{...} body={...}
 ```
 
 The request line carries the method, URL, headers and body, credentials
-included. The response line carries the status, headers and body. The User-Agent
+included. The response line carries the status, headers and body, including the
+raw validation body that normal errors summarize as field bullets. The User-Agent
 (`drarctl/v<version> (<os>/<arch>)`, for example
 `drarctl/v0.1.0 (linux/amd64)`) is visible in the request headers. The payload
 stays on stdout, so a verbose run still composes with `jq` or a file redirect.

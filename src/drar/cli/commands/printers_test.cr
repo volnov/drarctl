@@ -19,10 +19,11 @@ class CLICommandsPrintersTest < Minitest::Test
     ["auth", "login", "--client-id=#{Drar::Fake::Server::CLIENT_ID}"]
   end
 
-  # An in-process server answering every request with *body*, for response
-  # shapes the fake printer endpoint cannot produce.
-  private def with_json_stub(body : String, &)
+  # An in-process server answering every request with *body* and *status*, for
+  # response shapes the fake printer endpoint cannot produce.
+  private def with_json_stub(body : String, status : HTTP::Status = HTTP::Status::OK, &)
     server = HTTP::Server.new do |context|
+      context.response.status = status
       context.response.content_type = "application/json"
       context.response.print body
     end
@@ -758,14 +759,180 @@ class CLICommandsPrintersTest < Minitest::Test
 
       assert_equal 1, code
       assert_empty output
-      assert_includes error, "Something is not valid:\n- name: is too long (maximum is 255 characters)"
+      assert_equal(
+        "drarctl: printers create: the server rejected these values\n" \
+        "* name: is too long (maximum is 255 characters)\n",
+        error,
+      )
+      refute_includes error, %({"success":false})
+      refute_includes error, %("code":"too_long")
       assert_equal 1, server.calls.size
 
       call = server.calls.last
       assert_equal "POST", call.method
-      assert_equal Drar::Client::USER_PRINTERS_PATH, call.path
+      assert_equal "/api/user_printers", call.path
       body = JSON.parse(call.body.not_nil!)
       assert_equal 256, body["name"].as_s.size
+    end
+  end
+
+  def test_create_reports_every_validation_field_from_the_api
+    with_server do |server|
+      long_name = "a" * 256
+      long_custom_name = "b" * 256
+      args = create_args({"name" => long_name, "custom-name" => long_custom_name})
+      code, output, error = run_cli(args, api_env(server))
+
+      assert_equal 1, code
+      assert_empty output
+      assert_equal(
+        "drarctl: printers create: the server rejected these values\n" \
+        "* name: is too long (maximum is 255 characters)\n" \
+        "* custom_name: is too long (maximum is 255 characters)\n",
+        error,
+      )
+      assert_equal 1, server.calls.size
+
+      call = server.calls.last
+      assert_equal "POST", call.method
+      assert_equal "/api/user_printers", call.path
+      body = JSON.parse(call.body.not_nil!)
+      assert_equal 256, body["name"].as_s.size
+      assert_equal 256, body["custom_name"].as_s.size
+    end
+  end
+
+  def test_verbose_create_validation_error_traces_the_raw_response_body
+    with_server do |server|
+      long_name = "a" * 256
+      code, output, error = run_cli(create_args({"name" => long_name}) + ["--verbose"], api_env(server))
+
+      assert_equal 1, code
+      assert_empty output
+      assert_includes(
+        error,
+        "drarctl: printers create: the server rejected these values\n" \
+        "* name: is too long (maximum is 255 characters)\n",
+      )
+      assert_includes(
+        error,
+        %({"success":false,"error":{"fields":{"name":[{"code":"too_long","message":"is too long (maximum is 255 characters)"}]}}}),
+      )
+      assert_equal 1, server.calls.size
+
+      call = server.calls.last
+      assert_equal "POST", call.method
+      assert_equal "/api/user_printers", call.path
+      body = JSON.parse(call.body.not_nil!)
+      assert_equal 256, body["name"].as_s.size
+    end
+  end
+
+  def test_update_validation_error_uses_the_update_action_in_the_headline
+    long_custom_name = "b" * 256
+    body = <<-JSON
+      {"success":false,"error":{"fields":{"custom_name":[{"code":"too_long","message":"is too long (maximum is 255 characters)"}]}}}
+      JSON
+    with_json_stub(body, HTTP::Status::UNPROCESSABLE_ENTITY) do |url|
+      env = {"DRAR_API_URL" => url, "DRAR_ACCESS_TOKEN" => "some-token"}
+      code, output, error = run_cli(["printers", "update", "7", "--custom-name=#{long_custom_name}"], env)
+
+      assert_equal 1, code
+      assert_empty output
+      assert_equal(
+        "drarctl: printers update: the server rejected these values\n" \
+        "* custom_name: is too long (maximum is 255 characters)\n",
+        error,
+      )
+    end
+  end
+
+  def test_a_non_field_api_error_shows_only_the_api_message
+    with_json_stub(%({"error":"unknown record"}), HTTP::Status::UNPROCESSABLE_ENTITY) do |url|
+      env = {"DRAR_API_URL" => url, "DRAR_ACCESS_TOKEN" => "some-token"}
+      code, output, error = run_cli(["printers", "list"], env)
+
+      assert_equal 1, code
+      assert_empty output
+      assert_equal "drarctl: unknown record\n", error
+      refute_includes error, "the server rejected these values"
+      refute_includes error, "* "
+    end
+  end
+
+  def test_an_empty_422_response_falls_back_to_the_refused_request_message
+    with_json_stub("", HTTP::Status::UNPROCESSABLE_ENTITY) do |url|
+      env = {"DRAR_API_URL" => url, "DRAR_ACCESS_TOKEN" => "some-token"}
+      code, output, error = run_cli(["printers", "list"], env)
+
+      assert_equal 1, code
+      assert_empty output
+      assert_equal "drarctl: the API refused the request\n", error
+    end
+  end
+
+  def test_a_malformed_422_response_falls_back_to_the_refused_request_message
+    with_json_stub("not json", HTTP::Status::UNPROCESSABLE_ENTITY) do |url|
+      env = {"DRAR_API_URL" => url, "DRAR_ACCESS_TOKEN" => "some-token"}
+      code, output, error = run_cli(["printers", "list"], env)
+
+      assert_equal 1, code
+      assert_empty output
+      assert_equal "drarctl: the API refused the request\n", error
+    end
+  end
+
+  def test_a_422_response_without_usable_fields_falls_back_to_the_refused_request_message
+    [
+      %({"success":false}),
+      %({"success":false,"error":{"fields":{}}}),
+      %({"success":false,"error":{"fields":[]}}),
+      %({"success":false,"error":{"fields":{"name":"not an array"}}}),
+    ].each do |body|
+      with_json_stub(body, HTTP::Status::UNPROCESSABLE_ENTITY) do |url|
+        env = {"DRAR_API_URL" => url, "DRAR_ACCESS_TOKEN" => "some-token"}
+        code, output, error = run_cli(["printers", "list"], env)
+
+        assert_equal 1, code, body
+        assert_empty output, body
+        assert_equal "drarctl: the API refused the request\n", error, body
+      end
+    end
+  end
+
+  def test_a_404_response_without_an_explanation_falls_back_to_the_refused_request_message
+    with_json_stub("", HTTP::Status::NOT_FOUND) do |url|
+      env = {"DRAR_API_URL" => url, "DRAR_ACCESS_TOKEN" => "some-token"}
+      code, output, error = run_cli(["printers", "list"], env)
+
+      assert_equal 1, code
+      assert_empty output
+      assert_equal "drarctl: the API refused the request\n", error
+    end
+  end
+
+  def test_a_500_response_without_an_explanation_falls_back_to_the_server_failure_message
+    with_json_stub("", HTTP::Status::INTERNAL_SERVER_ERROR) do |url|
+      env = {"DRAR_API_URL" => url, "DRAR_ACCESS_TOKEN" => "some-token"}
+      code, output, error = run_cli(["printers", "list"], env)
+
+      assert_equal 1, code
+      assert_empty output
+      assert_equal "drarctl: the API failed to serve the request\n", error
+    end
+  end
+
+  def test_a_401_response_without_an_explanation_remains_refused_credentials
+    with_json_stub("", HTTP::Status::UNAUTHORIZED) do |url|
+      env = {"DRAR_API_URL" => url, "DRAR_ACCESS_TOKEN" => "some-token"}
+      code, output, error = run_cli(["printers", "list"], env)
+
+      assert_equal 4, code
+      assert_empty output
+      assert_includes error, "refused the credentials"
+      assert_includes error, url
+      assert_includes error, "drarctl auth login"
+      refute_includes error, "the server rejected these values"
     end
   end
 
@@ -778,7 +945,7 @@ class CLICommandsPrintersTest < Minitest::Test
       assert_instance_of Drar::ClientError, error
       assert_equal 422, error.response.try(&.status_code)
       assert_equal(
-        "Something is not valid:\n- x_size: This field cannot be null.\n- y_size: This field cannot be null.\n- z_size: This field cannot be null.\n- printer_manufacturer_id: This field cannot be null.",
+        "the server rejected these values\n* x_size: This field cannot be null.\n* y_size: This field cannot be null.\n* z_size: This field cannot be null.\n* printer_manufacturer_id: This field cannot be null.",
         error.message.to_s,
       )
       assert_equal "POST", server.calls.last.method
@@ -837,7 +1004,7 @@ class CLICommandsPrintersTest < Minitest::Test
       end
 
       assert_equal 422, error.response.try(&.status_code)
-      assert_match "name: This field cannot be null.", error.message.to_s
+      assert_equal "the server rejected these values\n* name: This field cannot be null.", error.message.to_s
     end
   end
 

@@ -9,7 +9,17 @@ module Drar
     # raised for one.
     getter response : HTTP::Client::Response?
 
-    def initialize(message : String? = nil, cause : Exception? = nil, *, @response : HTTP::Client::Response? = nil)
+    # The field-level validation errors the API sent, as `{field, message}`
+    # pairs in body order.
+    getter field_errors : Array(Tuple(String, String))
+
+    def initialize(
+      message : String? = nil,
+      cause : Exception? = nil,
+      *,
+      @response : HTTP::Client::Response? = nil,
+      @field_errors : Array(Tuple(String, String)) = [] of Tuple(String, String),
+    )
       super(message, cause)
     end
 
@@ -19,13 +29,18 @@ module Drar
       status = response.status
       return if status.code < 400
 
-      message = explanation(response.body) || generic_message(status)
+      fields = field_errors_from(response.body)
+      message = if fields.empty?
+                  explanation(response.body) || generic_message(status)
+                else
+                  validation_message(fields)
+                end
 
       case
-      when status.unauthorized? then UnauthorizedError.new(message, response: response)
-      when status.client_error? then ClientError.new(message, response: response)
-      when status.server_error? then ServerError.new(message, response: response)
-      else                           Error.new(message, response: response)
+      when status.unauthorized? then UnauthorizedError.new(message, response: response, field_errors: fields)
+      when status.client_error? then ClientError.new(message, response: response, field_errors: fields)
+      when status.server_error? then ServerError.new(message, response: response, field_errors: fields)
+      else                           Error.new(message, response: response, field_errors: fields)
       end
     end
 
@@ -79,41 +94,67 @@ module Drar
     end
 
     private def self.fields_message(fields : JSON::Any?) : String?
-      hash = fields.try(&.as_h?)
-      return unless hash
+      entries = field_entries(fields)
+      return if entries.empty?
 
-      messages = [] of String
-      hash.each do |field, entries|
-        list = entries.as_a?
+      validation_message(entries)
+    end
+
+    # The field errors the response carries, when they are what the body
+    # explains. A top-level message or string error takes precedence.
+    private def self.field_errors_from(body : String?) : Array(Tuple(String, String))
+      return [] of Tuple(String, String) if body.nil? || body.blank?
+
+      json = JSON.parse(body)
+      return [] of Tuple(String, String) unless json.as_h?
+
+      %w[error_description message].each do |key|
+        return [] of Tuple(String, String) if json[key]?.try(&.as_s?).presence
+      end
+      return [] of Tuple(String, String) if json["error"]?.try(&.as_s?).presence
+
+      nested = json["error"]?.try(&.as_h?)
+      return [] of Tuple(String, String) unless nested
+
+      field_entries(nested["fields"]?)
+    rescue JSON::ParseException
+      [] of Tuple(String, String)
+    end
+
+    private def self.field_entries(fields : JSON::Any?) : Array(Tuple(String, String))
+      hash = fields.try(&.as_h?)
+      return [] of Tuple(String, String) unless hash
+
+      entries = [] of Tuple(String, String)
+      hash.each do |field, value|
+        list = value.as_a?
         next unless list
 
         list.each do |entry|
-          message = field_error_message(field, entry)
-          messages << message if message
+          message = field_error_message(entry)
+          entries << {field, message} if message
         end
       end
-
-      return if messages.empty?
-
-      "Something is not valid:\n#{messages.map { |message| "- #{message}" }.join("\n")}"
+      entries
     end
 
-    private def self.field_error_message(field : String, entry : JSON::Any) : String?
+    private def self.field_error_message(entry : JSON::Any) : String?
       if hash = entry.as_h?
         message = hash["message"]?.try(&.as_s?).presence
-        return "#{field}: #{message}" if message
+        return message if message
 
-        case hash["code"]?.try(&.as_s?)
-        when "invalid"
-          return "#{field} is not valid"
-        when "null"
-          return "#{field} is missing"
+        return case hash["code"]?.try(&.as_s?)
+        when "invalid" then "is not valid"
+        when "null"    then "is missing"
         end
-        return
       end
 
-      message = entry.as_s?.presence
-      "#{field}: #{message}" if message
+      entry.as_s?.presence
+    end
+
+    private def self.validation_message(entries : Array(Tuple(String, String))) : String
+      bullets = entries.map { |field, message| "* #{field}: #{message}" }
+      (["the server rejected these values"] + bullets).join("\n")
     end
 
     private def self.messages(errors : JSON::Any?) : String?

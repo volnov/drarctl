@@ -172,7 +172,7 @@ module Drar
         parser.on("--no-color", "Do not colorize text output") do
           @color = false
         end
-        parser.on("--verbose", "Trace each request and response, including credentials, to stderr") do
+        parser.on("--verbose", "Trace requests and responses, including raw error bodies and credentials, to stderr") do
           @verbose = true
         end
         parser.on("--insecure", "Skip TLS certificate verification (local development only)") do

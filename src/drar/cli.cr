@@ -142,11 +142,25 @@ module Drar
       error.puts refused_message
       EXIT_UNAUTHORIZED
     rescue ex : Drar::Error
-      error.puts "drarctl: #{ex.message}"
+      error.puts format_error(ex, args, env)
       EXIT_FAILURE
     rescue ex : Exception
       error.puts "drarctl: #{ex.class}: #{ex.message}"
       EXIT_UNHANDLED
+    end
+
+    # The stderr text for *ex*: field validation errors name the action and
+    # list one bullet per field; other errors show the API's message.
+    private def format_error(ex : Drar::Error, args : Array(String), env : Hash(String, String)) : String
+      fields = ex.field_errors
+      return "drarctl: #{ex.message}" if fields.empty?
+
+      words = Options.positional(args, env)
+      action = words.size >= 2 ? "#{words[0]} #{words[1]}" : nil
+      headline = action ? "#{action}: the server rejected these values" : "the server rejected these values"
+      lines = ["drarctl: #{headline}"]
+      fields.each { |field, message| lines << "* #{field}: #{message}" }
+      lines.join("\n")
     end
 
     # Resource and action are the first two words that are not flags.

@@ -24,7 +24,15 @@ class ErrorTest < Minitest::Test
 
     explanation = Drar::Error.explanation(body)
 
-    assert_equal "Something is not valid:\n- name: is missing\n- quantity: must be positive", explanation
+    assert_equal "the server rejected these values\n* name: is missing\n* quantity: must be positive", explanation
+  end
+
+  def test_the_validation_aggregate_lists_every_field_from_the_api
+    body = <<-JSON
+      {"success":false,"error":{"fields":{"name":[{"code":"null","message":"Це поле не може бути порожнім."}],"x_size":[{"code":"null","message":"Це поле не може бути порожнім."}]}}}
+      JSON
+
+    assert_equal "the server rejected these values\n* name: Це поле не може бути порожнім.\n* x_size: Це поле не може бути порожнім.", Drar::Error.explanation(body)
   end
 
   def test_a_nested_validation_error_names_the_fields_in_a_response
@@ -32,7 +40,7 @@ class ErrorTest < Minitest::Test
       {"success":false,"error":{"fields":{"name":["is missing"]}}}
       JSON
 
-    assert_equal "Something is not valid:\n- name: is missing", error.message.to_s
+    assert_equal "the server rejected these values\n* name: is missing", error.message.to_s
   end
 
   def test_a_response_that_carries_no_error_builds_none
@@ -93,7 +101,7 @@ class ErrorTest < Minitest::Test
       {"error":{"fields":{"name":[{"code":"null","message":"Це поле не може бути порожнім."}]}}}
       JSON
 
-    assert_equal "Something is not valid:\n- name: Це поле не може бути порожнім.", Drar::Error.explanation(body)
+    assert_equal "the server rejected these values\n* name: Це поле не може бути порожнім.", Drar::Error.explanation(body)
   end
 
   def test_a_non_field_explanation_has_no_header
@@ -109,7 +117,7 @@ class ErrorTest < Minitest::Test
       {"success":false,"error":{"fields":{"client_id":[{"code":"invalid","message":"недійсний"}]}}}
       JSON
 
-    assert_equal "Something is not valid:\n- client_id: недійсний", Drar::Error.explanation(body)
+    assert_equal "the server rejected these values\n* client_id: недійсний", Drar::Error.explanation(body)
   end
 
   def test_an_invalid_field_error_names_the_field_and_message
@@ -118,7 +126,7 @@ class ErrorTest < Minitest::Test
       JSON
 
     assert_instance_of Drar::ClientError, error
-    assert_equal "Something is not valid:\n- client_id: недійсний", error.message.to_s
+    assert_equal "the server rejected these values\n* client_id: недійсний", error.message.to_s
   end
 
   def test_several_field_errors_are_joined_in_body_order
@@ -126,7 +134,7 @@ class ErrorTest < Minitest::Test
       {"success":false,"error":{"fields":{"client_id":[{"message":"недійсний"}],"scope":[{"message":"недійсний"}]}}}
       JSON
 
-    assert_equal "Something is not valid:\n- client_id: недійсний\n- scope: недійсний", Drar::Error.explanation(body)
+    assert_equal "the server rejected these values\n* client_id: недійсний\n* scope: недійсний", Drar::Error.explanation(body)
   end
 
   def test_several_entries_of_one_field_are_joined_in_order
@@ -134,7 +142,7 @@ class ErrorTest < Minitest::Test
       {"error":{"fields":{"name":[{"message":"first"},{"message":"second"}],"quantity":[{"message":"third"}]}}}
       JSON
 
-    assert_equal "Something is not valid:\n- name: first\n- name: second\n- quantity: third", Drar::Error.explanation(body)
+    assert_equal "the server rejected these values\n* name: first\n* name: second\n* quantity: third", Drar::Error.explanation(body)
   end
 
   def test_an_invalid_field_error_without_a_message_still_names_the_field
@@ -142,7 +150,15 @@ class ErrorTest < Minitest::Test
       {"success":false,"error":{"fields":{"client_id":[{"code":"invalid"}]}}}
       JSON
 
-    assert_equal "Something is not valid:\n- client_id is not valid", Drar::Error.explanation(body)
+    assert_equal "the server rejected these values\n* client_id: is not valid", Drar::Error.explanation(body)
+  end
+
+  def test_field_errors_without_a_message_fall_back_by_code
+    body = <<-JSON
+      {"error":{"fields":{"name":[{"code":"null"}],"client_id":[{"code":"invalid"}]}}}
+      JSON
+
+    assert_equal "the server rejected these values\n* name: is missing\n* client_id: is not valid", Drar::Error.explanation(body)
   end
 
   def test_a_field_error_with_an_empty_message_falls_back_to_its_code
@@ -150,7 +166,7 @@ class ErrorTest < Minitest::Test
       {"error":{"fields":{"name":[{"code":"null","message":""}]}}}
       JSON
 
-    assert_equal "Something is not valid:\n- name is missing", Drar::Error.explanation(body)
+    assert_equal "the server rejected these values\n* name: is missing", Drar::Error.explanation(body)
   end
 
   def test_a_field_error_with_a_whitespace_only_message_falls_back_to_its_code
@@ -158,7 +174,7 @@ class ErrorTest < Minitest::Test
       {"error":{"fields":{"name":[{"code":"null","message":"   "}]}}}
       JSON
 
-    assert_equal "Something is not valid:\n- name is missing", Drar::Error.explanation(body)
+    assert_equal "the server rejected these values\n* name: is missing", Drar::Error.explanation(body)
   end
 
   def test_a_field_error_with_a_non_string_message_falls_back_to_its_code
@@ -166,7 +182,7 @@ class ErrorTest < Minitest::Test
       {"error":{"fields":{"name":[{"code":"invalid","message":5}]}}}
       JSON
 
-    assert_equal "Something is not valid:\n- name is not valid", Drar::Error.explanation(body)
+    assert_equal "the server rejected these values\n* name: is not valid", Drar::Error.explanation(body)
   end
 
   def test_a_field_error_with_an_unknown_code_and_no_message_contributes_nothing
@@ -190,7 +206,7 @@ class ErrorTest < Minitest::Test
       {"error":{"fields":{"name":["is missing"]}}}
       JSON
 
-    assert_equal "Something is not valid:\n- name: is missing", Drar::Error.explanation(body)
+    assert_equal "the server rejected these values\n* name: is missing", Drar::Error.explanation(body)
   end
 
   def test_an_empty_string_field_error_contributes_nothing
@@ -206,7 +222,7 @@ class ErrorTest < Minitest::Test
       {"success":false,"error":{"fields":{"name":[{"code":"null","message":"Це поле не може бути порожнім."}]}}}
       JSON
 
-    assert_equal "Something is not valid:\n- name: Це поле не може бути порожнім.", Drar::Error.explanation(body)
+    assert_equal "the server rejected these values\n* name: Це поле не може бути порожнім.", Drar::Error.explanation(body)
   end
 
   def test_null_field_errors_name_the_field_and_message
@@ -214,7 +230,7 @@ class ErrorTest < Minitest::Test
       {"success":false,"error":{"fields":{"x_size":[{"code":"null","message":"This field cannot be null."}],"y_size":[{"code":"null","message":"This field cannot be null."}]}}}
       JSON
 
-    assert_equal "Something is not valid:\n- x_size: This field cannot be null.\n- y_size: This field cannot be null.", Drar::Error.explanation(body)
+    assert_equal "the server rejected these values\n* x_size: This field cannot be null.\n* y_size: This field cannot be null.", Drar::Error.explanation(body)
   end
 
   def test_null_field_errors_name_the_fields_and_messages_in_a_response
@@ -223,7 +239,7 @@ class ErrorTest < Minitest::Test
       JSON
 
     assert_instance_of Drar::ClientError, error
-    assert_equal "Something is not valid:\n- x_size: This field cannot be null.\n- y_size: This field cannot be null.", error.message.to_s
+    assert_equal "the server rejected these values\n* x_size: This field cannot be null.\n* y_size: This field cannot be null.", error.message.to_s
   end
 
   def test_a_field_error_with_another_code_keeps_its_message
@@ -231,7 +247,7 @@ class ErrorTest < Minitest::Test
       {"success":false,"error":{"fields":{"name":[{"code":"required","message":"must not be blank"}]}}}
       JSON
 
-    assert_equal "Something is not valid:\n- name: must not be blank", Drar::Error.explanation(body)
+    assert_equal "the server rejected these values\n* name: must not be blank", Drar::Error.explanation(body)
   end
 
   def test_a_field_error_with_only_a_message_keeps_its_message
@@ -239,7 +255,7 @@ class ErrorTest < Minitest::Test
       {"success":false,"error":{"fields":{"quantity":[{"message":"must be positive"}]}}}
       JSON
 
-    assert_equal "Something is not valid:\n- quantity: must be positive", Drar::Error.explanation(body)
+    assert_equal "the server rejected these values\n* quantity: must be positive", Drar::Error.explanation(body)
   end
 
   def test_field_errors_that_contribute_nothing_leave_the_explanation_nil
@@ -250,6 +266,14 @@ class ErrorTest < Minitest::Test
     assert_nil Drar::Error.explanation(body)
   end
 
+  def test_invalid_field_entries_are_ignored_among_valid_ones
+    body = <<-JSON
+      {"error":{"fields":{"name":[null,{"message":"first"},5,{"code":"required"},{"message":"second"}]}}}
+      JSON
+
+    assert_equal "the server rejected these values\n* name: first\n* name: second", Drar::Error.explanation(body)
+  end
+
   def test_empty_fields_leave_the_explanation_nil
     assert_nil Drar::Error.explanation(%({"error":{"fields":{}}}))
   end
@@ -258,12 +282,16 @@ class ErrorTest < Minitest::Test
     assert_nil Drar::Error.explanation(%({"error":{"fields":[]}}))
   end
 
+  def test_fields_that_are_a_string_leave_the_explanation_nil
+    assert_nil Drar::Error.explanation(%({"error":{"fields":{"name":"not an array"}}}))
+  end
+
   def test_a_field_value_that_is_not_an_array_is_skipped
     body = <<-JSON
       {"error":{"fields":{"name":"not an array","quantity":[{"message":"must be positive"}]}}}
       JSON
 
-    assert_equal "Something is not valid:\n- quantity: must be positive", Drar::Error.explanation(body)
+    assert_equal "the server rejected these values\n* quantity: must be positive", Drar::Error.explanation(body)
   end
 
   def test_a_field_with_an_empty_entries_array_is_skipped
@@ -276,6 +304,30 @@ class ErrorTest < Minitest::Test
 
   def test_a_top_level_message_is_the_explanation
     assert_equal "Bad scope", Drar::Error.explanation(%({"message":"Bad scope"}))
+  end
+
+  def test_a_top_level_message_wins_over_field_errors
+    body = <<-JSON
+      {"message":"plain text","error":{"fields":{"name":[{"code":"null","message":"Це поле не може бути порожнім."}]}}}
+      JSON
+
+    assert_equal "plain text", Drar::Error.explanation(body)
+  end
+
+  def test_a_top_level_error_description_wins_over_field_errors
+    body = <<-JSON
+      {"error_description":"Bad scope","error":{"fields":{"name":[{"code":"null","message":"Це поле не може бути порожнім."}]}}}
+      JSON
+
+    assert_equal "Bad scope", Drar::Error.explanation(body)
+  end
+
+  def test_field_errors_win_over_a_nested_error_message
+    body = <<-JSON
+      {"error":{"fields":{"name":[{"code":"null","message":"Це поле не може бути порожнім."}]},"message":"still explained"}}
+      JSON
+
+    assert_equal "the server rejected these values\n* name: Це поле не може бути порожнім.", Drar::Error.explanation(body)
   end
 
   def test_a_string_error_is_the_explanation
