@@ -88,8 +88,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `invalid_scope`.
 - `auth login` makes a scheme-less verification URI clickable by treating it as
   HTTPS.
-- Validation errors whose field entry has the `invalid` code name the field,
-  for example `422 Unprocessable Entity: client_id is not valid`.
+- Validation errors list each field with the server's message under a
+  `Something is not valid:` header, for example
+  `- name: Це поле не може бути порожнім.`. An entry with the `null` or
+  `invalid` code and no message still falls back to `field is missing` or
+  `field is not valid`.
+- Error messages no longer show the HTTP status: the API's explanation is
+  shown alone, or a short generic message when the body has none.
 - A long-lived `drarctl>` shell now picks up session file changes made by
   another run.
 - OAuth token errors are read from both the flat RFC shape and the nested

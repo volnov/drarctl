@@ -1224,7 +1224,6 @@ class CLICommandsRequestsTest < Minitest::Test
 
       assert_equal 1, code
       assert_empty output
-      assert_match "404 Not Found", error
       assert_match "unknown record", error
     end
   end

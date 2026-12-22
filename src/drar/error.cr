@@ -19,15 +19,23 @@ module Drar
       status = response.status
       return if status.code < 400
 
-      message = "#{status.code} #{status.description || response.status_message}".strip
-      explanation = explanation(response.body)
-      message = "#{message}: #{explanation}" if explanation
+      message = explanation(response.body) || generic_message(status)
 
       case
       when status.unauthorized? then UnauthorizedError.new(message, response: response)
       when status.client_error? then ClientError.new(message, response: response)
       when status.server_error? then ServerError.new(message, response: response)
       else                           Error.new(message, response: response)
+      end
+    end
+
+    # The message for a response whose body explains nothing.
+    private def self.generic_message(status : HTTP::Status) : String
+      case
+      when status.unauthorized? then "the API refused the credentials"
+      when status.client_error? then "the API refused the request"
+      when status.server_error? then "the API failed to serve the request"
+      else                           "the API request failed"
       end
     end
 
@@ -51,7 +59,9 @@ module Drar
       end
 
       error = json["error"]?
-      return error.try(&.as_s?).presence if error.try(&.as_s?)
+      if message = error.try(&.as_s?)
+        return message.presence
+      end
 
       nested = error.try(&.as_h?)
       return unless nested
@@ -83,20 +93,27 @@ module Drar
         end
       end
 
-      messages.join("; ").presence
+      return if messages.empty?
+
+      "Something is not valid:\n#{messages.map { |message| "- #{message}" }.join("\n")}"
     end
 
     private def self.field_error_message(field : String, entry : JSON::Any) : String?
       if hash = entry.as_h?
+        message = hash["message"]?.try(&.as_s?).presence
+        return "#{field}: #{message}" if message
+
         case hash["code"]?.try(&.as_s?)
         when "invalid"
           return "#{field} is not valid"
         when "null"
           return "#{field} is missing"
         end
+        return
       end
 
-      error_message(entry)
+      message = entry.as_s?.presence
+      "#{field}: #{message}" if message
     end
 
     private def self.messages(errors : JSON::Any?) : String?

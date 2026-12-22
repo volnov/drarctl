@@ -758,7 +758,7 @@ class CLICommandsPrintersTest < Minitest::Test
 
       assert_equal 1, code
       assert_empty output
-      assert_includes error, "422 Unprocessable Entity: is too long (maximum is 255 characters)"
+      assert_includes error, "Something is not valid:\n- name: is too long (maximum is 255 characters)"
       assert_equal 1, server.calls.size
 
       call = server.calls.last
@@ -778,7 +778,7 @@ class CLICommandsPrintersTest < Minitest::Test
       assert_instance_of Drar::ClientError, error
       assert_equal 422, error.response.try(&.status_code)
       assert_equal(
-        "422 Unprocessable Entity: x_size is missing; y_size is missing; z_size is missing; printer_manufacturer_id is missing",
+        "Something is not valid:\n- x_size: This field cannot be null.\n- y_size: This field cannot be null.\n- z_size: This field cannot be null.\n- printer_manufacturer_id: This field cannot be null.",
         error.message.to_s,
       )
       assert_equal "POST", server.calls.last.method
@@ -837,7 +837,7 @@ class CLICommandsPrintersTest < Minitest::Test
       end
 
       assert_equal 422, error.response.try(&.status_code)
-      assert_match "name is missing", error.message.to_s
+      assert_match "name: This field cannot be null.", error.message.to_s
     end
   end
 
