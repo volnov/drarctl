@@ -2,6 +2,7 @@ require "option_parser"
 require "uri"
 
 require "../client"
+require "../cache"
 require "../session"
 require "./flags"
 require "./formatters"
@@ -75,6 +76,7 @@ module Drar
       getter error : IO
 
       @client : Client?
+      @cache : Cache?
 
       def initialize(
         @env : Hash(String, String) = ENV.to_h,
@@ -213,10 +215,15 @@ module Drar
       # The client for this invocation, built on first use and kept.
       def client : Client
         @client ||= begin
-          Client.new(api_url, session, insecure: @insecure)
+          Client.new(api_url, session, insecure: @insecure, cache: cache)
         rescue ex : URI::Error | ArgumentError
           raise UsageError.new("--api-url is not a usable URL: #{api_url.inspect} (#{ex.message})")
         end
+      end
+
+      # The catalog cache for this invocation, built on first use and kept.
+      def cache : Cache
+        @cache ||= Cache.from_env(@env)
       end
     end
   end

@@ -20,6 +20,21 @@ module Drar
             retries tells 4 apart, since a token is what it needs, not another request.
             TEXT
         },
+        {
+          name:    "cache",
+          summary: "How catalog lookups are cached",
+          body:    <<-TEXT,
+            Printer manufacturers and models are reference data. A lookup keeps its
+            answer on disk for 24 hours, so repeated commands do not ask the API again.
+
+            The cache lives under $XDG_CACHE_HOME/drarctl, or ~/.cache/drarctl.
+            DRAR_CACHE_DIR moves it and DRAR_CACHE_TTL sets its lifetime in seconds;
+            0 disables the cache. Printer types (FDM, SLA) and filament sizes are
+            built in, so they are never fetched.
+
+            Delete the directory to force a fresh read at any time.
+            TEXT
+        },
       ]
 
       def initialize(

@@ -1,4 +1,5 @@
 require "../../command"
+require "../../../dictionary"
 
 module Drar
   module CLI
@@ -18,7 +19,7 @@ module Drar
       end
 
       # What the API accepts for a printer's type.
-      TYPES = %w[FDM SLA]
+      TYPES = Dictionary::PRINTER_TYPES
 
       # The JSON field each flag sets, in request order.
       FIELDS = [

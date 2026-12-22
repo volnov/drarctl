@@ -38,6 +38,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A session file that is a symlink or another user's is refused, a mode widened
   past `0600` is tightened on read, and `auth logout` warns when it cannot
   remove the file.
+- Catalog lookups are cached for 24 hours under the XDG cache directory;
+  `DRAR_CACHE_DIR` and `DRAR_CACHE_TTL` tune it. Printer types and filament
+  sizes are built-in constants.
 - `auth login` refuses to replace an encrypted session file with a plain one
   when no passphrase is available.
 - `drarctl info` prints the current session's API URL, client id, access token,
@@ -207,7 +210,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   positive id or a catalog name. `--custom-name` is removed; `--name` is the
   custom name and also fills the API's required name when no `--model` is given.
   `--filament-size=ID|NAME` replaces `--filament-size-id` and resolves a size
-  name through the dictionary.
+  name from the built-in filament sizes.
 - `printers update` validates its flags like `printers create`: sizes and ids
   are positive integers, `--printer-type` accepts `FDM` or `SLA` in any case,
   `--status` takes a known status and empty values are refused before the API

@@ -3,6 +3,7 @@ require "option_parser"
 require "time"
 
 require "./command"
+require "../dictionary"
 
 module Drar
   module CLI
@@ -29,7 +30,7 @@ module Drar
       ARCHIVE_STATES = %w[archived active all]
 
       # The printer types the catalog names.
-      PRINTER_TYPES = %w[FDM SLA]
+      PRINTER_TYPES = Dictionary::PRINTER_TYPES
 
       # The total the current fetch reported, when it is more than the page.
       @total_count : Int32?

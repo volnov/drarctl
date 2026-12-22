@@ -208,8 +208,8 @@ model has none) and image URL (`null` when missing), plus `--name` as the
 custom name (`null` unless given). `--x-size`, `--y-size`, `--z-size`,
 `--type` (`FDM` or `SLA`, case-insensitive, or the type id `0` or `1`),
 `--manufacturer` (a manufacturer id or case-insensitive name; a number is an
-id), `--filament-size` (an id or case-insensitive size name from the
-dictionary; a number is an id) and `--image-url` override the model. Without
+id), `--filament-size` (an id or case-insensitive built-in size name; a
+number is an id) and `--image-url` override the model. Without
 `--model`, `--name`, `--x-size`, `--y-size`, `--z-size`, `--type` and
 `--manufacturer` are all required, and `--name` also fills the API's required
 name. It reports every missing required
@@ -319,6 +319,11 @@ tokens to anyone who can intercept the connection.
 Two more variables are not flags: `DRAR_SESSION_FILE` moves the session file,
 and `DRAR_PASSPHRASE` is the passphrase that encrypts it. See
 [the session file](#the-session-file).
+
+Catalog lookups that resolve a name to an id are cached for 24 hours under
+`$XDG_CACHE_HOME/drarctl` (or `~/.cache/drarctl`). `DRAR_CACHE_DIR` moves the
+cache and `DRAR_CACHE_TTL` sets its lifetime in seconds (`0` disables it).
+Printer types (`FDM`, `SLA`) and filament sizes are built in, not fetched.
 
 A flag beats its environment variable. `auth login` needs a client id from
 `--client-id` or `DRAR_CLIENT_ID` unless a terminal can prompt for it; without

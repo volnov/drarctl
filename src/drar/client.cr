@@ -5,6 +5,7 @@ require "openssl"
 require "uri"
 
 require "./error"
+require "./cache"
 require "./session"
 require "./version"
 
@@ -235,6 +236,7 @@ module Drar
       @user_agent : String = Drar.user_agent,
       *,
       @insecure : Bool = false,
+      @cache : Cache? = nil,
     )
       uri = URI.parse(@api_url)
       scheme = uri.scheme || "https"
@@ -452,13 +454,16 @@ module Drar
       JSON.parse(%({"success":true}))
     end
 
-    # `GET /api/printers/manufacturers`: the printer manufacturers catalog.
-    def printer_manufacturers : Array(JSON::Any)
-      body = auth_request("GET", PRINTER_MANUFACTURERS_PATH).body
-      json = JSON.parse(body)
-      manufacturers = json.as_a? || json["results"]?.try(&.as_a?)
+    # `GET /api/printers/manufacturers`: the printer manufacturers catalog,
+    # cached when the client has a cache. *refresh* reads the API again.
+    def printer_manufacturers(refresh : Bool = false) : Array(JSON::Any)
+      cached("manufacturers", refresh) do
+        body = auth_request("GET", PRINTER_MANUFACTURERS_PATH).body
+        json = JSON.parse(body)
+        manufacturers = json.as_a? || json["results"]?.try(&.as_a?)
 
-      manufacturers || raise Error.new("the API returned no manufacturer list")
+        manufacturers || raise Error.new("the API returned no manufacturer list")
+      end
     rescue JSON::ParseException
       raise Error.new("the API returned no manufacturer list")
     end
@@ -475,6 +480,60 @@ module Drar
     def filament_sizes : Array(JSON::Any)
       sizes = dictionary["filament_sizes"]?.try(&.as_a?)
       sizes || raise Error.new("the API returned no filament size list")
+    end
+
+    # The whole printer model catalog, read page by page and cached when the
+    # client has a cache. *refresh* reads the API again.
+    def printer_model_catalog(refresh : Bool = false) : Array(JSON::Any)
+      cached("printer_models", refresh) do
+        records = [] of JSON::Any
+        total = 0
+        cursor = 0_i64
+
+        loop do
+          page = printer_models(cursor, MAX_PAGE_SIZE)
+          total = page.total_count if records.empty?
+          records.concat(page.records)
+          break if page.records.empty?
+          break if page.records.size < MAX_PAGE_SIZE
+          break if total > 0 && records.size >= total
+
+          last_id = page.records.last["id"]?.try(&.as_i64?)
+          break unless last_id
+
+          cursor = last_id
+        end
+
+        records
+      end
+    end
+
+    # Reads a catalog through the cache, or straight from the API without one.
+    # An empty catalog is not kept: the API may have answered before the data
+    # was ready.
+    private def cached(key : String, refresh : Bool, & : -> Array(JSON::Any)) : Array(JSON::Any)
+      cache = @cache
+      return yield unless cache
+
+      entry = cache_key(key)
+      unless refresh
+        if value = cache.get(entry)
+          if list = value.as_a?
+            return list unless list.empty?
+          end
+        end
+      end
+
+      records = yield
+      cache.set(entry, JSON::Any.new(records.map { |record| record })) unless records.empty?
+      records
+    end
+
+    # Entries belong to one API, so two servers never share a catalog, and a
+    # trailing slash or host spelling does not split one API's entries.
+    private def cache_key(key : String) : String
+      scheme = @tls ? "https" : "http"
+      "v#{Cache::VERSION} #{scheme}://#{@host}:#{@port}#{@base_path} #{key}"
     end
 
     # `GET /api/printers/models`: one page of the printer model catalog.

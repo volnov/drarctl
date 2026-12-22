@@ -1,4 +1,5 @@
 require "../../command"
+require "../../../dictionary"
 
 module Drar
   module CLI
@@ -10,8 +11,8 @@ module Drar
       getter summary : String = "Add a printer to the account"
 
       # What the API accepts for a printer's type, and the id each name has.
-      TYPES    = %w[FDM SLA]
-      TYPE_IDS = {"FDM" => 0, "SLA" => 1}
+      TYPES    = Dictionary::PRINTER_TYPES
+      TYPE_IDS = Dictionary::PRINTER_TYPE_IDS
 
       # A numeric `--manufacturer` or `--filament-size` value: an id, not a name.
       ID = /\A[+-]?\d+\z/
@@ -181,6 +182,7 @@ module Drar
       private def model_filament_size_id(model : JSON::Any) : String
         Fields.text_value(model, "filament_size", "id") ||
           Fields.text_value(model, "filament_size_id") ||
+          Dictionary.filament_size_id(Fields.text_value(model, "filament_size", "name") || "").try(&.to_s) ||
           "0"
       end
 
@@ -193,25 +195,7 @@ module Drar
 
       # Every printer model in the global catalog, following the id cursor.
       private def catalog_models(options : Options) : Array(JSON::Any)
-        records = [] of JSON::Any
-        total = 0
-        cursor = 0_i64
-
-        loop do
-          page = options.client.printer_models(cursor, MAX_PAGE_SIZE)
-          total = page.total_count if records.empty?
-          records.concat(page.records)
-          break if page.records.empty?
-          break if page.records.size < MAX_PAGE_SIZE
-          break if total > 0 && records.size >= total
-
-          last_id = page.records.last["id"]?.try(&.as_i64?)
-          break unless last_id
-
-          cursor = last_id
-        end
-
-        records
+        options.client.printer_model_catalog
       end
 
       private def build_fields(options : Options, raw : Hash(String, String)) : Hash(String, String?)
@@ -231,7 +215,7 @@ module Drar
         when "printer_manufacturer_id"
           manufacturer_id(options, value)
         when "filament_size_id"
-          filament_size_id(options, value)
+          filament_size_id(value)
         when "printer_model_id"
           positive_i64(value, flag).to_s
         when "printer_type"
@@ -265,9 +249,8 @@ module Drar
         raise UsageError.new(%(--manufacturer "#{value}" matches several printer manufacturers; pass the id))
       end
 
-      # The id --filament-size names: a positive id, or a size matched
-      # case-insensitively in the dictionary.
-      private def filament_size_id(options : Options, value : String) : String
+      # The id --filament-size names: a positive id, or a built-in size name.
+      private def filament_size_id(value : String) : String
         if value.matches?(ID)
           number = value.to_i64?
           raise UsageError.new("--filament-size needs a positive number") unless number && number > 0
@@ -275,18 +258,10 @@ module Drar
           return number.to_s
         end
 
-        wanted = value.downcase
-        ids = options.client.filament_sizes.compact_map do |entry|
-          size = Fields.value(entry, "size")
-          next unless size && size.downcase == wanted
+        id = Dictionary.filament_size_id(value)
+        return id.to_s if id
 
-          Fields.value(entry, "id")
-        end.uniq!
-
-        return ids.first if ids.size == 1
-        raise UsageError.new(%(--filament-size has no filament size "#{value}")) if ids.empty?
-
-        raise UsageError.new(%(--filament-size "#{value}" matches several filament sizes; pass the id))
+        raise UsageError.new(%(--filament-size has no filament size "#{value}"))
       end
 
       private def positive_i32(value : String, flag : String) : Int32

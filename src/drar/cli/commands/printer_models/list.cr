@@ -1,4 +1,5 @@
 require "../../list_command"
+require "../../../dictionary"
 
 module Drar
   module CLI
@@ -12,7 +13,7 @@ module Drar
       ID = /\A[+-]?\d+\z/
 
       # The API's printer type ids, by the names `--type` takes.
-      TYPE_IDS = {"FDM" => 0, "SLA" => 1}
+      TYPE_IDS = Dictionary::PRINTER_TYPE_IDS
 
       def examples : Array(String)
         [
@@ -151,8 +152,14 @@ module Drar
           "manufacturer"  => Fields.value(json, "printer_manufacturer", "name"),
           "type"          => Fields.value(json, "printer_type"),
           "size"          => size.empty? ? nil : size.join("x"),
-          "filament_size" => Fields.value(json, "filament_size", "name"),
+          "filament_size" => filament_size(json),
         }
+      end
+
+      # The model's filament size name, from the API or the built-in sizes.
+      private def filament_size(json : JSON::Any) : String?
+        Fields.value(json, "filament_size", "name") ||
+          Dictionary.filament_size(Fields.value(json, "filament_size_id") || "")
       end
 
       # The manufacturer id `--manufacturer` names, or `nil` without the flag.

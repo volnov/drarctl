@@ -5,6 +5,8 @@ require "./drar/version"
 require "./drar/error"
 require "./drar/session_file"
 require "./drar/session"
+require "./drar/cache"
+require "./drar/dictionary"
 require "./drar/client"
 
 module Drar

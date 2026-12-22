@@ -1082,7 +1082,7 @@ class CLICommandsPrintersTest < Minitest::Test
 
       assert_equal 0, code
       assert_empty error
-      assert_equal ["/api/my/dictionary", Drar::Client::USER_PRINTERS_PATH], server.calls.map(&.path)
+      assert_equal [Drar::Client::USER_PRINTERS_PATH], server.calls.map(&.path)
       body = JSON.parse(server.calls.last.body.not_nil!)
       assert_equal 3, body["filament_size_id"].as_i
     end
@@ -1094,7 +1094,7 @@ class CLICommandsPrintersTest < Minitest::Test
 
       assert_equal 0, code
       assert_empty error
-      assert_equal ["/api/my/dictionary", Drar::Client::USER_PRINTERS_PATH], server.calls.map(&.path)
+      assert_equal [Drar::Client::USER_PRINTERS_PATH], server.calls.map(&.path)
       body = JSON.parse(server.calls.last.body.not_nil!)
       assert_equal 4, body["filament_size_id"].as_i
     end
@@ -1125,27 +1125,14 @@ class CLICommandsPrintersTest < Minitest::Test
     end
   end
 
-  def test_create_rejects_a_filament_size_name_not_in_the_dictionary
+  def test_create_rejects_a_filament_size_name_not_in_the_builtin_sizes
     with_server do |server|
       code, output, error = run_cli(create_args({"filament-size" => "9.99"}), api_env(server))
 
       assert_equal 2, code
       assert_empty output
       assert_includes error, %(--filament-size has no filament size "9.99")
-      assert_equal ["/api/my/dictionary"], server.calls.map(&.path)
-    end
-  end
-
-  def test_create_rejects_an_ambiguous_filament_size_name
-    with_server do |server|
-      server.filament_size_records << JSON.parse(%({"id": 6, "size": "1.75"}))
-
-      code, output, error = run_cli(create_args({"filament-size" => "1.75"}), api_env(server))
-
-      assert_equal 2, code
-      assert_empty output
-      assert_includes error, %(--filament-size "1.75" matches several filament sizes; pass the id)
-      refute server.calls.any? { |call| call.method == "POST" && call.path == Drar::Client::USER_PRINTERS_PATH }
+      assert_empty server.calls
     end
   end
 
