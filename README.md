@@ -34,7 +34,8 @@ session file and prints the `auth me` record.
 OAuth client id, and `--scope=SCOPES` (or `DRAR_SCOPE`) to choose the scopes it
 asks for; the default is
 `user read:requests read:printers manage:printers`. No other command takes
-`--client-id` or `--scope`.
+`--client-id`; the `requests list` `--scope` selects a request scope, not OAuth
+scopes.
 
 The sign-in survives the process: the next run reads it back. An open
 `drarctl>` shell also picks up changes from another terminal. With no command
@@ -101,7 +102,7 @@ drarctl printer-models list [--limit=N] [--since=ID]
 
 drarctl requests list [--limit=N]
     [--query=TEXT] [-S TEXT] [--search=TEXT] [--type=TYPE]
-    [--request-scope=SCOPE] [--sort=SORT] [--difficulty=LIST]
+    [--scope=SCOPE] [--sort=SORT] [--difficulty=LIST]
     [--category=LIST] [--filament-type=LIST] [--printer-type=LIST]
     [--nozzle-diameter=LIST] [--product-color=LIST] [--region=LIST]
     [--owned-request=ID] [--special[=BOOL]] [--special-for-user[=BOOL]]
@@ -188,7 +189,7 @@ takes a column name, optionally followed by
 API with the keys `id`, `name`, `model`, `manufacturer`, `type` and `status`;
 its filters read every page before applying `--limit`.
 Values the API constrains are checked first: `--type` and `--request-type` take `print` or `soldering`,
-`--request-scope` takes `engineering`, `international`, `dummy`, `medical`,
+`--scope` takes `engineering`, `international`, `dummy`, `medical`,
 `veteran` or `special`, `--state` takes `archived`, `active` or `all` (the
 friendly spelling of the fulfillment-requests `archived` filter),
 `--limit` (on every list, local or API-backed), the id and size filters and
@@ -311,7 +312,7 @@ revokes the connection.
 | ------------------ | ---------------- | ---------------------------------- | --------------------------------------------- |
 | `--api-url=URL`    | `DRAR_API_URL`   | `https://api.drukarmy.org.ua`      | API base URL                                  |
 | `--client-id=UUID` | `DRAR_CLIENT_ID` | none                               | Public OAuth client id (an `auth login` flag) |
-| `--scope=SCOPES`   | `DRAR_SCOPE`     | `user read:requests read:printers manage:printers` | Scopes `auth login` asks for (an `auth login` flag) |
+| `--scope=SCOPES`   | `DRAR_SCOPE`     | `user read:requests read:printers manage:printers` | Scopes `auth login` asks for (an `auth login` flag; `requests list --scope=SCOPE` is the request filter) |
 | `--format=FORMAT`  | `DRAR_FORMAT`    | `text`                             | `text`, `json` or `markdown`                  |
 | `--web`            | `DRAR_WEB_URL`   | `https://app.drukarmy.org.ua`       | Open a list in the web app (a list flag)      |
 | `--color`          | —                | on a TTY                           | Colorize text output                          |

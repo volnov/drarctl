@@ -144,9 +144,9 @@ class CLIOptionsTest < Minitest::Test
   def test_the_scope_flag_is_unknown_to_another_command
     error = assert_raises(Drar::CLI::UsageError) do
       options(
-        ["requests", "list", "--scope=flag:scope"],
+        ["fulfillment-requests", "list", "--scope=flag:scope"],
         Hash(String, String).new,
-        Drar::CLI::RequestsList.new,
+        Drar::CLI::FulfillmentRequestsList.new,
       )
     end
 

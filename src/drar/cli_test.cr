@@ -91,12 +91,12 @@ class CLITest < Minitest::Test
     assert_includes error, "unknown flag --per-page"
   end
 
-  def test_the_scope_flag_is_only_for_auth_login
+  def test_requests_scope_rejects_an_auth_scope
     code, output, error = run_cli(["requests", "list", "--scope=user"], no_env)
 
     assert_equal 2, code
     assert_empty output
-    assert_match "unknown flag --scope", error
+    assert_match "--scope must be one of", error
   end
 
   def test_the_client_id_flag_is_only_for_auth_login
@@ -172,12 +172,12 @@ class CLITest < Minitest::Test
     assert flag_line_index(output, "--scope=SCOPES") < flag_line_index(output, "GLOBAL OPTIONS")
   end
 
-  def test_requests_list_help_does_not_list_the_scope_flag
+  def test_requests_list_help_does_not_list_the_auth_scope_flag
     code, output, error = run_cli(["requests", "list", "--help"], no_env)
 
     assert_equal 0, code
     assert_empty error
-    refute_includes output, "--scope"
+    refute_includes output, "--scope=SCOPES"
     refute_includes output, "DRAR_SCOPE"
   end
 
@@ -704,7 +704,7 @@ class CLITest < Minitest::Test
       "--search=TEXT",
       "--sort=SORT",
       "--type=TYPE",
-      "--request-scope=SCOPE",
+      "--scope=SCOPE",
       "--difficulty=LIST",
       "--category=LIST",
       "--filament-type=LIST",

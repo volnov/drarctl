@@ -70,7 +70,7 @@ module Drar
         setup_search parser, flags
 
         flags.on parser, "--type=TYPE", "Request type: #{REQUEST_TYPES.join(" or ")} (default print)"
-        flags.on parser, "--request-scope=SCOPE", "Request scope: #{REQUEST_SCOPES.join(", ")} (default engineering)"
+        flags.on parser, "--scope=SCOPE", "Request scope: #{REQUEST_SCOPES.join(", ")} (default engineering)"
         flags.on parser, "--difficulty=LIST", "Difficulty values, comma separated"
         flags.on parser, "--category=LIST", "Category ids, comma separated"
         flags.on parser, "--filament-type=LIST", "Filament type ids, comma separated"
@@ -101,7 +101,7 @@ module Drar
 
         add_search filters, options
         add filters, "type", choice(options, "type", REQUEST_TYPES)
-        add filters, "scope", choice(options, "request-scope", REQUEST_SCOPES)
+        add filters, "scope", choice(options, "scope", REQUEST_SCOPES)
         add filters, "difficulty", text(options, "difficulty")
         add filters, "category", text(options, "category")
         add filters, "filament_type", text(options, "filament-type")

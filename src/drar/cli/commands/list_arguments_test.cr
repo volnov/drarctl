@@ -32,12 +32,12 @@ class CLICommandsListArgumentsTest < Minitest::Test
     {"--search=Tourniquet", "query", "Tourniquet"},
     {"--type=print", "type", "print"},
     {"--type=soldering", "type", "soldering"},
-    {"--request-scope=engineering", "scope", "engineering"},
-    {"--request-scope=international", "scope", "international"},
-    {"--request-scope=dummy", "scope", "dummy"},
-    {"--request-scope=medical", "scope", "medical"},
-    {"--request-scope=veteran", "scope", "veteran"},
-    {"--request-scope=special", "scope", "special"},
+    {"--scope=engineering", "scope", "engineering"},
+    {"--scope=international", "scope", "international"},
+    {"--scope=dummy", "scope", "dummy"},
+    {"--scope=medical", "scope", "medical"},
+    {"--scope=veteran", "scope", "veteran"},
+    {"--scope=special", "scope", "special"},
     {"--sort=created_at", "sort", "created_at"},
     {"--difficulty=1,2", "difficulty", "1,2"},
     {"--category=3", "category", "3"},
@@ -222,18 +222,22 @@ class CLICommandsListArgumentsTest < Minitest::Test
     assert_usage(["requests", "list", "--type=resin"], "--type must be one of print, soldering")
   end
 
-  def test_requests_request_scope_must_be_known
+  def test_requests_scope_must_be_known
     with_server do |server|
-      code, output, error = run_cli(["requests", "list", "--request-scope=bogus"], api_env(server))
+      code, output, error = run_cli(["requests", "list", "--scope=bogus"], api_env(server))
 
       assert_equal 2, code
       assert_empty output
-      assert_includes error, "--request-scope"
+      assert_includes error, "--scope"
       ["engineering", "international", "dummy", "medical", "veteran", "special"].each do |allowed|
         assert_includes error, allowed
       end
       assert_empty server.calls
     end
+  end
+
+  def test_requests_request_scope_flag_is_no_longer_accepted
+    assert_usage(["requests", "list", "--request-scope=medical"], "unknown flag --request-scope")
   end
 
   def test_requests_query_and_search_are_aliases
@@ -264,7 +268,7 @@ class CLICommandsListArgumentsTest < Minitest::Test
       "--query=TEXT",
       "--search=TEXT",
       "--type=TYPE",
-      "--request-scope=SCOPE",
+      "--scope=SCOPE",
       "--difficulty=LIST",
       "--owned-request=ID",
       "--min-product-size=MM",
@@ -593,7 +597,7 @@ class CLICommandsListArgumentsTest < Minitest::Test
 
   def test_several_request_filters_send_together
     assert_query(
-      ["requests", "list", "--type=print", "--request-scope=medical", "--query=Tourniquet", "--special"],
+      ["requests", "list", "--type=print", "--scope=medical", "--query=Tourniquet", "--special"],
       defaults({
         "type"    => "print",
         "scope"   => "medical",
