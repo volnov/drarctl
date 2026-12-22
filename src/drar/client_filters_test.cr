@@ -23,6 +23,39 @@ class ClientFiltersTest < Minitest::Test
     end
   end
 
+  # Replaces the fake server's models with *count* records shaped like the real
+  # catalog response, with ids 1 through *count*.
+  private def seed_models(server : Drar::Fake::Server, count : Int32) : Nil
+    server.printer_model_records.clear
+    count.times do |index|
+      id = index + 1
+      server.printer_model_records << JSON.parse({
+        "id"                   => id,
+        "name"                 => "Model #{id}",
+        "x_size"               => 100,
+        "y_size"               => 100,
+        "z_size"               => 100,
+        "printer_type"         => "FDM",
+        "image_url"            => "https://example.test/model-#{id}.png",
+        "filament_size"        => {"id" => 3, "size" => "1.75"},
+        "printer_manufacturer" => {"id" => 1, "name" => "Prusa"},
+      }.to_json)
+    end
+  end
+
+  def test_printer_models_reads_a_real_shaped_catalog_page
+    Drar::Fake::Server.run do |server|
+      seed_models(server, 376)
+
+      page = server.client.printer_models
+
+      assert_equal 376, page.total_count
+      assert_equal 13, page.total_pages
+      assert_equal 30, page.records.size
+      assert_equal "limit=30", server.calls.last.query
+    end
+  end
+
   def test_printer_models_sends_since_only_when_nonzero
     Drar::Fake::Server.run do |server|
       server.client.printer_models(since: 10_i64)

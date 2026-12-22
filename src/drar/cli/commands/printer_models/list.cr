@@ -156,9 +156,10 @@ module Drar
         }
       end
 
-      # The model's filament size name, from the API or the built-in sizes.
+      # The model's filament size, from the API's size or name, or the built-in sizes.
       private def filament_size(json : JSON::Any) : String?
-        Fields.value(json, "filament_size", "name") ||
+        Fields.value(json, "filament_size", "size") ||
+          Fields.value(json, "filament_size", "name") ||
           Dictionary.filament_size(Fields.value(json, "filament_size_id") || "")
       end
 

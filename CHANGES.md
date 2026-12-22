@@ -267,4 +267,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `--client-id` as an `auth login` flag, and states the shared `--limit`
   default and positive-number validation for local catalog lists too.
 
+### Fixed
+
+- `printer-models list` reads the filament size from the API's `size` field, so
+  the `FILAMENT_SIZE` column is not blank for real responses.
+
 [Unreleased]: https://github.com/volnov/drarctl

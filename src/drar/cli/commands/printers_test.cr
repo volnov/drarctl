@@ -2373,6 +2373,61 @@ class CLICommandsPrintersTest < Minitest::Test
     end
   end
 
+  def test_models_list_reads_a_real_shaped_catalog_record
+    with_server do |server|
+      server.printer_model_records.clear
+      server.printer_model_records << JSON.parse({
+        "id"                   => 2,
+        "name"                 => "Anycubic Kobra Max",
+        "x_size"               => 450,
+        "y_size"               => 400,
+        "z_size"               => 400,
+        "printer_type"         => "FDM",
+        "image_url"            => "https://example.test/kobra.png",
+        "filament_size"        => {"id" => 3, "size" => "1.75"},
+        "printer_manufacturer" => {"id" => 2, "name" => "Anycubic"},
+      }.to_json)
+
+      code, output, error = run_cli(["printer-models", "list"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "/api/printers/models", server.calls.last.path
+      assert_equal "30", last_params(server)["limit"]?
+      header = output.lines[1]
+      assert_includes header, "MANUFACTURER"
+      assert_includes header, "FILAMENT_SIZE"
+      assert_includes output, "Anycubic"
+      assert_includes output, "1.75"
+
+      code, output, error = run_cli(
+        ["printer-models", "list", "--format=json"],
+        api_env(server),
+      )
+
+      assert_equal 0, code
+      assert_empty error
+      parsed = JSON.parse(output).as_a.first
+      assert_equal "Anycubic", parsed["manufacturer"].as_s
+      assert_equal "1.75", parsed["filament_size"].as_s?
+      assert_equal "FDM", parsed["type"].as_s
+      assert_equal "450x400x400", parsed["size"].as_s
+    end
+  end
+
+  def test_models_list_summarizes_a_multi_page_catalog
+    with_server do |server|
+      seed_real_models(server, 376)
+
+      code, output, error = run_cli(["printer-models", "list"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "limit=30", server.calls.last.query
+      assert_equal "Showing 30 of 376 printer-models", output.lines.first
+    end
+  end
+
   def test_models_list_query_reads_the_global_endpoint
     with_server do |server|
       server.printer_model_records.clear
@@ -2990,6 +3045,26 @@ class CLICommandsPrintersTest < Minitest::Test
     end
 
     server.printer_model_records << record
+  end
+
+  # Replaces the fake server's models with *count* records shaped like the real
+  # catalog response, with ids 1 through *count*.
+  private def seed_real_models(server : Drar::Fake::Server, count : Int32) : Nil
+    server.printer_model_records.clear
+    count.times do |index|
+      id = index + 1
+      server.printer_model_records << JSON.parse({
+        "id"                   => id,
+        "name"                 => "Model #{id}",
+        "x_size"               => 100,
+        "y_size"               => 100,
+        "z_size"               => 100,
+        "printer_type"         => "FDM",
+        "image_url"            => "https://example.test/model-#{id}.png",
+        "filament_size"        => {"id" => 3, "size" => "1.75"},
+        "printer_manufacturer" => {"id" => 1, "name" => "Prusa"},
+      }.to_json)
+    end
   end
 
   # Fills the model catalog with 250 generic models followed by a full target
