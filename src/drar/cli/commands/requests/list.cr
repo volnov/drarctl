@@ -78,7 +78,6 @@ module Drar
         flags.on parser, "--nozzle-diameter=LIST", "Nozzle diameters, comma separated"
         flags.on parser, "--product-color=LIST", "Product colors, comma separated"
         flags.on parser, "--region=LIST", "Regions, comma separated"
-        flags.on parser, "--owned-request=ID", "Other requests of the same customer as this request id"
         flags.on parser, "--special [=BOOL]", "Only plastic-donation requests (true when passed alone)"
         flags.on parser, "--special-for-user [=BOOL]", "Requests pinned for the user or needing their printer"
         flags.on parser, "--quality-control [=BOOL]", "Quality-control requests for experts"
@@ -109,7 +108,6 @@ module Drar
         add filters, "nozzle_diameter", text(options, "nozzle-diameter")
         add filters, "color", text(options, "product-color")
         add filters, "region", region(options)
-        add filters, "owned_request", optional_positive(options, "owned-request").try(&.to_s)
         add filters, "special", boolean(options, "special")
         add filters, "special_for_user", boolean(options, "special-for-user")
         add filters, "quality_control", boolean(options, "quality-control")

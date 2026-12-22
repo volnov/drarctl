@@ -46,7 +46,6 @@ class CLICommandsListArgumentsTest < Minitest::Test
     {"--nozzle-diameter=0.4,0.6", "nozzle_diameter", "0.4,0.6"},
     {"--product-color=black,white", "color", "black,white"},
     {"--region=харківська область", "region", "Харківська область"},
-    {"--owned-request=7", "owned_request", "7"},
     {"--min-product-size=10", "min_product_size", "10"},
     {"--max-product-size=250", "max_product_size", "250"},
   ]
@@ -240,6 +239,10 @@ class CLICommandsListArgumentsTest < Minitest::Test
     assert_usage(["requests", "list", "--request-scope=medical"], "unknown flag --request-scope")
   end
 
+  def test_requests_owned_request_flag_is_no_longer_accepted
+    assert_usage(["requests", "list", "--owned-request=7"], "unknown flag --owned-request")
+  end
+
   def test_requests_query_and_search_are_aliases
     assert_query(
       ["requests", "list", "--query=Tourniquet", "--search=Tourniquet"],
@@ -252,7 +255,7 @@ class CLICommandsListArgumentsTest < Minitest::Test
   end
 
   def test_requests_numeric_filters_refuse_invalid_values
-    {"--owned-request", "--min-product-size", "--max-product-size"}.each do |flag|
+    {"--min-product-size", "--max-product-size"}.each do |flag|
       {"0", "-1", "abc"}.each do |value|
         assert_usage(["requests", "list", "#{flag}=#{value}"], "#{flag} needs a positive number")
       end
@@ -270,7 +273,6 @@ class CLICommandsListArgumentsTest < Minitest::Test
       "--type=TYPE",
       "--scope=SCOPE",
       "--difficulty=LIST",
-      "--owned-request=ID",
       "--min-product-size=MM",
     ].each { |flag| assert_includes output, flag }
   end

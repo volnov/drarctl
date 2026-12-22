@@ -96,6 +96,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `--scope` is an `auth login` flag and a `requests list` filter: other
   commands refuse it instead of accepting and ignoring it, and the program help
   no longer advertises it. `DRAR_SCOPE` and the default scope are unchanged.
+- `requests list` no longer takes `--owned-request`.
 - `auth login` reports the requested scope when the token endpoint answers
   `invalid_scope`.
 - `auth login` makes a scheme-less verification URI clickable by treating it as
@@ -181,7 +182,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `--query`/`--search` (`-S` is short for `--search`), `--type`,
   `--scope`, `--sort`, `--difficulty`, `--category`, `--filament-type`,
   `--printer-type`, `--nozzle-diameter`, `--product-color`, `--region`,
-  `--owned-request`, the boolean product filters and
+  the boolean product filters and
   `--min-product-size`/`--max-product-size`; fulfillment requests take
   `--query`/`--search` (`-S` is short for `--search`), `--sort`, `--archived`,
   `--state` (the friendly spelling of archived),

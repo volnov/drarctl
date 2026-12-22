@@ -712,7 +712,6 @@ class CLITest < Minitest::Test
       "--nozzle-diameter=LIST",
       "--product-color=LIST",
       "--region=LIST",
-      "--owned-request=ID",
       "--special [=BOOL]",
       "--special-for-user [=BOOL]",
       "--quality-control [=BOOL]",
