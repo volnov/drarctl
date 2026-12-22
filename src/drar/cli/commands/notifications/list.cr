@@ -26,6 +26,7 @@ module Drar
       def validate(options : Options) : Nil
         page_number(options)
         page_size(options)
+        unread?(options)
       end
 
       # The API takes no search or sort for notifications.
@@ -33,8 +34,8 @@ module Drar
       end
 
       def setup(parser : OptionParser, flags : Flags) : Nil
-        flags.on parser, "--limit=N", "Number of records to fetch (default 30; max #{MAX_PAGE_SIZE} per page, larger limits paginate)"
-        flags.on parser, "--unread", "Only the unread notifications"
+        setup_limit parser, flags
+        flags.on parser, "--unread [=BOOL]", "Only the unread notifications (true when passed alone)"
         setup_output parser, flags
       end
 
@@ -56,7 +57,7 @@ module Drar
       end
 
       private def unread?(options : Options) : Bool
-        options.flags.set?("unread")
+        boolean(options, "unread") || false
       end
     end
 

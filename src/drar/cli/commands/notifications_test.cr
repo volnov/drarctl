@@ -196,6 +196,37 @@ class CLICommandsNotificationsTest < Minitest::Test
     end
   end
 
+  def test_list_unread_true_reads_the_active_endpoint
+    with_server do |server|
+      code, _output, error = run_cli(["notifications", "list", "--unread=true"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "/api/my/notifications/active", server.calls.last.path
+    end
+  end
+
+  def test_list_unread_false_reads_the_inbox_endpoint
+    with_server do |server|
+      code, _output, error = run_cli(["notifications", "list", "--unread=false"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "/api/my/notifications", server.calls.last.path
+    end
+  end
+
+  def test_list_rejects_a_non_boolean_unread_value_before_the_api_call
+    with_server do |server|
+      code, output, error = run_cli(["notifications", "list", "--unread=maybe"], api_env(server))
+
+      assert_equal 2, code
+      assert_empty output
+      assert_includes error, "--unread must be true or false"
+      assert_empty server.calls
+    end
+  end
+
   def test_list_unread_reads_the_second_page_from_the_active_endpoint
     with_server do |server|
       server.notification_records.clear
@@ -384,8 +415,9 @@ class CLICommandsNotificationsTest < Minitest::Test
       assert_equal 0, code
       assert_empty error
       assert_equal 2, lines.size
-      assert_equal ["user_notification_id", "42"], lines[0].split(/\s+/, 2)
+      assert_equal ["id", "42"], lines[0].split(/\s+/, 2)
       assert_equal ["status", "read"], lines[1].split(/\s+/, 2)
+      refute_includes output, "user_notification_id"
 
       call = server.calls.last
       assert_equal "PATCH", call.method
@@ -404,9 +436,10 @@ class CLICommandsNotificationsTest < Minitest::Test
 
       assert_equal 0, code
       assert_empty error
-      assert_equal %w[user_notification_id status], parsed.as_h.keys
-      assert_equal "42", parsed["user_notification_id"].to_s
+      assert_equal %w[id status], parsed.as_h.keys
+      assert_equal "42", parsed["id"].to_s
       assert_equal "read", parsed["status"].as_s
+      refute parsed.as_h.has_key?("user_notification_id")
     end
   end
 
@@ -487,7 +520,9 @@ class CLICommandsNotificationsTest < Minitest::Test
     assert_equal 0, code
     assert_empty error
     assert_includes output, "--limit=N"
-    assert_includes output, "--unread"
+    unread_line = output.lines.find(&.includes?("--unread"))
+    assert unread_line, "the help does not list --unread"
+    assert_includes unread_line.not_nil!, "--unread [=BOOL]"
     refute_includes output, "--page"
   end
 end

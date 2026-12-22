@@ -24,7 +24,7 @@ module Drar
 
       def setup(parser : OptionParser, flags : Flags) : Nil
         flags.on parser, "--commentable-type=TYPE", "What the comment belongs to: #{COMMENTABLE_TYPES.join(", ")} (required)"
-        flags.on parser, "--commentable-id=ID", "Commentable id or product code (required)"
+        flags.on parser, "--commentable-id=ID|CODE", "Commentable id or product code (required)"
         flags.on parser, "--content=CONTENT", "Comment content (required)"
         flags.on parser, "--parent-comment-id=ID", "Parent comment id for a reply"
         flags.on parser, "--rating=N", "Review rating (1 - 5)"

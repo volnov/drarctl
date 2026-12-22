@@ -74,6 +74,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `printers list` takes `--manufacturer=ID|NAME`, and `--type` on `printers`
+  and `printer-models` accepts a case-insensitive `FDM`/`SLA` or the type id
+  `0`/`1`, like `printers create`.
+- `notifications list --unread` takes an optional boolean, and `notifications
+  read` prints its record under `id` instead of `user_notification_id`.
+- Help shows `--discussable-id=ID|CODE` and `--commentable-id=ID|CODE`, the
+  values those flags accept. `discussion-threads update` marks its fields
+  optional and asks for at least one.
 - The `--page` flag is removed from the `requests`, `fulfillment-requests`,
   `fulfillment-reports`, `printers`, `printer-models` and
   `printer-manufacturers` list commands: they always start at the first page,

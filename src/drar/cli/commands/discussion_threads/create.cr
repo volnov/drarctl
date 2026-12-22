@@ -23,7 +23,7 @@ module Drar
 
       def setup(parser : OptionParser, flags : Flags) : Nil
         flags.on parser, "--discussable-type=TYPE", "What the thread belongs to: #{DISCUSSABLE_TYPES.join(", ")} (required)"
-        flags.on parser, "--discussable-id=ID", "Discussable id or product code (required)"
+        flags.on parser, "--discussable-id=ID|CODE", "Discussable id or product code (required)"
         flags.on parser, "--title=TITLE", "Thread title (required)"
         flags.on parser, "--content=CONTENT", "Thread content (required)"
       end

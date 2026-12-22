@@ -424,6 +424,40 @@ class CLICommandsDiscussionCommentsTest < Minitest::Test
     end
   end
 
+  def test_list_and_create_help_show_commentable_id_as_id_or_code
+    %w[list create].each do |action|
+      code, output, error = run_cli(["discussion-comments", action, "--help"], no_env)
+
+      assert_equal 0, code, action
+      assert_empty error, action
+      assert_includes output, "--commentable-id=ID|CODE", action
+    end
+  end
+
+  def test_commentable_id_accepts_a_number_and_a_product_code
+    with_server do |server|
+      code, _output, error = run_cli(
+        ["discussion-comments", "list", "--commentable-type=Product", "--commentable-id=P12345"],
+        api_env(server),
+      )
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "P12345", last_params(server)["commentable_id"]
+    end
+
+    with_server do |server|
+      code, _output, error = run_cli(
+        ["discussion-comments", "create", "--commentable-type=Product", "--commentable-id=301", "--content=Great quality"],
+        api_env(server),
+      )
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal Drar::Client::DISCUSSION_COMMENTS_PATH, server.calls.last.path
+    end
+  end
+
   def test_the_resource_help_lists_the_actions
     code, output, error = run_cli(["discussion-comments", "--help"], no_env)
 

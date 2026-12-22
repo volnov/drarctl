@@ -16,8 +16,8 @@ module Drar
       end
 
       def setup(parser : OptionParser, flags : Flags) : Nil
-        flags.on parser, "--title=TITLE", "Thread title"
-        flags.on parser, "--content=CONTENT", "Thread content"
+        flags.on parser, "--title=TITLE", "Thread title (optional; pass --title or --content)"
+        flags.on parser, "--content=CONTENT", "Thread content (optional; pass --title or --content)"
       end
 
       def run(options : Options, output : IO) : Int32

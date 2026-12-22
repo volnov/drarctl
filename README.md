@@ -86,7 +86,7 @@ drarctl auth logout
 drarctl info
 
 drarctl printers list [--limit=N] [--status=STATUS] [--type=TYPE]
-    [--manufacturer=NAME] [--query=TEXT] [-S TEXT] [--search=TEXT]
+    [--manufacturer=ID|NAME] [--query=TEXT] [-S TEXT] [--search=TEXT]
     [--sort=SORT] [--web]
 drarctl printers create [--model=ID|NAME]
     [--name=NAME --x-size=N --y-size=N --z-size=N --type=ID|NAME
@@ -152,7 +152,7 @@ drarctl discussion-comments delete <id>
 drarctl discussion-comments like <id>
 drarctl discussion-comments dislike <id>
 
-drarctl notifications list [--limit=N] [--unread] [--web]
+drarctl notifications list [--limit=N] [--unread[=BOOL]] [--web]
 drarctl notifications get <id>
 drarctl notifications read <id>
 ```
@@ -175,8 +175,9 @@ reported total pages and count. The other flags are the
 filters the API supports, passed through under the API's names:
 a boolean flag is true when passed alone and takes `=true`/`=false` otherwise,
 and list filters are comma separated. `-S` is the short form of `--search`,
-which is itself an alias for `--query`. Every list command takes `--query` and
-`--sort`. `requests`, `fulfillment-requests`, `fulfillment-reports` and
+which is itself an alias for `--query`. Where a list supports them, `--query`
+searches and `--sort` orders: `notifications list` takes neither, and the
+discussion lists take only `--sort`. `requests`, `fulfillment-requests`, `fulfillment-reports` and
 `printer-models` pass both to the API. `printers` passes `--sort` to the API but
 filters `--query` locally. `printer-manufacturers` filters and sorts its
 records locally. `printer-models` reads the global catalog and forwards
@@ -188,7 +189,7 @@ takes a column name, optionally followed by
 `asc`/`desc`, or prefixed with `-` for descending. `printers list` sorts on the
 API with the keys `id`, `name`, `model`, `manufacturer`, `type` and `status`;
 its filters read every page before applying `--limit`.
-Values the API constrains are checked first: `--type` and `--request-type` take `print` or `soldering`,
+Values the API constrains are checked first: `requests list --type` and `--request-type` take `print` or `soldering`,
 `--scope` takes `engineering`, `international`, `dummy`, `medical`,
 `veteran` or `special`, `--state` takes `archived`, `active` or `all` (the
 friendly spelling of the fulfillment-requests `archived` filter),
@@ -196,10 +197,11 @@ friendly spelling of the fulfillment-requests `archived` filter),
 the `<id>` of `get`, `delete` and `update` need a positive number, and
 `--day-start`/`--day-finish` need a `YYYY-MM-DD` date. The local catalog lists
 validate too: `printers list` takes `--status` (`working`, `updating`, `broken`
-or `maintenance`), `--type` (`FDM` or `SLA`) and a non-empty `--manufacturer`,
-and `printer-models list` takes the same `--type` values, a `--manufacturer`
+or `maintenance`), `--type` (`FDM` or `SLA`, case-insensitively, or the type id
+`0` or `1`) and a `--manufacturer` that is a positive id or a name, and
+`printer-models list` takes the same `--type` values, a `--manufacturer`
 that is a positive id or a manufacturer name, and a non-negative `--since`.
-A name that matches no manufacturer shows an empty list. A bad value stops
+A name or id that matches no manufacturer shows an empty list. A bad value stops
 with a usage error (exit `2`) before the API is called or `--web` opens.
 
 `printers create` takes `--model=ID|NAME`, a printer model id or name. It reads
@@ -287,13 +289,14 @@ such as `highlighted`, `request_key`, `plastic_return`, `address_id`,
 `fulfillment-requests get` prints a concise summary of the fulfillment request,
 product, product variant (localized options, variant name, or SKU/slug),
 quantities and timestamps, without dumping the nested request JSON.
-`notifications list` shows the account's notifications, and `--unread` asks the
-active endpoint for the unread ones; `get` and `read` work on one received
+`notifications list` shows the account's notifications, and `--unread` (or
+`--unread=true`) asks the active endpoint for the unread ones while
+`--unread=false` reads the inbox; `get` and `read` work on one received
 notification. They need the `notifications` scope, which `auth login --scope`
 can add when the OAuth client allows it.
 Apart from signing in and out, the printer mutations (`printers create`,
-`update` and `delete`), the discussion mutations, the notification `read`,
-`respond` and `setting` updates, and the session file a refresh writes back,
+`update` and `delete`), the discussion mutations, the notification `read`
+update, and the session file a refresh writes back,
 the tool only reads.
 
 An access token is refreshed with `grant_type=refresh_token` when it has

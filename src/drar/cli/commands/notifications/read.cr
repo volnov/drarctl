@@ -20,8 +20,8 @@ module Drar
         id = id_argument(options)
         options.client.read_user_notification(id)
         record = Record{
-          "user_notification_id" => id,
-          "status"               => "read",
+          "id"     => id,
+          "status" => "read",
         }
         options.formatter.single output, record
 

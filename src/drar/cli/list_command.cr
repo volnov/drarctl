@@ -341,6 +341,21 @@ module Drar
         raise UsageError.new("--#{name} must be true or false")
       end
 
+      # The printer type `--type` names: FDM or SLA, case-insensitively, or the
+      # type id 0 or 1.
+      def printer_type(options : Options) : String?
+        value = text(options, "type")
+        return unless value
+
+        type = value.upcase
+        return type if PRINTER_TYPES.includes?(type)
+        if name = Dictionary.printer_type_name(value)
+          return name
+        end
+
+        raise UsageError.new("--type must be one of #{PRINTER_TYPES.join(", ")}, or the type id 0 or 1")
+      end
+
       # The value of *name*, checked against *allowed*.
       def choice(options : Options, name : String, allowed : Array(String)) : String?
         value = text(options, name)

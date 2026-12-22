@@ -39,7 +39,7 @@ module Drar
       def validate(options : Options) : Nil
         page_size(options)
         since(options)
-        choice(options, "type", PRINTER_TYPES)
+        printer_type(options)
         manufacturer(options)
       end
 
@@ -63,7 +63,7 @@ module Drar
         setup_search parser, flags
         flags.on parser, "--limit=N", "Number of records to fetch (default 30; max 100 per page, larger limits paginate on the id sort)"
         flags.on parser, "--since=ID", "Only list models with an id greater than ID"
-        flags.on parser, "--type=TYPE", "Filter by printer type (#{PRINTER_TYPES.join(" or ")})"
+        flags.on parser, "--type=TYPE", "Filter by printer type (#{PRINTER_TYPES.join(" or ")}, or the type id 0 or 1)"
         flags.on parser, "--manufacturer=ID|NAME", "Filter by manufacturer id or name"
       end
 
@@ -79,7 +79,7 @@ module Drar
         add filters, "manufacturer", manufacturer_id
         add filters, "q", search_query(options)
         add filters, "sort", marten_sort(options)
-        add filters, "type", choice(options, "type", PRINTER_TYPES).try { |value| TYPE_IDS[value].to_s }
+        add filters, "type", printer_type(options).try { |value| TYPE_IDS[value].to_s }
 
         raw, total = fetch_models(options, filters, since(options) || 0_i64, page_size(options))
         remember_total(total)

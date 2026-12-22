@@ -23,6 +23,9 @@ module Drar
       # What the API calls each printer type, by its number.
       TYPES = {"0" => "FDM", "1" => "SLA"}
 
+      # A numeric `--manufacturer` value: an id, not a name.
+      ID = /\A[+-]?\d+\z/
+
       # The API column each display sort field maps to.
       SORT_FIELDS = {
         "id"           => "id",
@@ -49,8 +52,8 @@ module Drar
       def validate(options : Options) : Nil
         page_size(options)
         PrinterStatus.read(options)
-        choice(options, "type", PRINTER_TYPES)
-        text(options, "manufacturer")
+        printer_type(options)
+        manufacturer(options)
       end
 
       def setup(parser : OptionParser, flags : Flags) : Nil
@@ -58,8 +61,8 @@ module Drar
         setup_output parser, flags
         setup_search parser, flags
         flags.on parser, "--status=STATUS", "Filter by status (#{PrinterStatus::STATUSES.join(", ")})"
-        flags.on parser, "--type=TYPE", "Filter by printer type (#{PRINTER_TYPES.join(" or ")})"
-        flags.on parser, "--manufacturer=NAME", "Filter by manufacturer name"
+        flags.on parser, "--type=TYPE", "Filter by printer type (#{PRINTER_TYPES.join(" or ")}, or the type id 0 or 1)"
+        flags.on parser, "--manufacturer=ID|NAME", "Filter by manufacturer id or name"
       end
 
       def records_for(options : Options) : Array(Record)
@@ -72,7 +75,8 @@ module Drar
               else
                 fetch_pages(options) { |page, per_page| options.client.printers(page, per_page, filters) }
               end
-        records = filter_records(raw.map { |json| record(json) }, options)
+        raw = filter_raw(raw, options)
+        records = filter_by(raw.map { |json| record(json) }, options, "status")
         records = narrow(records, options)
         return records unless local
 
@@ -93,10 +97,41 @@ module Drar
         }
       end
 
-      private def filter_records(records : Array(Record), options : Options) : Array(Record)
-        records = filter_by(records, options, "status")
-        records = filter_by(records, options, "type")
-        filter_by(records, options, "manufacturer")
+      # Keeps the API records matching --type and --manufacturer, before they
+      # are turned into rows, so an id can match the API's nested fields.
+      private def filter_raw(raw : Array(JSON::Any), options : Options) : Array(JSON::Any)
+        type = printer_type(options)
+        manufacturer = manufacturer(options)
+        return raw unless type || manufacturer
+
+        raw.select do |json|
+          next false if type && printer_type(json) != type
+          next false unless manufacturer_matches?(json, manufacturer)
+          true
+        end
+      end
+
+      private def manufacturer_matches?(json : JSON::Any, value : String?) : Bool
+        return true unless value
+        if value.matches?(ID)
+          id = Fields.value(json, "printer_manufacturer", "id") ||
+               Fields.value(json, "printer_manufacturer_id")
+          return id == value.to_i64?.to_s
+        end
+
+        name = Fields.value(json, "printer_manufacturer", "name")
+        name ? name.downcase == value.downcase : false
+      end
+
+      # The checked --manufacturer value, or nil when it was not passed.
+      private def manufacturer(options : Options) : String?
+        value = text(options, "manufacturer")
+        return unless value
+        return value unless value.matches?(ID)
+
+        number = value.to_i64?
+        raise UsageError.new("--manufacturer needs a positive number") unless number && number > 0
+        number.to_s
       end
 
       private def local_filters?(options : Options) : Bool

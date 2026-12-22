@@ -45,7 +45,7 @@ module Drar
         setup_pagination parser, flags
         setup_output parser, flags
         flags.on parser, "--discussable-type=TYPE", "What the thread belongs to: #{DISCUSSABLE_TYPES.join(", ")} (required)"
-        flags.on parser, "--discussable-id=ID", "Discussable id or product code (required)"
+        flags.on parser, "--discussable-id=ID|CODE", "Discussable id or product code (required)"
         flags.on parser, "--sort=SORT", "Sort order (field, optionally asc or desc)"
       end
 

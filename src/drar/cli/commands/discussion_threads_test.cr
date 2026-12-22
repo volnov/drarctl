@@ -349,6 +349,37 @@ class CLICommandsDiscussionThreadsTest < Minitest::Test
     end
   end
 
+  def test_list_and_create_help_show_discussable_id_as_id_or_code
+    %w[list create].each do |action|
+      code, output, error = run_cli(["discussion-threads", action, "--help"], no_env)
+
+      assert_equal 0, code, action
+      assert_empty error, action
+      assert_includes output, "--discussable-id=ID|CODE", action
+    end
+  end
+
+  def test_discussable_id_accepts_a_number_and_a_product_code
+    with_server do |server|
+      code, _output, error = run_cli(
+        ["discussion-threads", "list", "--discussable-type=Product", "--discussable-id=P12345"],
+        api_env(server),
+      )
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "P12345", last_params(server)["discussable_id"]
+    end
+
+    with_server do |server|
+      code, _output, error = run_cli(create_args({"discussable-id" => "1"}), api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal Drar::Client::DISCUSSION_THREADS_PATH, server.calls.last.path
+    end
+  end
+
   def test_the_program_help_lists_the_three_discussion_resources
     code, output, error = run_cli(["--help"], no_env)
 
