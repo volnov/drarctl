@@ -376,7 +376,7 @@ module Drar
 
     # `POST /api/user_printers`: adds a printer to the account.
     def create_printer(fields : Hash(String, _) = {} of String => String?) : JSON::Any
-      json = json_payload(fields)
+      json = json_payload(fields, include_nil: true)
       response = auth_request("POST", USER_PRINTERS_PATH, json: json)
       JSON.parse(response.body)
     end
@@ -485,37 +485,37 @@ module Drar
       raise Error.new("the API returned no model list")
     end
 
-    private def json_payload(fields : Hash(String, _)) : String
+    private def json_payload(fields : Hash(String, _), *, include_nil : Bool = false) : String
       hash = {} of String => JSON::Any
       fields.each do |key, value|
-        next if value.nil?
-        json_value = case value
-                     when Nil
-                       nil
-                     when Int32
-                       JSON::Any.new(value)
-                     when Int64
-                       JSON::Any.new(value)
-                     when Float64
-                       JSON::Any.new(value)
-                     when Bool
-                       JSON::Any.new(value)
-                     when String
-                       if key.ends_with?("_id") || key.ends_with?("_size")
-                         if parsed = value.to_i64?
-                           JSON::Any.new(parsed)
-                         else
-                           JSON::Any.new(value)
-                         end
-                       else
-                         JSON::Any.new(value)
-                       end
-                     else
-                       JSON::Any.new(value.to_s)
-                     end
-        hash[key.to_s] = json_value if json_value
+        next if value.nil? && !include_nil
+        hash[key.to_s] = json_value(key.to_s, value)
       end
       hash.to_json
+    end
+
+    # One field as JSON: nil is an explicit null when the caller keeps it, and
+    # ids and sizes written as strings become numbers.
+    private def json_value(key : String, value) : JSON::Any
+      case value
+      when Nil     then JSON::Any.new(nil)
+      when Int32   then JSON::Any.new(value)
+      when Int64   then JSON::Any.new(value)
+      when Float64 then JSON::Any.new(value)
+      when Bool    then JSON::Any.new(value)
+      when String  then string_json_value(key, value)
+      else              JSON::Any.new(value.to_s)
+      end
+    end
+
+    private def string_json_value(key : String, value : String) : JSON::Any
+      if key.ends_with?("_id") || key.ends_with?("_size")
+        if parsed = value.to_i64?
+          return JSON::Any.new(parsed)
+        end
+      end
+
+      JSON::Any.new(value)
     end
 
     def request(id : String | Int32) : JSON::Any

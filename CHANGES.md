@@ -193,13 +193,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `printer-models list` validates `--type` and its manufacturer id before the
   API is called or `--web` opens.
 - `printers create` takes `--model=ID|NAME` instead of `--printer-model-id`:
-  a model alone creates the printer and lets the API fill its name, sizes,
-  type and manufacturer, while `--name`, `--x-size`, `--y-size`, `--z-size`,
-  `--printer-type` and `--printer-manufacturer-id` override it and are all
-  required without `--model`. It reports every missing required flag at once,
-  validates positive sizes and ids, rejects empty flag values and resolves a
-  model name through the catalog before calling the API. `--printer-type`
-  accepts `FDM` or `SLA` in any case and sends the uppercase value.
+  it resolves the catalog model and POSTs the full printer payload (model
+  name, type, sizes, manufacturer id, filament size id or `0`, image URL or
+  `null`, custom name or `null`), with explicit flags overriding the model.
+  Without `--model` the required flags are unchanged, and an unknown or
+  ambiguous model name fails before the create call. It reports every missing
+  required flag at once, validates positive sizes and ids and rejects empty
+  flag values. `--printer-type` accepts `FDM` or `SLA` in any case and sends
+  the uppercase value.
 - `printers update` validates its flags like `printers create`: sizes and ids
   are positive integers, `--printer-type` accepts `FDM` or `SLA` in any case,
   `--status` takes a known status and empty values are refused before the API

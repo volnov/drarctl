@@ -201,15 +201,21 @@ that is a positive id or a manufacturer name, and a non-negative `--since`.
 A name that matches no manufacturer shows an empty list. A bad value stops
 with a usage error (exit `2`) before the API is called or `--web` opens.
 
-`printers create` takes `--model=ID|NAME`, a printer model id or name: the API
-then fills in that model's details. `--name`, `--x-size`, `--y-size`,
-`--z-size`, `--printer-type` (`FDM` or `SLA`, case-insensitive) and
-`--printer-manufacturer-id` override them, and are all required when no
-`--model` is given. It reports every missing required flag at once. Sizes and
-ids must be positive integers and no flag takes an empty value. A bad value
-stops with a usage error (exit `2`) before the API is called. The API's `422`
-validation errors are printed on stderr with an action headline and one
-`* field: message` bullet per field, for example:
+`printers create` takes `--model=ID|NAME`, a printer model id or name. It reads
+the model from the printer-model catalog and sends the full printer payload:
+the model's name, type, sizes, manufacturer id, filament size id (`0` when the
+model has none) and image URL (`null` when missing), plus `--custom-name`
+(`null` unless given). `--name`, `--x-size`, `--y-size`, `--z-size`,
+`--printer-type` (`FDM` or `SLA`, case-insensitive),
+`--printer-manufacturer-id`, `--filament-size-id` and `--image-url` override
+the model. Without `--model`, `--name`, `--x-size`, `--y-size`, `--z-size`,
+`--printer-type` and `--printer-manufacturer-id` are all required and only the
+given fields are sent. It reports every missing required flag at once. An
+unknown or ambiguous model name stops with a usage error. Sizes and ids must
+be positive integers and no flag takes an empty value. A bad value stops with
+a usage error (exit `2`) before the API is called. The API's `422` validation
+errors are printed on stderr with an action headline and one `* field: message`
+bullet per field, for example:
 
 ```text
 drarctl: printers create: the server rejected these values

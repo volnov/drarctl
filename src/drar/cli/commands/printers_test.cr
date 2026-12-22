@@ -405,6 +405,21 @@ class CLICommandsPrintersTest < Minitest::Test
     end
   end
 
+  # Asserts *body* carries exactly the ten keys a model-backed
+  # `printers create` sends.
+  private def assert_printer_payload_keys(body : JSON::Any) : Nil
+    assert_equal %w[
+      custom_name filament_size_id image_url name printer_manufacturer_id
+      printer_model_id printer_type x_size y_size z_size
+    ], body.as_h.keys.sort!
+  end
+
+  # Asserts *body* has *field* set to JSON null.
+  private def assert_json_null(body : JSON::Any, field : String) : Nil
+    assert body.as_h.has_key?(field), "#{field} is missing from the payload"
+    assert_nil body[field].raw, "#{field} should be null"
+  end
+
   def test_create_sends_a_post_with_the_provided_fields
     with_server do |server|
       code, output, error = run_cli(create_args, api_env(server))
@@ -459,7 +474,7 @@ class CLICommandsPrintersTest < Minitest::Test
     end
   end
 
-  def test_create_with_only_a_model_succeeds_and_sends_only_the_model_id
+  def test_create_with_only_a_model_succeeds_and_sends_the_full_model_payload
     with_server do |server|
       code, output, error = run_cli(["printers", "create", "--model=10"], api_env(server))
 
@@ -469,8 +484,20 @@ class CLICommandsPrintersTest < Minitest::Test
 
       call = server.calls.last
       assert_equal "POST", call.method
-      assert_equal Drar::Client::USER_PRINTERS_PATH, call.path
-      assert_equal %({"printer_model_id":10}), call.body
+      assert_equal "/api/user_printers", call.path
+
+      body = JSON.parse(call.body.not_nil!)
+      assert_printer_payload_keys(body)
+      assert_equal 10, body["printer_model_id"].as_i
+      assert_equal "MK4", body["name"].as_s
+      assert_equal "FDM", body["printer_type"].as_s
+      assert_equal 250, body["x_size"].as_i
+      assert_equal 210, body["y_size"].as_i
+      assert_equal 220, body["z_size"].as_i
+      assert_equal 1, body["filament_size_id"].as_i
+      assert_equal 1, body["printer_manufacturer_id"].as_i
+      assert_json_null(body, "custom_name")
+      assert_json_null(body, "image_url")
     end
   end
 
@@ -493,6 +520,227 @@ class CLICommandsPrintersTest < Minitest::Test
       assert_empty error
       body = JSON.parse(server.calls.last.body.not_nil!)
       assert_equal 10, body["printer_model_id"].as_i
+    end
+  end
+
+  def test_create_copies_a_catalog_model_with_an_image_and_nested_relations
+    with_server do |server|
+      server.printer_model_records.clear
+      server.printer_model_records << JSON.parse({
+        "id"                   => 21,
+        "name"                 => "Mars 4",
+        "printer_type"         => "SLA",
+        "x_size"               => 153,
+        "y_size"               => 77,
+        "z_size"               => 175,
+        "printer_manufacturer" => {"id" => 2, "name" => "Elegoo"},
+        "filament_size"        => {"id" => 5, "name" => "2.85"},
+        "image_url"            => "https://example.test/mars-4.png",
+      }.to_json)
+
+      code, _output, error = run_cli(["printers", "create", "--model=21"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      body = JSON.parse(server.calls.last.body.not_nil!)
+      assert_printer_payload_keys(body)
+      assert_equal 21, body["printer_model_id"].as_i
+      assert_equal "Mars 4", body["name"].as_s
+      assert_equal "SLA", body["printer_type"].as_s
+      assert_equal 153, body["x_size"].as_i
+      assert_equal 77, body["y_size"].as_i
+      assert_equal 175, body["z_size"].as_i
+      assert_equal 2, body["printer_manufacturer_id"].as_i
+      assert_equal 5, body["filament_size_id"].as_i
+      assert_equal "https://example.test/mars-4.png", body["image_url"].as_s
+      assert_json_null(body, "custom_name")
+    end
+  end
+
+  def test_create_reads_flat_manufacturer_and_filament_ids_from_a_model
+    with_server do |server|
+      server.printer_model_records.clear
+      server.printer_model_records << JSON.parse({
+        "id"                      => 22,
+        "name"                    => "Flat Model",
+        "printer_type"            => "FDM",
+        "x_size"                  => 300,
+        "y_size"                  => 301,
+        "z_size"                  => 302,
+        "printer_manufacturer_id" => 7,
+        "filament_size_id"        => 8,
+      }.to_json)
+
+      code, _output, error = run_cli(["printers", "create", "--model=22"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      body = JSON.parse(server.calls.last.body.not_nil!)
+      assert_printer_payload_keys(body)
+      assert_equal 22, body["printer_model_id"].as_i
+      assert_equal "Flat Model", body["name"].as_s
+      assert_equal "FDM", body["printer_type"].as_s
+      assert_equal 300, body["x_size"].as_i
+      assert_equal 301, body["y_size"].as_i
+      assert_equal 302, body["z_size"].as_i
+      assert_equal 7, body["printer_manufacturer_id"].as_i
+      assert_equal 8, body["filament_size_id"].as_i
+      assert_json_null(body, "custom_name")
+      assert_json_null(body, "image_url")
+    end
+  end
+
+  def test_create_fills_missing_model_fields_with_frontend_defaults
+    with_server do |server|
+      server.printer_model_records.clear
+      server.printer_model_records << JSON.parse(%({"id": 12}))
+
+      code, _output, error = run_cli(["printers", "create", "--model=12"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      body = JSON.parse(server.calls.last.body.not_nil!)
+      assert_printer_payload_keys(body)
+      assert_equal 12, body["printer_model_id"].as_i
+      assert_equal "", body["name"].as_s
+      assert_equal "FDM", body["printer_type"].as_s
+      assert_equal 0, body["x_size"].as_i
+      assert_equal 0, body["y_size"].as_i
+      assert_equal 0, body["z_size"].as_i
+      assert_equal 0, body["filament_size_id"].as_i
+      assert_equal 0, body["printer_manufacturer_id"].as_i
+      assert_json_null(body, "custom_name")
+      assert_json_null(body, "image_url")
+    end
+  end
+
+  def test_create_sends_null_for_a_model_whose_image_url_is_null
+    with_server do |server|
+      server.printer_model_records.clear
+      server.printer_model_records << JSON.parse({
+        "id"                      => 13,
+        "name"                    => "Null Image",
+        "printer_type"            => "FDM",
+        "x_size"                  => 10,
+        "y_size"                  => 20,
+        "z_size"                  => 30,
+        "printer_manufacturer_id" => 1,
+        "filament_size_id"        => 2,
+        "image_url"               => nil,
+      }.to_json)
+
+      code, _output, error = run_cli(["printers", "create", "--model=13"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      body = JSON.parse(server.calls.last.body.not_nil!)
+      assert_printer_payload_keys(body)
+      assert_json_null(body, "image_url")
+    end
+  end
+
+  def test_create_sends_null_for_a_model_whose_image_url_is_blank
+    with_server do |server|
+      server.printer_model_records.clear
+      server.printer_model_records << JSON.parse({
+        "id"                      => 14,
+        "name"                    => "Blank Image",
+        "printer_type"            => "FDM",
+        "x_size"                  => 10,
+        "y_size"                  => 20,
+        "z_size"                  => 30,
+        "printer_manufacturer_id" => 1,
+        "filament_size_id"        => 2,
+        "image_url"               => "",
+      }.to_json)
+
+      code, _output, error = run_cli(["printers", "create", "--model=14"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      body = JSON.parse(server.calls.last.body.not_nil!)
+      assert_printer_payload_keys(body)
+      assert_equal 14, body["printer_model_id"].as_i
+      assert_json_null(body, "image_url")
+    end
+  end
+
+  def test_create_defaults_blank_model_numeric_fields_to_zero
+    with_server do |server|
+      server.printer_model_records.clear
+      server.printer_model_records << JSON.parse({
+        "id"                      => 15,
+        "name"                    => "Blank Numbers",
+        "x_size"                  => "",
+        "y_size"                  => "",
+        "z_size"                  => "",
+        "printer_manufacturer_id" => "",
+        "filament_size_id"        => "",
+      }.to_json)
+
+      code, _output, error = run_cli(["printers", "create", "--model=15"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      post = server.calls.find { |call| call.method == "POST" && call.path == "/api/user_printers" }.not_nil!
+      body = JSON.parse(post.body.not_nil!)
+      assert_printer_payload_keys(body)
+      assert_equal 15, body["printer_model_id"].as_i
+      assert_equal "Blank Numbers", body["name"].as_s
+      assert_equal "FDM", body["printer_type"].as_s
+      assert_equal 0, body["x_size"].as_i
+      assert_equal 0, body["y_size"].as_i
+      assert_equal 0, body["z_size"].as_i
+      assert_equal 0, body["printer_manufacturer_id"].as_i
+      assert_equal 0, body["filament_size_id"].as_i
+      assert_json_null(body, "custom_name")
+      assert_json_null(body, "image_url")
+    end
+  end
+
+  def test_create_maps_numeric_model_printer_types_to_names
+    {0 => "FDM", 1 => "SLA"}.each do |type, expected|
+      with_server do |server|
+        server.printer_model_records.clear
+        server.printer_model_records << JSON.parse({
+          "id"                      => 16,
+          "name"                    => "Typed Model",
+          "printer_type"            => type,
+          "x_size"                  => 100,
+          "y_size"                  => 200,
+          "z_size"                  => 300,
+          "printer_manufacturer_id" => 1,
+          "filament_size_id"        => 2,
+        }.to_json)
+
+        code, _output, error = run_cli(["printers", "create", "--model=16"], api_env(server))
+
+        assert_equal 0, code, type.to_s
+        assert_empty error, type.to_s
+        post = server.calls.find { |call| call.method == "POST" && call.path == "/api/user_printers" }.not_nil!
+        body = JSON.parse(post.body.not_nil!)
+        assert_printer_payload_keys(body)
+        assert_equal 16, body["printer_model_id"].as_i, type.to_s
+        assert_equal expected, body["printer_type"].as_s, type.to_s
+      end
+    end
+  end
+
+  def test_create_rejects_an_unknown_model_printer_type_before_the_create_post
+    with_server do |server|
+      server.printer_model_records.clear
+      server.printer_model_records << JSON.parse({
+        "id"           => 18,
+        "name"         => "Resin Model",
+        "printer_type" => "resin",
+      }.to_json)
+
+      code, output, error = run_cli(["printers", "create", "--model=18"], api_env(server))
+
+      assert_equal 1, code
+      assert_empty output
+      assert_includes error, %(the printer model has an unknown printer type "resin")
+      refute server.calls.any? { |call| call.method == "POST" && call.path == "/api/user_printers" }
     end
   end
 
@@ -540,12 +788,170 @@ class CLICommandsPrintersTest < Minitest::Test
     end
   end
 
+  def test_create_finds_a_model_on_the_third_catalog_page_by_name
+    with_server do |server|
+      add_target_model_on_the_third_catalog_page(server)
+
+      code, _output, error = run_cli(["printers", "create", "--model=Target Model"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      post = server.calls.find { |call| call.method == "POST" && call.path == "/api/user_printers" }.not_nil!
+      body = JSON.parse(post.body.not_nil!)
+      assert_printer_payload_keys(body)
+      assert_equal 251, body["printer_model_id"].as_i
+      assert_equal "Target Model", body["name"].as_s
+      assert_equal "SLA", body["printer_type"].as_s
+      assert_equal 310, body["x_size"].as_i
+      assert_equal 220, body["y_size"].as_i
+      assert_equal 330, body["z_size"].as_i
+      assert_equal 2, body["printer_manufacturer_id"].as_i
+      assert_equal 3, body["filament_size_id"].as_i
+      assert_equal "https://example.test/target-model.png", body["image_url"].as_s
+      assert_json_null(body, "custom_name")
+
+      catalog_calls = server.calls.select { |call| call.method == "GET" && call.path == "/api/printers/models" }
+      assert_equal 3, catalog_calls.size
+      assert_equal(
+        ["limit=100", "limit=100&since=100", "limit=100&since=200"],
+        catalog_calls.map(&.query.to_s),
+      )
+    end
+  end
+
+  def test_create_finds_a_model_on_the_third_catalog_page_by_id
+    with_server do |server|
+      add_target_model_on_the_third_catalog_page(server)
+
+      code, _output, error = run_cli(["printers", "create", "--model=251"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      post = server.calls.find { |call| call.method == "POST" && call.path == "/api/user_printers" }.not_nil!
+      body = JSON.parse(post.body.not_nil!)
+      assert_printer_payload_keys(body)
+      assert_equal 251, body["printer_model_id"].as_i
+      assert_equal "Target Model", body["name"].as_s
+      assert_equal "SLA", body["printer_type"].as_s
+      assert_equal 310, body["x_size"].as_i
+      assert_equal 220, body["y_size"].as_i
+      assert_equal 330, body["z_size"].as_i
+      assert_equal 2, body["printer_manufacturer_id"].as_i
+      assert_equal 3, body["filament_size_id"].as_i
+      assert_equal "https://example.test/target-model.png", body["image_url"].as_s
+      assert_json_null(body, "custom_name")
+
+      catalog_calls = server.calls.select { |call| call.method == "GET" && call.path == "/api/printers/models" }
+      assert_equal 3, catalog_calls.size
+      assert_equal(
+        ["limit=100", "limit=100&since=100", "limit=100&since=200"],
+        catalog_calls.map(&.query.to_s),
+      )
+    end
+  end
+
+  def test_create_detects_an_ambiguous_model_name_on_the_third_catalog_page
+    with_server do |server|
+      server.printer_model_records.clear
+      (1..200).each do |i|
+        server.printer_model_records << JSON.parse({"id" => i, "name" => "Model #{i}", "printer_type" => "FDM"}.to_json)
+      end
+      [201, 202].each do |id|
+        server.printer_model_records << JSON.parse({
+          "id"           => id,
+          "name"         => "Target Model",
+          "printer_type" => "FDM",
+        }.to_json)
+      end
+
+      code, output, error = run_cli(["printers", "create", "--model=Target Model"], api_env(server))
+
+      assert_equal 2, code
+      assert_empty output
+      assert_includes error, %(--model "Target Model" matches several printer models; pass the id)
+      refute server.calls.any? { |call| call.method == "POST" && call.path == "/api/user_printers" }
+    end
+  end
+
   def test_create_validates_other_flags_before_resolving_a_model
     [
       {["--model=10", "--x-size=abc"], "--x-size needs a positive number"},
       {["--model=10", "--printer-type=bogus"], "--printer-type must be one of FDM, SLA"},
     ].each do |flags, message|
       assert_create_usage(["printers", "create"] + flags, message)
+    end
+  end
+
+  def test_create_validates_every_flag_before_reading_the_model_catalog
+    [
+      {"--name=", "--name needs a value"},
+      {"--custom-name=", "--custom-name needs a value"},
+      {"--x-size=0", "--x-size needs a positive number"},
+      {"--y-size=-1", "--y-size needs a positive number"},
+      {"--z-size=abc", "--z-size needs a positive number"},
+      {"--printer-type=resin", "--printer-type must be one of FDM, SLA"},
+      {"--printer-manufacturer-id=0", "--printer-manufacturer-id needs a positive number"},
+      {"--filament-size-id=-1", "--filament-size-id needs a positive number"},
+      {"--image-url=", "--image-url needs a value"},
+    ].each do |flag, message|
+      assert_create_usage(["printers", "create", "--model=10", flag], message)
+    end
+  end
+
+  def test_create_overrides_each_model_field_with_its_flag
+    [
+      {"--name=Override Name", "name", %("Override Name")},
+      {"--custom-name=Override Custom", "custom_name", %("Override Custom")},
+      {"--x-size=101", "x_size", "101"},
+      {"--y-size=202", "y_size", "202"},
+      {"--z-size=303", "z_size", "303"},
+      {"--printer-type=sla", "printer_type", %("SLA")},
+      {"--printer-manufacturer-id=7", "printer_manufacturer_id", "7"},
+      {"--filament-size-id=8", "filament_size_id", "8"},
+      {"--image-url=https://example.test/override.png", "image_url", %("https://example.test/override.png")},
+    ].each do |flag, field, expected|
+      with_server do |server|
+        server.printer_model_records.clear
+        server.printer_model_records << JSON.parse({
+          "id"                      => 30,
+          "name"                    => "Catalog Model",
+          "printer_type"            => "FDM",
+          "x_size"                  => 100,
+          "y_size"                  => 200,
+          "z_size"                  => 300,
+          "printer_manufacturer_id" => 2,
+          "printer_manufacturer"    => {"id" => 2, "name" => "Catalog Maker"},
+          "filament_size_id"        => 4,
+          "filament_size"           => {"id" => 4, "name" => "2.85"},
+          "image_url"               => "https://example.test/catalog-model.png",
+        }.to_json)
+
+        code, _output, error = run_cli(
+          ["printers", "create", "--model=30", flag],
+          api_env(server),
+        )
+
+        assert_equal 0, code, flag
+        assert_empty error, flag
+        body = JSON.parse(server.calls.last.body.not_nil!)
+        assert_printer_payload_keys(body)
+        expected_fields = {
+          "custom_name"             => "null",
+          "name"                    => %("Catalog Model"),
+          "printer_type"            => %("FDM"),
+          "x_size"                  => "100",
+          "y_size"                  => "200",
+          "z_size"                  => "300",
+          "printer_manufacturer_id" => "2",
+          "printer_model_id"        => "30",
+          "filament_size_id"        => "4",
+          "image_url"               => %("https://example.test/catalog-model.png"),
+        }
+        expected_fields[field] = expected
+        expected_fields.each do |key, value|
+          assert_equal value, body[key].to_json, "#{flag}: #{key}"
+        end
+      end
     end
   end
 
@@ -594,6 +1000,17 @@ class CLICommandsPrintersTest < Minitest::Test
         assert_includes error, message
         refute server.calls.any? { |call| call.method == "POST" && call.path == Drar::Client::USER_PRINTERS_PATH }
       end
+    end
+  end
+
+  def test_create_requires_an_exact_model_name
+    with_server do |server|
+      code, output, error = run_cli(["printers", "create", "--model=MK"], api_env(server))
+
+      assert_equal 2, code
+      assert_empty output
+      assert_includes error, %(--model has no printer model "MK")
+      refute server.calls.any? { |call| call.method == "POST" && call.path == "/api/user_printers" }
     end
   end
 
@@ -744,11 +1161,20 @@ class CLICommandsPrintersTest < Minitest::Test
 
       call = server.calls.last
       assert_equal "POST", call.method
-      assert_equal Drar::Client::USER_PRINTERS_PATH, call.path
+      assert_equal "/api/user_printers", call.path
 
       body = JSON.parse(call.body.not_nil!)
+      assert_printer_payload_keys(body)
       assert_equal 10, body["printer_model_id"].as_i
-      refute body.as_h.has_key?("name")
+      assert_equal "MK4", body["name"].as_s
+      assert_equal "FDM", body["printer_type"].as_s
+      assert_equal 250, body["x_size"].as_i
+      assert_equal 210, body["y_size"].as_i
+      assert_equal 220, body["z_size"].as_i
+      assert_equal 1, body["printer_manufacturer_id"].as_i
+      assert_equal 1, body["filament_size_id"].as_i
+      assert_json_null(body, "custom_name")
+      assert_json_null(body, "image_url")
     end
   end
 
@@ -933,6 +1359,55 @@ class CLICommandsPrintersTest < Minitest::Test
       assert_includes error, url
       assert_includes error, "drarctl auth login"
       refute_includes error, "the server rejected these values"
+    end
+  end
+
+  def test_client_create_printer_sends_explicit_nil_fields_as_json_null
+    Drar::Fake::Server.run do |server|
+      server.client.create_printer({
+        "name"                    => "Prusa MK4",
+        "custom_name"             => nil,
+        "x_size"                  => "250",
+        "y_size"                  => 210,
+        "z_size"                  => 220,
+        "printer_type"            => "FDM",
+        "printer_manufacturer_id" => "1",
+        "printer_model_id"        => nil,
+        "filament_size_id"        => nil,
+        "image_url"               => nil,
+      })
+
+      call = server.calls.last
+      assert_equal "POST", call.method
+      assert_equal "/api/user_printers", call.path
+      body = JSON.parse(call.body.not_nil!)
+      assert_equal %w[
+        custom_name filament_size_id image_url name printer_manufacturer_id
+        printer_model_id printer_type x_size y_size z_size
+      ], body.as_h.keys.sort!
+      ["custom_name", "printer_model_id", "filament_size_id", "image_url"].each do |field|
+        assert body.as_h.has_key?(field), "#{field} is missing from the payload"
+        assert_nil body[field].raw, "#{field} should be null"
+      end
+      assert_equal "Prusa MK4", body["name"].as_s
+      assert_equal "FDM", body["printer_type"].as_s
+      assert_equal 250, body["x_size"].as_i
+      assert_equal 210, body["y_size"].as_i
+      assert_equal 220, body["z_size"].as_i
+      assert_equal 1, body["printer_manufacturer_id"].as_i
+    end
+  end
+
+  def test_client_update_printer_still_omits_nil_fields
+    Drar::Fake::Server.run do |server|
+      server.client.update_printer(7, {"name" => nil, "custom_name" => "Bar"})
+
+      call = server.calls.last
+      assert_equal "PUT", call.method
+      assert_equal "/api/user_printers/7", call.path
+      body = JSON.parse(call.body.not_nil!)
+      assert_equal "Bar", body["custom_name"].as_s
+      refute body.as_h.has_key?("name")
     end
   end
 
@@ -2212,6 +2687,32 @@ class CLICommandsPrintersTest < Minitest::Test
     end
 
     server.printer_model_records << record
+  end
+
+  # Fills the model catalog with 250 generic models followed by a full target
+  # model with id 251, placing the target on the third catalog page.
+  private def add_target_model_on_the_third_catalog_page(server : Drar::Fake::Server) : Nil
+    server.printer_model_records.clear
+    (1..250).each do |i|
+      server.printer_model_records << JSON.parse({
+        "id"           => i,
+        "name"         => "Model #{i}",
+        "printer_type" => "FDM",
+      }.to_json)
+    end
+    server.printer_model_records << JSON.parse({
+      "id"                      => 251,
+      "name"                    => "Target Model",
+      "printer_type"            => "SLA",
+      "x_size"                  => 310,
+      "y_size"                  => 220,
+      "z_size"                  => 330,
+      "printer_manufacturer_id" => 2,
+      "printer_manufacturer"    => {"id" => 2, "name" => "Elegoo"},
+      "filament_size_id"        => 3,
+      "filament_size"           => {"id" => 3, "name" => "2.85"},
+      "image_url"               => "https://example.test/target-model.png",
+    }.to_json)
   end
 
   # Replaces the fake server's printers with *count* working Prusa FDM

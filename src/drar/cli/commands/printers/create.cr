@@ -27,7 +27,7 @@ module Drar
       ]
 
       # The fields every create must send when no model is given, and the flag
-      # that sets each. A model lets the API fill them in.
+      # that sets each. A model fills them in.
       REQUIRED = [
         {"name", "name"},
         {"x_size", "x-size"},
@@ -41,20 +41,21 @@ module Drar
         [
           %(drarctl printers create --name="Prusa MK4" --x-size=250 --y-size=210 --z-size=220 --printer-type=FDM --printer-manufacturer-id=1),
           %(drarctl printers create --model=MK4),
+          %(drarctl printers create --model=MK4 --custom-name="Workshop MK4"),
         ]
       end
 
       def setup(parser : OptionParser, flags : Flags) : Nil
-        flags.on parser, "--name=NAME", "Printer name (required unless --model is given)"
-        flags.on parser, "--custom-name=NAME", "Custom printer name"
-        flags.on parser, "--x-size=N", "X build volume in mm (required unless --model is given)"
-        flags.on parser, "--y-size=N", "Y build volume in mm (required unless --model is given)"
-        flags.on parser, "--z-size=N", "Z build volume in mm (required unless --model is given)"
-        flags.on parser, "--printer-type=TYPE", "Printer type: #{TYPES.join(" or ")} (required unless --model is given)"
-        flags.on parser, "--printer-manufacturer-id=N", "Printer manufacturer id (required unless --model is given)"
-        flags.on parser, "--model=ID|NAME", "Printer model id or name"
-        flags.on parser, "--filament-size-id=N", "Filament size id"
-        flags.on parser, "--image-url=URL", "Printer image URL"
+        flags.on parser, "--name=NAME", "Printer name (required unless --model is given; overrides it)"
+        flags.on parser, "--custom-name=NAME", "Custom printer name (null with --model unless given)"
+        flags.on parser, "--x-size=N", "X build volume in mm (required unless --model is given; overrides it)"
+        flags.on parser, "--y-size=N", "Y build volume in mm (required unless --model is given; overrides it)"
+        flags.on parser, "--z-size=N", "Z build volume in mm (required unless --model is given; overrides it)"
+        flags.on parser, "--printer-type=TYPE", "Printer type: #{TYPES.join(" or ")} (required unless --model is given; overrides it)"
+        flags.on parser, "--printer-manufacturer-id=N", "Printer manufacturer id (required unless --model is given; overrides it)"
+        flags.on parser, "--model=ID|NAME", "Printer model id or name; fills the other fields"
+        flags.on parser, "--filament-size-id=N", "Filament size id (overrides the model)"
+        flags.on parser, "--image-url=URL", "Printer image URL (overrides the model)"
       end
 
       def run(options : Options, output : IO) : Int32
@@ -63,7 +64,7 @@ module Drar
         model = raw.delete("printer_model_id")
         # Validate the locally known flags before the catalog reads of a model.
         fields = build_fields(raw)
-        fields["printer_model_id"] = resolve_model(options, model) if model
+        fields = autofill_model(options, model).merge(fields) if model
         json = options.client.create_printer(fields)
         id = json["id"]?.try(&.to_s)
         options.formatter.single output, Record{"id" => id}
@@ -104,39 +105,101 @@ module Drar
         value.matches?(/\A[+-]?\d+(?:\.\d+)?\z/)
       end
 
-      # The id of the printer model --model names: a positive id, or a name
-      # matched case-insensitively in the catalog.
-      private def resolve_model(options : Options, value : String) : String
+      # The catalog record --model names: a positive id, or a name matched
+      # case-insensitively in the catalog.
+      private def resolve_model(options : Options, value : String) : JSON::Any
         if model_id?(value)
           id = positive_i64(value, "model").to_s
-          return id if catalog_models(options).any? { |model| Fields.value(model, "id") == id }
-
-          raise UsageError.new(%(--model has no printer model "#{value}"))
+          return catalog_model(options, id, value)
         end
 
-        ids = catalog_models(options).compact_map do |model|
-          name = Fields.value(model, "name")
-          next unless name && name.downcase == value.downcase
-
-          Fields.value(model, "id")
-        end.uniq!
-
-        return ids.first if ids.size == 1
+        matches = catalog_models(options).select { |model| model_name?(model, value) }
+        ids = matches.compact_map { |model| Fields.value(model, "id") }.uniq!
+        return matches.first if ids.size == 1
         raise UsageError.new(%(--model has no printer model "#{value}")) if ids.empty?
 
         raise UsageError.new(%(--model "#{value}" matches several printer models; pass the id))
       end
 
+      private def catalog_model(options : Options, id : String, value : String) : JSON::Any
+        model = catalog_models(options).find { |entry| Fields.value(entry, "id") == id }
+        return model if model
+
+        raise UsageError.new(%(--model has no printer model "#{value}"))
+      end
+
+      private def model_name?(model : JSON::Any, value : String) : Bool
+        name = Fields.value(model, "name")
+        name ? name.downcase == value.downcase : false
+      end
+
+      # The full create payload for a catalog model, before flag overrides.
+      private def autofill_model(options : Options, value : String) : Hash(String, String?)
+        model = resolve_model(options, value)
+        fields = {} of String => String?
+        fields["name"] = Fields.value(model, "name") || ""
+        fields["custom_name"] = nil
+        fields["x_size"] = model_size(model, "x_size")
+        fields["y_size"] = model_size(model, "y_size")
+        fields["z_size"] = model_size(model, "z_size")
+        fields["printer_type"] = model_printer_type(model)
+        fields["printer_manufacturer_id"] = model_manufacturer_id(model)
+        fields["printer_model_id"] = model_id(model)
+        fields["filament_size_id"] = model_filament_size_id(model)
+        fields["image_url"] = Fields.text_value(model, "image_url")
+        fields
+      end
+
+      private def model_printer_type(model : JSON::Any) : String
+        value = Fields.text_value(model, "printer_type")
+        return "FDM" unless value
+
+        type = case value.upcase
+               when "0" then "FDM"
+               when "1" then "SLA"
+               else          value.upcase
+               end
+        return type if TYPES.includes?(type)
+
+        raise Error.new(%(the printer model has an unknown printer type "#{value}"))
+      end
+
+      private def model_size(model : JSON::Any, field : String) : String
+        Fields.text_value(model, field) || "0"
+      end
+
+      private def model_manufacturer_id(model : JSON::Any) : String
+        Fields.text_value(model, "printer_manufacturer", "id") ||
+          Fields.text_value(model, "printer_manufacturer_id") ||
+          "0"
+      end
+
+      private def model_filament_size_id(model : JSON::Any) : String
+        Fields.text_value(model, "filament_size", "id") ||
+          Fields.text_value(model, "filament_size_id") ||
+          "0"
+      end
+
+      private def model_id(model : JSON::Any) : String
+        id = Fields.value(model, "id")
+        raise Error.new("the printer model has no id") unless id
+
+        id
+      end
+
       # Every printer model in the global catalog, following the id cursor.
       private def catalog_models(options : Options) : Array(JSON::Any)
         records = [] of JSON::Any
+        total = 0
         cursor = 0_i64
 
         loop do
           page = options.client.printer_models(cursor, MAX_PAGE_SIZE)
+          total = page.total_count if records.empty?
           records.concat(page.records)
           break if page.records.empty?
-          break if page.total_count > 0 && records.size >= page.total_count
+          break if page.records.size < MAX_PAGE_SIZE
+          break if total > 0 && records.size >= total
 
           last_id = page.records.last["id"]?.try(&.as_i64?)
           break unless last_id
