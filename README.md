@@ -16,7 +16,7 @@ bin/drarctl --help
 ## Register the OAuth client
 
 An administrator registers the client once with `POST /api/admin/oauth/clients`
-(for example `name: "drarctl"`, scopes `user read:requests read:printers manage:printers`). The
+(for example `name: "drarctl"`, scopes `user read:requests read:printers manage:printers manage:requests`). The
 CLI only needs its public `client_id`; there is no client secret.
 
 ## Sign in
@@ -33,7 +33,7 @@ session file and prints the `auth me` record.
 `auth login` takes `--client-id=UUID` (or `DRAR_CLIENT_ID`) for the public
 OAuth client id, and `--scope=SCOPES` (or `DRAR_SCOPE`) to choose the scopes it
 asks for; the default is
-`user read:requests read:printers manage:printers`. No other command takes
+`user read:requests read:printers manage:printers manage:requests`. No other command takes
 `--client-id`; the `requests list` `--scope` selects a request scope, not OAuth
 scopes.
 
@@ -79,7 +79,7 @@ a session, says so; it never silently signs you out.
 ## Commands
 
 ```shell
-drarctl auth login [--client-id=<uuid>] [--scope="user read:requests read:printers manage:printers"]
+drarctl auth login [--client-id=<uuid>] [--scope="user read:requests read:printers manage:printers manage:requests"]
 drarctl auth me
 drarctl auth logout
 
@@ -117,6 +117,9 @@ drarctl fulfillment-requests list [--limit=N]
     [--archived[=BOOL]] [--state=STATE] [--request-id=ID]
     [--product-code=CODE] [--request-type=TYPE] [--web]
 drarctl fulfillment-requests get <id>
+drarctl fulfillment-requests update <id> [--reserved=N] [--printed=N]
+    [--archived[=BOOL]] [--time-to-print=N] [--printer-model-id=ID]
+    [--touch[=BOOL]] [--quality-check-comment=TEXT]
 
 drarctl fulfillment-reports list [--limit=N]
     [--query=TEXT] [-S TEXT] [--search=TEXT] [--sort=SORT]
@@ -295,14 +298,24 @@ such as `highlighted`, `request_key`, `plastic_return`, `address_id`,
 `fulfillment-requests get` prints a concise summary of the fulfillment request,
 product, product variant (localized options, variant name, or SKU/slug),
 quantities and timestamps, without dumping the nested request JSON.
+`fulfillment-requests update <id>` changes one fulfillment request with any of
+`--reserved=N`, `--printed=N`, `--archived[=BOOL]`, `--time-to-print=N`,
+`--printer-model-id=ID`, `--touch[=BOOL]` and
+`--quality-check-comment=TEXT`. It sends only the flags given, requires at
+least one field, refuses empty flag values, and validates non-negative
+quantities and durations, positive printer model ids and boolean flags before
+the API call. The API limits the quality check comment to 2000 characters. Any
+`--touch` value refreshes `updated_at`, as the API does. The updated request is
+printed in the same curated format as `fulfillment-requests get`. It needs the
+`manage:requests` scope.
 `notifications list` shows the account's notifications, and `--unread` (or
 `--unread=true`) asks the active endpoint for the unread ones while
 `--unread=false` reads the inbox; `get` and `read` work on one received
 notification. They need the `notifications` scope, which `auth login --scope`
 can add when the OAuth client allows it.
-Apart from signing in and out, the printer mutations (`printers create`,
-`update` and `delete`), the discussion mutations, the notification `read`
-update, and the session file a refresh writes back,
+Apart from signing in and out, the fulfillment-request update, the printer
+mutations (`printers create`, `update` and `delete`), the discussion mutations,
+the notification `read` update, and the session file a refresh writes back,
 the tool only reads.
 
 An access token is refreshed with `grant_type=refresh_token` when it has
@@ -321,7 +334,7 @@ revokes the connection.
 | ------------------ | ---------------- | ---------------------------------- | --------------------------------------------- |
 | `--api-url=URL`    | `DRAR_API_URL`   | `https://api.drukarmy.org.ua`      | API base URL                                  |
 | `--client-id=UUID` | `DRAR_CLIENT_ID` | none                               | Public OAuth client id (an `auth login` flag) |
-| `--scope=SCOPES`   | `DRAR_SCOPE`     | `user read:requests read:printers manage:printers` | Scopes `auth login` asks for (an `auth login` flag; `requests list --scope=SCOPE` is the request filter) |
+| `--scope=SCOPES`   | `DRAR_SCOPE`     | `user read:requests read:printers manage:printers manage:requests` | Scopes `auth login` asks for (an `auth login` flag; `requests list --scope=SCOPE` is the request filter) |
 | `--format=FORMAT`  | `DRAR_FORMAT`    | `text`                             | `text`, `json` or `markdown`                  |
 | `--web`            | `DRAR_WEB_URL`   | `https://app.drukarmy.org.ua`       | Open a list in the web app (a list flag)      |
 | `--color`          | —                | on a TTY                           | Colorize text output                          |
@@ -434,7 +447,7 @@ page.total_count
 The OAuth device flow is available too:
 
 ```crystal
-device = client.start_device_flow(client_id, "user read:requests read:printers manage:printers")
+device = client.start_device_flow(client_id, "user read:requests read:printers manage:printers manage:requests")
 # show device.user_code and device.complete_link to the user
 tokens = client.poll_token(device.device_code, client_id)
 session.store(tokens.access_token, tokens.refresh_token, tokens.expires_in, client_id)

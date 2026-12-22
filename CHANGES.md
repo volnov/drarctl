@@ -18,6 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the session.
 - `requests list|get`, `fulfillment-requests list|get` and
   `fulfillment-reports list|get` read the account's records one page at a time.
+- `fulfillment-requests update <id>` edits reserved and printed quantities,
+  archive state, print time, printer model, touch and quality check comment
+  (scope `manage:requests`) and prints the updated curated record. It needs at
+  least one field and validates values before the API call.
 - `printers list` reads the printers registered on the account from
   `GET /api/user_printers` one page at a time.
 - `printers create` and `printers update <id>` add and edit printers,
@@ -51,6 +55,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   refresh token, expiry and expiry state without making a request. It works in
   one-shot mode and in the shell (`drarctl> info`).
 - `Drar::Fake::Server`, an in-process stand-in for the API used by the tests.
+  It answers `PUT /api/fulfillment_requests/:id` and validates the update
+  fields like the API.
 - Public test entrypoints `require "drarctl/fake"` and
   `require "drarctl/cli/test_helper"`, plus `examples/fake_server.cr` and a
   README testing guide.
@@ -181,10 +187,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   printed in RFC 3339 instead of as a bare number.
 - The read action is `get` for all three resources:
   `requests get`, `fulfillment-requests get`, `fulfillment-reports get`.
-- `auth login` asks for `user read:requests read:printers manage:printers` by
-  default, because `printers list` needs `read:printers` and the printer
-  mutations need `manage:printers`. An older session keeps the scope it was
-  granted; sign in again with `--scope` to widen it.
+- `auth login` asks for
+  `user read:requests read:printers manage:printers manage:requests` by
+  default, because `printers list` needs `read:printers`, the printer
+  mutations need `manage:printers` and the fulfillment-request update needs
+  `manage:requests`. An older session keeps the scope it was granted; sign in
+  again with `--scope` to widen it.
 - List output no longer prints a `page X of Y` footer; each list shows only the
   requested page and looks like a flat result.
 - `requests list`, `fulfillment-requests list` and `fulfillment-reports list`

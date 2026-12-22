@@ -1,5 +1,7 @@
+require "http/server"
 require "json"
 require "minitest/autorun"
+require "socket"
 
 require "../../cli"
 require "../test_helper"
@@ -549,6 +551,572 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
       assert_equal 4, code
       assert_empty output
       assert_match "not signed in", error
+    end
+  end
+
+  # An in-process server answering every request with *body* and *status*, for
+  # response shapes the fake fulfillment endpoint cannot produce.
+  private def with_json_stub(body : String, status : HTTP::Status = HTTP::Status::OK, &)
+    server = HTTP::Server.new do |context|
+      context.response.status = status
+      context.response.content_type = "application/json"
+      context.response.print body
+    end
+    address = server.bind_tcp("127.0.0.1", 0)
+    spawn { server.listen unless server.closed? }
+
+    begin
+      yield "http://#{address.address}:#{address.port}"
+    ensure
+      server.close
+    end
+  end
+
+  # Asserts *args* fail as a usage error carrying *message*, before signing in
+  # or calling the API.
+  private def assert_update_usage(args : Array(String), message : String) : Nil
+    with_server do |server|
+      code, output, error = run_cli(args, signed_out_env(server))
+
+      assert_equal 2, code
+      assert_empty output
+      assert_includes error, message
+      assert_empty server.calls
+    end
+  end
+
+  def test_update_sends_each_flag_with_its_api_name_and_json_type
+    cases = [
+      {["--reserved=6"], "reserved", "6"},
+      {["--printed=3"], "printed", "3"},
+      {["--archived"], "archived", "true"},
+      {["--archived=true"], "archived", "true"},
+      {["--archived=false"], "archived", "false"},
+      {["--time-to-print=90"], "time_to_print", "90"},
+      {["--printer-model-id=10"], "printer_model_id", "10"},
+      {["--touch"], "touch", "true"},
+      {["--touch=true"], "touch", "true"},
+      {["--touch=false"], "touch", "false"},
+      {["--quality-check-comment=Looks good"], "quality_check_comment", %("Looks good")},
+    ]
+    cases.each do |flags, field, expected_json|
+      with_server do |server|
+        code, _output, error = run_cli(
+          ["fulfillment-requests", "update", "10"] + flags,
+          api_env(server),
+        )
+
+        assert_equal 0, code, flags.join(" ")
+        assert_empty error, flags.join(" ")
+        assert_equal 1, server.calls.size, flags.join(" ")
+
+        call = server.calls.last
+        assert_equal "PUT", call.method, flags.join(" ")
+        assert_equal "/api/fulfillment_requests/10", call.path, flags.join(" ")
+        body = JSON.parse(call.body.not_nil!)
+        assert_equal [field], body.as_h.keys, flags.join(" ")
+        assert_equal expected_json, body[field].to_json, flags.join(" ")
+      end
+    end
+  end
+
+  def test_update_sends_only_the_flags_it_was_given
+    with_server do |server|
+      code, output, error = run_cli(
+        ["fulfillment-requests", "update", "10", "--reserved=6", "--archived=false"],
+        api_env(server),
+      )
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal 1, server.calls.size
+      body = JSON.parse(server.calls.last.body.not_nil!)
+      assert_equal %w[archived reserved], body.as_h.keys.sort!
+      assert_equal 6, body["reserved"].as_i
+      assert_equal false, body["archived"].as_bool
+      assert_equal "reserved    6", output.lines[5]
+    end
+  end
+
+  def test_update_sends_all_provided_flags_in_one_put
+    with_server do |server|
+      code, _output, error = run_cli(
+        [
+          "fulfillment-requests", "update", "10",
+          "--reserved=6",
+          "--printed=3",
+          "--archived=false",
+          "--time-to-print=90",
+          "--printer-model-id=10",
+          "--touch=false",
+          "--quality-check-comment=Looks good",
+        ],
+        api_env(server),
+      )
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal 1, server.calls.size
+
+      call = server.calls.last
+      assert_equal "PUT", call.method
+      assert_equal "/api/fulfillment_requests/10", call.path
+      assert_equal "Bearer #{server.access_token}", call.headers["Authorization"]?
+      body = JSON.parse(call.body.not_nil!)
+      assert_equal %w[archived printed printer_model_id quality_check_comment reserved time_to_print touch], body.as_h.keys.sort!
+      assert_equal 6, body["reserved"].as_i
+      assert_equal 3, body["printed"].as_i
+      assert_equal false, body["archived"].as_bool
+      assert_equal 90, body["time_to_print"].as_i
+      assert_equal 10, body["printer_model_id"].as_i
+      assert_equal false, body["touch"].as_bool
+      assert_equal "Looks good", body["quality_check_comment"].as_s
+    end
+  end
+
+  def test_update_accepts_zero_for_numeric_quantity_flags
+    {
+      "--reserved=0"      => "reserved",
+      "--printed=0"       => "printed",
+      "--time-to-print=0" => "time_to_print",
+    }.each do |flag, field|
+      with_server do |server|
+        code, _output, error = run_cli(
+          ["fulfillment-requests", "update", "10", flag],
+          api_env(server),
+        )
+
+        assert_equal 0, code, flag
+        assert_empty error, flag
+        body = JSON.parse(server.calls.last.body.not_nil!)
+        assert_equal [field], body.as_h.keys, flag
+        assert_equal "0", body[field].to_json, flag
+      end
+    end
+  end
+
+  def test_update_writes_the_curated_record_in_text
+    with_server do |server|
+      code, output, error = run_cli(
+        ["fulfillment-requests", "update", "10", "--reserved=6", "--printed=5"],
+        api_env(server),
+      )
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal ["PUT"], server.calls.map(&.method)
+      assert_equal "/api/fulfillment_requests/10", server.calls.last.path
+      labels = output.lines.map(&.split(/\s+/, 2).first)
+      assert_equal %w[id state request product variant reserved printed shipped created_at updated_at], labels
+      assert_equal "reserved    6", output.lines[5]
+      assert_equal "printed     5", output.lines[6]
+
+      get_code, get_output, get_error = run_cli(
+        ["fulfillment-requests", "get", "10"],
+        api_env(server),
+      )
+      assert_equal 0, get_code
+      assert_empty get_error
+      assert_equal get_output, output
+    end
+  end
+
+  def test_update_in_json_is_one_curated_object_with_updated_values
+    with_server do |server|
+      code, output, error = run_cli(
+        ["fulfillment-requests", "update", "10", "--reserved=6", "--printed=5", "--format=json"],
+        api_env(server),
+      )
+
+      assert_equal 0, code
+      assert_empty error
+      parsed = JSON.parse(output)
+      assert_equal %w[id state request product variant reserved printed shipped created_at updated_at], parsed.as_h.keys
+      assert_equal "10", parsed["id"].as_s
+      assert_equal "approved", parsed["state"].as_s
+      assert_equal "1", parsed["request"].as_s
+      assert_equal "Tourniquet", parsed["product"].as_s
+      assert_equal "MEGA (Тип: Стандарт)", parsed["variant"].as_s
+      assert_equal "6", parsed["reserved"].as_s
+      assert_equal "5", parsed["printed"].as_s
+      assert_equal "1", parsed["shipped"].as_s
+      assert_equal "2026-11-30T10:00:00Z", parsed["created_at"].as_s
+      assert_equal server.fulfillment_request_records.first["updated_at"].as_s, parsed["updated_at"].as_s
+
+      get_code, get_output, get_error = run_cli(
+        ["fulfillment-requests", "get", "10", "--format=json"],
+        api_env(server),
+      )
+      assert_equal 0, get_code
+      assert_empty get_error
+      assert_equal get_output, output
+    end
+  end
+
+  def test_update_in_markdown_is_a_table_of_curated_fields
+    with_server do |server|
+      code, output, error = run_cli(
+        ["fulfillment-requests", "update", "10", "--reserved=6", "--printed=5", "--format=markdown"],
+        api_env(server),
+      )
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal 3, output.chomp.split("\n").size
+      assert_includes output, "reserved | printed | shipped"
+      assert_includes output, "|        6 |       5 |       1 |"
+
+      get_code, get_output, get_error = run_cli(
+        ["fulfillment-requests", "get", "10", "--format=markdown"],
+        api_env(server),
+      )
+      assert_equal 0, get_code
+      assert_empty get_error
+      assert_equal get_output, output
+    end
+  end
+
+  def test_update_omits_the_variant_when_the_request_has_none
+    with_server do |server|
+      server.fulfillment_request_records.clear
+      server.fulfillment_request_records << JSON.parse(%({"id": 11, "state": "approved", "request": {"id": 2, "product": {"name": "Patch"}}, "reserved": 5, "printed": 3, "shipped": 0, "created_at": "2026-11-30T11:00:00Z", "updated_at": "2026-11-30T11:00:00Z"}))
+
+      code, output, error = run_cli(
+        ["fulfillment-requests", "update", "11", "--reserved=6", "--format=json"],
+        api_env(server),
+      )
+
+      assert_equal 0, code
+      assert_empty error
+      parsed = JSON.parse(output)
+      assert_equal %w[id state request product reserved printed shipped created_at updated_at], parsed.as_h.keys
+      assert_equal "6", parsed["reserved"].as_s
+      assert_equal "Patch", parsed["product"].as_s
+    end
+  end
+
+  def test_update_needs_at_least_one_field_before_the_api_call
+    with_server do |server|
+      code, output, error = run_cli(["fulfillment-requests", "update", "10"], api_env(server))
+
+      assert_equal 2, code
+      assert_empty output
+      assert_includes error, "fulfillment-requests update needs at least one field"
+      assert_empty server.calls
+    end
+  end
+
+  def test_update_needs_one_argument
+    with_server do |server|
+      code, output, error = run_cli(
+        ["fulfillment-requests", "update", "--reserved=6"],
+        api_env(server),
+      )
+
+      assert_equal 2, code
+      assert_empty output
+      assert_includes error, "fulfillment-requests update needs one argument"
+      assert_empty server.calls
+    end
+  end
+
+  def test_update_takes_one_argument
+    with_server do |server|
+      code, output, error = run_cli(
+        ["fulfillment-requests", "update", "10", "11", "--reserved=6"],
+        api_env(server),
+      )
+
+      assert_equal 2, code
+      assert_empty output
+      assert_includes error, "fulfillment-requests update takes one argument"
+      assert_empty server.calls
+    end
+  end
+
+  def test_update_refuses_an_id_that_is_not_a_positive_number_before_the_api_call
+    ["0", "-1", "abc", "1.5", "2147483648"].each do |id|
+      with_server do |server|
+        code, output, error = run_cli(
+          ["fulfillment-requests", "update", "--reserved=6", "--", id],
+          api_env(server),
+        )
+
+        assert_equal 2, code
+        assert_empty output
+        assert_equal "drarctl: fulfillment-requests update id needs a positive number\n", error
+        assert_empty server.calls
+      end
+    end
+  end
+
+  def test_update_rejects_empty_values_before_the_api_call
+    {
+      "--reserved="              => "--reserved needs a value",
+      "--printed="               => "--printed needs a value",
+      "--time-to-print="         => "--time-to-print needs a value",
+      "--printer-model-id="      => "--printer-model-id needs a value",
+      "--quality-check-comment=" => "--quality-check-comment needs a value",
+    }.each do |flag, message|
+      assert_update_usage(["fulfillment-requests", "update", "10", flag], message)
+    end
+  end
+
+  def test_update_accepts_zero_and_positive_int32_values_for_quantities
+    {
+      "reserved"      => "reserved",
+      "printed"       => "printed",
+      "time-to-print" => "time_to_print",
+    }.each do |flag, field|
+      ["0", "1", "2147483647"].each do |value|
+        with_server do |server|
+          code, _output, error = run_cli(
+            ["fulfillment-requests", "update", "10", "--#{flag}=#{value}"],
+            api_env(server),
+          )
+
+          assert_equal 0, code, "--#{flag}=#{value}"
+          assert_empty error, "--#{flag}=#{value}"
+          body = JSON.parse(server.calls.last.body.not_nil!)
+          assert_equal [field], body.as_h.keys, "--#{flag}=#{value}"
+          assert_equal value, body[field].to_json, "--#{flag}=#{value}"
+        end
+      end
+    end
+  end
+
+  def test_update_rejects_invalid_quantities_before_the_api_call
+    {
+      "reserved"      => "--reserved needs a non-negative number",
+      "printed"       => "--printed needs a non-negative number",
+      "time-to-print" => "--time-to-print needs a non-negative number",
+    }.each do |flag, message|
+      ["-1", "abc", "1.5", "2147483648"].each do |value|
+        assert_update_usage(["fulfillment-requests", "update", "10", "--#{flag}=#{value}"], message)
+      end
+    end
+  end
+
+  def test_update_accepts_positive_printer_model_ids_up_to_int64
+    ["1", "10", "9223372036854775807"].each do |value|
+      with_server do |server|
+        code, _output, error = run_cli(
+          ["fulfillment-requests", "update", "10", "--printer-model-id=#{value}"],
+          api_env(server),
+        )
+
+        assert_equal 0, code, value
+        assert_empty error, value
+        body = JSON.parse(server.calls.last.body.not_nil!)
+        assert_equal ["printer_model_id"], body.as_h.keys
+        assert_equal value, body["printer_model_id"].to_json
+      end
+    end
+  end
+
+  def test_update_rejects_invalid_printer_model_ids_before_the_api_call
+    ["0", "-1", "abc", "1.5", "9223372036854775808"].each do |value|
+      assert_update_usage(
+        ["fulfillment-requests", "update", "10", "--printer-model-id=#{value}"],
+        "--printer-model-id needs a positive number",
+      )
+    end
+  end
+
+  def test_update_rejects_invalid_boolean_values_before_the_api_call
+    ["maybe", "yes", "1"].each do |value|
+      assert_update_usage(
+        ["fulfillment-requests", "update", "10", "--archived=#{value}"],
+        "--archived must be true or false",
+      )
+      assert_update_usage(
+        ["fulfillment-requests", "update", "10", "--touch=#{value}"],
+        "--touch must be true or false",
+      )
+    end
+  end
+
+  def test_update_sends_a_long_quality_check_comment_and_reports_the_api_error
+    with_server do |server|
+      comment = "a" * 2001
+      code, output, error = run_cli(
+        ["fulfillment-requests", "update", "10", "--quality-check-comment=#{comment}"],
+        api_env(server),
+      )
+
+      assert_equal 1, code
+      assert_empty output
+      assert_equal(
+        "drarctl: fulfillment-requests update: the server rejected these values\n" \
+        "* --quality-check-comment=#{comment}: is too long (maximum is 2000 characters)\n",
+        error,
+      )
+      assert_equal 1, server.calls.size
+      call = server.calls.last
+      assert_equal "PUT", call.method
+      assert_equal "/api/fulfillment_requests/10", call.path
+      body = JSON.parse(call.body.not_nil!)
+      assert_equal comment, body["quality_check_comment"].as_s
+    end
+  end
+
+  def test_update_maps_model_alias_fields_to_the_update_flags
+    body = <<-JSON
+      {"success":false,"error":{"fields":{"reserved_quantity":[{"code":"greater_than_or_equal_to","message":"must be greater than or equal to 0"}],"fullfilled_quantity":[{"code":"greater_than_or_equal_to","message":"must be greater than or equal to 0"}]}}}
+      JSON
+    with_json_stub(body, HTTP::Status::UNPROCESSABLE_ENTITY) do |url|
+      env = {"DRAR_API_URL" => url, "DRAR_ACCESS_TOKEN" => "some-token"}
+      code, output, error = run_cli(
+        ["fulfillment-requests", "update", "10", "--reserved=6", "--printed=3"],
+        env,
+      )
+
+      assert_equal 1, code
+      assert_empty output
+      assert_equal(
+        "drarctl: fulfillment-requests update: the server rejected these values\n" \
+        "* --reserved=6 (reserved_quantity): must be greater than or equal to 0\n" \
+        "* --printed=3 (fullfilled_quantity): must be greater than or equal to 0\n",
+        error,
+      )
+    end
+  end
+
+  def test_update_maps_api_fields_to_the_update_flags
+    body = <<-JSON
+      {"success":false,"error":{"fields":{"reserved":[{"code":"invalid","message":"is not a number"}],"printed":[{"code":"invalid","message":"is not a number"}],"archived":[{"code":"invalid","message":"is not valid"}],"time_to_print":[{"code":"invalid","message":"is not a number"}],"printer_model_id":[{"code":"invalid","message":"is not a number"}],"touch":[{"code":"invalid","message":"is not valid"}],"quality_check_comment":[{"code":"too_long","message":"is too long (maximum is 2000 characters)"}]}}}
+      JSON
+    args = [
+      "fulfillment-requests", "update", "10",
+      "--reserved=6",
+      "--printed=3",
+      "--archived=false",
+      "--time-to-print=90",
+      "--printer-model-id=10",
+      "--touch=false",
+      "--quality-check-comment=Looks good",
+    ]
+    with_json_stub(body, HTTP::Status::UNPROCESSABLE_ENTITY) do |url|
+      env = {"DRAR_API_URL" => url, "DRAR_ACCESS_TOKEN" => "some-token"}
+      code, output, error = run_cli(args, env)
+
+      assert_equal 1, code
+      assert_empty output
+      assert_equal(
+        "drarctl: fulfillment-requests update: the server rejected these values\n" \
+        "* --reserved=6: is not a number\n" \
+        "* --printed=3: is not a number\n" \
+        "* --archived=false: is not valid\n" \
+        "* --time-to-print=90: is not a number\n" \
+        "* --printer-model-id=10: is not a number\n" \
+        "* --touch=false: is not valid\n" \
+        "* --quality-check-comment=Looks good: is too long (maximum is 2000 characters)\n",
+        error,
+      )
+    end
+  end
+
+  def test_update_without_credentials_exits_four
+    with_server do |server|
+      code, output, error = run_cli(
+        ["fulfillment-requests", "update", "10", "--reserved=6"],
+        signed_out_env(server),
+      )
+
+      assert_equal 4, code
+      assert_empty output
+      assert_match "not signed in", error
+    end
+  end
+
+  def test_update_with_a_refused_token_exits_four
+    with_server do |server|
+      code, output, error = run_cli(
+        ["fulfillment-requests", "update", "10", "--reserved=6"],
+        api_env(server, "not-the-token"),
+      )
+
+      assert_equal 4, code
+      assert_empty output
+      assert_match "refused the credentials", error
+      assert_includes error, server.api_url
+    end
+  end
+
+  def test_update_of_an_unknown_fulfillment_request_is_a_failure
+    with_server do |server|
+      code, output, error = run_cli(
+        ["fulfillment-requests", "update", "999", "--reserved=6"],
+        api_env(server),
+      )
+
+      assert_equal 1, code
+      assert_empty output
+      assert_match "unknown record", error
+      assert_equal "/api/fulfillment_requests/999", server.calls.last.path
+    end
+  end
+
+  def test_update_help_names_the_argument_summary_and_all_flags
+    code, output, error = run_cli(["fulfillment-requests", "update", "--help"], no_env)
+
+    assert_equal 0, code
+    assert_empty error
+    assert_includes output, "Usage: drarctl fulfillment-requests update <id> [flags]"
+    assert_includes output, "Update a fulfillment request"
+    [
+      "--reserved",
+      "--printed",
+      "--archived",
+      "--time-to-print",
+      "--printer-model-id",
+      "--touch",
+      "--quality-check-comment",
+    ].each do |flag|
+      assert_includes output, flag
+    end
+  end
+
+  def test_the_resource_help_lists_update
+    code, output, error = run_cli(["fulfillment-requests", "--help"], no_env)
+
+    assert_equal 0, code
+    assert_empty error
+    assert_includes output, "update:"
+    assert_includes output, "Update a fulfillment request"
+  end
+
+  def test_the_program_help_and_resource_summary_mention_update
+    code, output, error = run_cli(["--help"], no_env)
+
+    assert_equal 0, code
+    assert_empty error
+    summary_line = output.lines.find(&.includes?("fulfillment-requests:"))
+    assert summary_line, "the program help does not list fulfillment-requests"
+    assert_match /update/i, summary_line.not_nil!
+
+    code, output, error = run_cli(["fulfillment-requests", "--help"], no_env)
+
+    assert_equal 0, code
+    assert_empty error
+    first_line = output.lines.find { |line| !line.strip.empty? }
+    assert first_line, "the resource help has no summary line"
+    assert_match /update/i, first_line.not_nil!
+  end
+
+  def test_the_default_scope_and_login_include_manage_requests
+    assert_includes Drar::DEFAULT_SCOPE, "manage:requests"
+
+    with_server do |server|
+      code, _output, _error = run_cli(
+        ["auth", "login", "--client-id=#{Drar::Fake::Server::CLIENT_ID}"],
+        signed_out_env(server),
+      )
+
+      assert_equal 0, code
+
+      call = server.calls.find { |candidate| candidate.path == "/api/oauth/device/code" }.not_nil!
+      assert_includes call.form["scope"], "manage:requests"
     end
   end
 end

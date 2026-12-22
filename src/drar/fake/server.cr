@@ -316,6 +316,8 @@ module Drar
           discussion_vote context, path
         elsif discussion_base(path)
           discussion_update context, path, body
+        elsif path.starts_with?("#{Client::FULFILLMENT_REQUESTS_PATH}/")
+          update_fulfillment_request context, path, body
         elsif path.starts_with?("#{Client::USER_PRINTERS_PATH}/")
           update_printer context, path, body
         elsif path.starts_with?("#{Client::MY_NOTIFICATION_SETTINGS_PATH}/")
@@ -778,7 +780,7 @@ module Drar
         value = hash["printer_type"]?
         return if value.nil? || value.raw.nil? || value.as_s?
 
-        add_printer_error(errors, "printer_type", "invalid", "This field is not valid.")
+        add_field_error(errors, "printer_type", "invalid", "This field is not valid.")
       end
 
       private def printer_type(value : JSON::Any?) : String
@@ -801,17 +803,17 @@ module Drar
       ) : Nil
         value = hash[field]?
         if value.nil? || value.raw.nil?
-          add_printer_error(errors, field, "null", "This field cannot be null.") if required
+          add_field_error(errors, field, "null", "This field cannot be null.") if required
           return
         end
 
         text = value.as_s?
         if text.nil?
-          add_printer_error(errors, field, "invalid", "This field is not valid.")
+          add_field_error(errors, field, "invalid", "This field is not valid.")
         elsif text.empty? && required
-          add_printer_error(errors, field, "blank", "This field cannot be blank.")
+          add_field_error(errors, field, "blank", "This field cannot be blank.")
         elsif text.size > 255
-          add_printer_error(errors, field, "too_long", "is too long (maximum is 255 characters)")
+          add_field_error(errors, field, "too_long", "is too long (maximum is 255 characters)")
         end
       end
 
@@ -822,13 +824,13 @@ module Drar
       ) : Nil
         value = hash[field]?
         if value.nil? || value.raw.nil?
-          add_printer_error(errors, field, "null", "This field cannot be null.")
+          add_field_error(errors, field, "null", "This field cannot be null.")
         elsif value.as_i64?.nil?
-          add_printer_error(errors, field, "invalid", "This field is not valid.")
+          add_field_error(errors, field, "invalid", "This field is not valid.")
         end
       end
 
-      private def add_printer_error(
+      private def add_field_error(
         errors : Hash(String, Array(Tuple(String, String))),
         field : String,
         code : String,
@@ -867,6 +869,129 @@ module Drar
 
         context.response.status = HTTP::Status::UNPROCESSABLE_ENTITY
         context.response.print(content)
+      end
+
+      # The fields `PUT /api/fulfillment_requests/:id` accepts, and the record
+      # key each one changes.
+      FULFILLMENT_REQUEST_UPDATE_FIELDS = {
+        "reserved"              => "reserved",
+        "printed"               => "printed",
+        "archived"              => "archived",
+        "time_to_print"         => "time_to_print",
+        "printer_model_id"      => "printer_model_id",
+        "quality_check_comment" => "quality_check_comment",
+      }
+
+      private def update_fulfillment_request(context : HTTP::Server::Context, path : String, body : String?) : Nil
+        id = path.lchop("#{Client::FULFILLMENT_REQUESTS_PATH}/")
+        record = fulfillment_request_records.find { |entry| entry["id"]?.try(&.as_i?).to_s == id }
+        return error context, HTTP::Status::NOT_FOUND, "unknown record" unless record
+
+        data = begin
+          JSON.parse(body || "{}")
+        rescue JSON::ParseException
+          return error context, HTTP::Status::UNPROCESSABLE_ENTITY, "invalid payload"
+        end
+        hash = data.as_h?
+        return error context, HTTP::Status::UNPROCESSABLE_ENTITY, "invalid payload" unless hash
+
+        errors = fulfillment_request_update_errors(hash)
+        return invalid(context, errors) unless errors.empty?
+
+        apply_fulfillment_request_update(record, hash)
+        context.response.print(record.to_json)
+      end
+
+      # The validations the API runs before it updates a fulfillment request.
+      private def fulfillment_request_update_errors(
+        hash : Hash(String, JSON::Any),
+      ) : Hash(String, Array(Tuple(String, String)))
+        errors = Hash(String, Array(Tuple(String, String))).new
+
+        {"reserved" => "reserved_quantity", "printed" => "fullfilled_quantity"}.each do |field, column|
+          value = hash[field]?
+          next unless value
+          number = fulfillment_request_integer(value)
+          if number.nil?
+            add_field_error(errors, field, "invalid", "is not a number")
+          elsif number < 0
+            add_field_error(errors, column, "greater_than_or_equal_to", "must be greater than or equal to 0")
+          end
+        end
+
+        {"time_to_print", "printer_model_id"}.each do |field|
+          value = hash[field]?
+          next unless value
+          if fulfillment_request_integer(value).nil?
+            add_field_error(errors, field, "invalid", "is not a number")
+          end
+        end
+
+        {"archived", "touch"}.each do |field|
+          value = hash[field]?
+          next unless value
+          if fulfillment_request_boolean(value).nil?
+            add_field_error(errors, field, "invalid", "is not valid")
+          end
+        end
+
+        if value = hash["quality_check_comment"]?
+          text = value.as_s?
+          if text.nil?
+            add_field_error(errors, "quality_check_comment", "invalid", "is not valid")
+          elsif text.size > 2000
+            add_field_error(errors, "quality_check_comment", "too_long", "is too long (maximum is 2000 characters)")
+          end
+        end
+
+        errors
+      end
+
+      private def fulfillment_request_integer(value : JSON::Any) : Int64?
+        if number = value.as_i64?
+          return number
+        end
+
+        text = value.as_s?
+        return unless text && text.matches?(/\A[+-]?\d+\z/)
+
+        text.to_i64?
+      end
+
+      private def fulfillment_request_boolean(value : JSON::Any) : Bool?
+        case value.raw
+        when Bool
+          return value.as_bool
+        when String
+          return true if value.as_s == "true"
+          return false if value.as_s == "false"
+        end
+        nil
+      end
+
+      private def apply_fulfillment_request_update(record : JSON::Any, hash : Hash(String, JSON::Any)) : Nil
+        target = record.as_h
+        FULFILLMENT_REQUEST_UPDATE_FIELDS.each do |field, key|
+          value = hash[field]?
+          next unless value
+          target[key] = fulfillment_request_update_value(field, value)
+        end
+        target["updated_at"] = JSON::Any.new(Time.utc.to_rfc3339)
+      end
+
+      private def fulfillment_request_update_value(field : String, value : JSON::Any) : JSON::Any
+        case field
+        when "reserved", "printed", "time_to_print", "printer_model_id"
+          number = fulfillment_request_integer(value)
+          return JSON::Any.new(number) unless number.nil?
+        when "archived"
+          flag = fulfillment_request_boolean(value)
+          return JSON::Any.new(flag) unless flag.nil?
+        else
+          text = value.as_s?
+          return JSON::Any.new(text) unless text.nil?
+        end
+        JSON::Any.new(nil)
       end
 
       private def update_printer(context : HTTP::Server::Context, path : String, body : String?) : Nil

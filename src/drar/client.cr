@@ -589,6 +589,18 @@ module Drar
       JSON.parse(auth_request("GET", "#{FULFILLMENT_REQUESTS_PATH}/#{URI.encode_path_segment(id.to_s)}").body)
     end
 
+    # `PUT /api/fulfillment_requests/:id`: updates a fulfillment request,
+    # sending only the given fields.
+    def update_fulfillment_request(id : String | Int32, fields : Hash(String, _) = {} of String => String?) : JSON::Any
+      update_record(FULFILLMENT_REQUESTS_PATH, id, fields)
+    end
+
+    def update_fulfillment_request(id : String | Int32, **fields) : JSON::Any
+      hash = {} of String => String | Int32 | Int64 | Bool | Float64?
+      fields.each { |name, value| hash[name.to_s] = value }
+      update_fulfillment_request(id, hash)
+    end
+
     # `GET /api/fulfillment_reports`: one page of the account's fulfillment
     # reports, with the API's filters beside the page.
     def fulfillment_reports(

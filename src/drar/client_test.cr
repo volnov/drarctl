@@ -1,3 +1,4 @@
+require "json"
 require "log"
 require "minitest/autorun"
 
@@ -581,5 +582,179 @@ class ClientTest < Minitest::Test
     end
 
     assert_match "no access token", error.message.to_s
+  end
+
+  private def assert_update_field_error(
+    fields : Hash(String, _),
+    field : String,
+    code : String,
+    message : String,
+  ) : Nil
+    Drar::Fake::Server.run do |server|
+      error = assert_raises(Drar::ClientError) do
+        server.client.update_fulfillment_request(10, fields)
+      end
+
+      assert_instance_of Drar::ClientError, error
+      assert_equal 422, error.response.try(&.status_code)
+      body = JSON.parse(error.response.not_nil!.body)
+      entry = body["error"]["fields"][field].as_a.first
+      assert_equal code, entry["code"].as_s, "#{field} code"
+      assert_equal message, entry["message"].as_s, "#{field} message"
+    end
+  end
+
+  def test_update_fulfillment_request_puts_the_given_fields_with_json_types
+    Drar::Fake::Server.run do |server|
+      updated = server.client.update_fulfillment_request(10, {
+        "reserved"              => 6,
+        "printed"               => 3,
+        "archived"              => false,
+        "time_to_print"         => 90,
+        "printer_model_id"      => 10,
+        "touch"                 => false,
+        "quality_check_comment" => "Looks good",
+      })
+
+      call = server.calls.last
+      assert_equal "PUT", call.method
+      assert_equal "/api/fulfillment_requests/10", call.path
+      assert_equal "Bearer #{server.access_token}", call.headers["Authorization"]?
+      body = JSON.parse(call.body.not_nil!)
+      assert_equal %w[archived printed printer_model_id quality_check_comment reserved time_to_print touch], body.as_h.keys.sort!
+      assert_equal 6, body["reserved"].as_i
+      assert_equal 3, body["printed"].as_i
+      assert_equal false, body["archived"].as_bool
+      assert_equal 90, body["time_to_print"].as_i
+      assert_equal 10, body["printer_model_id"].as_i
+      assert_equal false, body["touch"].as_bool
+      assert_equal "Looks good", body["quality_check_comment"].as_s
+
+      assert_equal 10, updated["id"].as_i
+      assert_equal 6, updated["reserved"].as_i
+      assert_equal 3, updated["printed"].as_i
+      assert_equal false, updated["archived"].as_bool
+      assert_equal 90, updated["time_to_print"].as_i
+      assert_equal 10, updated["printer_model_id"].as_i
+      assert_equal "Looks good", updated["quality_check_comment"].as_s
+    end
+  end
+
+  def test_update_fulfillment_request_sends_only_the_supplied_fields
+    Drar::Fake::Server.run do |server|
+      updated = server.client.update_fulfillment_request(10, {"reserved" => 6, "archived" => false})
+
+      call = server.calls.last
+      assert_equal "PUT", call.method
+      assert_equal "/api/fulfillment_requests/10", call.path
+      body = JSON.parse(call.body.not_nil!)
+      assert_equal %w[archived reserved], body.as_h.keys.sort!
+      assert_equal 6, body["reserved"].as_i
+      assert_equal false, body["archived"].as_bool
+
+      assert_equal 6, updated["reserved"].as_i
+      assert_equal 2, updated["printed"].as_i
+      assert_equal "approved", updated["state"].as_s
+      stored = server.fulfillment_request_records.first
+      assert_equal 6, stored["reserved"].as_i
+      assert_equal false, stored["archived"].as_bool
+      assert_equal 2, stored["printed"].as_i
+    end
+  end
+
+  def test_update_fulfillment_request_accepts_keyword_fields
+    Drar::Fake::Server.run do |server|
+      updated = server.client.update_fulfillment_request(10, reserved: 6, archived: false)
+
+      call = server.calls.last
+      assert_equal "PUT", call.method
+      assert_equal "/api/fulfillment_requests/10", call.path
+      assert_equal "Bearer #{server.access_token}", call.headers["Authorization"]?
+      body = JSON.parse(call.body.not_nil!)
+      assert_equal %w[archived reserved], body.as_h.keys.sort!
+      assert_equal 6, body["reserved"].as_i
+      assert_equal false, body["archived"].as_bool
+      assert_equal 6, updated["reserved"].as_i
+      assert_equal false, updated["archived"].as_bool
+    end
+  end
+
+  def test_update_fulfillment_request_touch_updates_updated_at
+    Drar::Fake::Server.run do |server|
+      before = server.fulfillment_request_records.first["updated_at"].as_s
+
+      updated = server.client.update_fulfillment_request(10, touch: true)
+
+      refute_equal before, updated["updated_at"].as_s
+      refute_equal "2026-11-30T10:00:00Z", updated["updated_at"].as_s
+      assert_equal updated["updated_at"].as_s, server.fulfillment_request_records.first["updated_at"].as_s
+    end
+  end
+
+  def test_update_fulfillment_request_of_an_unknown_id_raises_client_error
+    Drar::Fake::Server.run do |server|
+      error = assert_raises(Drar::ClientError) do
+        server.client.update_fulfillment_request(999, reserved: 6)
+      end
+
+      assert_instance_of Drar::ClientError, error
+      assert_equal 404, error.response.try(&.status_code)
+      assert_match "unknown record", error.message.to_s
+      assert_equal "/api/fulfillment_requests/999", server.calls.last.path
+    end
+  end
+
+  def test_update_fulfillment_request_rejects_negative_quantities
+    assert_update_field_error(
+      {"reserved" => -1},
+      "reserved_quantity",
+      "greater_than_or_equal_to",
+      "must be greater than or equal to 0",
+    )
+    assert_update_field_error(
+      {"printed" => -1},
+      "fullfilled_quantity",
+      "greater_than_or_equal_to",
+      "must be greater than or equal to 0",
+    )
+  end
+
+  def test_update_fulfillment_request_rejects_non_integer_numeric_fields
+    {
+      "reserved"         => ["abc", 1.5],
+      "printed"          => ["abc", 1.5],
+      "time_to_print"    => ["abc", 1.5],
+      "printer_model_id" => ["abc", 1.5],
+    }.each do |field, values|
+      values.each do |value|
+        assert_update_field_error({field => value}, field, "invalid", "is not a number")
+      end
+    end
+  end
+
+  def test_update_fulfillment_request_rejects_non_boolean_flags
+    assert_update_field_error({"archived" => "maybe"}, "archived", "invalid", "is not valid")
+    assert_update_field_error({"archived" => 1}, "archived", "invalid", "is not valid")
+    assert_update_field_error({"touch" => "maybe"}, "touch", "invalid", "is not valid")
+    assert_update_field_error({"touch" => 1}, "touch", "invalid", "is not valid")
+  end
+
+  def test_update_fulfillment_request_rejects_a_too_long_quality_check_comment
+    assert_update_field_error(
+      {"quality_check_comment" => "a" * 2001},
+      "quality_check_comment",
+      "too_long",
+      "is too long (maximum is 2000 characters)",
+    )
+  end
+
+  def test_update_fulfillment_request_accepts_a_2000_character_quality_check_comment
+    Drar::Fake::Server.run do |server|
+      comment = "a" * 2000
+
+      updated = server.client.update_fulfillment_request(10, quality_check_comment: comment)
+
+      assert_equal comment, updated["quality_check_comment"].as_s
+    end
   end
 end

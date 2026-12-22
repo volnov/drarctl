@@ -20,5 +20,5 @@ module Drar
 
   # The scopes `auth login` asks for unless `--scope` or `DRAR_SCOPE` says
   # otherwise. `read:printers` is what `printers list` needs.
-  DEFAULT_SCOPE = "user read:requests read:printers manage:printers"
+  DEFAULT_SCOPE = "user read:requests read:printers manage:printers manage:requests"
 end
