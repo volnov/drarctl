@@ -21,6 +21,11 @@ class CLICommandsCatalogCacheTest < Minitest::Test
     server.calls.count { |call| call.path == path }
   end
 
+  # The cache file a trace line names.
+  private def traced_file(line : String) : String
+    line.match(/file=(\S+)/).not_nil![1]
+  end
+
   def test_printer_models_list_reuses_the_manufacturers_cache
     with_cache_server do |server|
       2.times do
@@ -76,6 +81,63 @@ class CLICommandsCatalogCacheTest < Minitest::Test
 
       model_reads = server.calls.count { |call| call.method == "GET" && call.path == "/api/printers/models" }
       assert_equal 2, model_reads
+    end
+  end
+
+  def test_verbose_printer_manufacturers_list_traces_only_the_cache_hit
+    with_cache_server do |server|
+      code, _output, error = run_cli(["printer-manufacturers", "list", "--verbose"], api_env(server))
+
+      assert_equal 0, code
+      refute error.lines.any?(&.includes?("Cache "))
+
+      code, _output, error = run_cli(["printer-manufacturers", "list", "--verbose"], api_env(server))
+
+      assert_equal 0, code
+      hit = error.lines.find(&.includes?("Cache hit key=manufacturers "))
+      refute_nil hit
+      refute_includes hit.not_nil!, "Cache miss"
+      refute_includes hit.not_nil!, "(fetching from the API)"
+      refute error.lines.any?(&.includes?("Cache miss"))
+
+      file = traced_file(hit.not_nil!)
+      assert_equal file, File.expand_path(file)
+      assert file.starts_with?("#{cache_dir(server)}/")
+      assert File.exists?(file)
+    end
+  end
+
+  def test_verbose_printer_models_catalog_traces_only_the_cache_hit
+    with_cache_server do |server|
+      code, _output, error = run_cli(["printers", "create", "--model=MK4", "--verbose"], api_env(server))
+
+      assert_equal 0, code
+      refute error.lines.any?(&.includes?("Cache "))
+
+      code, _output, error = run_cli(["printers", "create", "--model=MK4", "--verbose"], api_env(server))
+
+      assert_equal 0, code
+      hit = error.lines.find(&.includes?("Cache hit key=printer_models "))
+      refute_nil hit
+      refute_includes hit.not_nil!, "Cache miss"
+      refute_includes hit.not_nil!, "(fetching from the API)"
+      refute error.lines.any?(&.includes?("Cache miss"))
+
+      file = traced_file(hit.not_nil!)
+      assert_equal file, File.expand_path(file)
+      assert file.starts_with?("#{cache_dir(server)}/")
+      assert File.exists?(file)
+    end
+  end
+
+  def test_without_verbose_the_cache_is_not_traced
+    with_cache_server do |server|
+      2.times do
+        code, _output, error = run_cli(["printer-manufacturers", "list"], api_env(server))
+
+        assert_equal 0, code
+        refute error.lines.any?(&.includes?("Cache "))
+      end
     end
   end
 end

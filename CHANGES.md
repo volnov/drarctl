@@ -41,6 +41,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Catalog lookups are cached for 24 hours under the XDG cache directory;
   `DRAR_CACHE_DIR` and `DRAR_CACHE_TTL` tune it. Printer types and filament
   sizes are built-in constants.
+- `--verbose` traces cache hits with the cache file path.
 - `auth login` refuses to replace an encrypted session file with a plain one
   when no passphrase is available.
 - `drarctl info` prints the current session's API URL, client id, access token,

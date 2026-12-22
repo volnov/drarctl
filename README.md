@@ -359,15 +359,18 @@ over the environment, while the standard `NO_COLOR` / `CLICOLOR` /
 
 ### Debugging requests
 
-`--verbose` traces the session file path and every HTTP call on stderr:
+`--verbose` traces the session file path, cache hits and every HTTP call on
+stderr:
 
 ```text
 Session file=/tmp/drarctl-1000/session.json
+Cache hit key=manufacturers file=/home/user/.cache/drarctl/cache-1f....json
 Request method=GET url=https://api.drukarmy.org.ua/api/requests?page=1&per_page=30 headers=HTTP::Headers{...} body=
 Response status=200 OK headers=HTTP::Headers{...} body={...}
 ```
 
-The request line carries the method, URL, headers and body, credentials
+A cache hit names the entry file; without a hit line the data came from the
+API. The request line carries the method, URL, headers and body, credentials
 included. The response line carries the status, headers and body, including the
 raw validation body that normal errors summarize as field bullets. The User-Agent
 (`drarctl/v<version> (<os>/<arch>)`, for example

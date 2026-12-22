@@ -501,10 +501,14 @@ module Drar
       return yield unless cache
 
       entry = cache_key(key)
+      file = cache.path(entry)
       unless refresh
         if value = cache.get(entry)
           if list = value.as_a?
-            return list unless list.empty?
+            unless list.empty?
+              Log.trace { "Cache hit key=#{key} file=#{file}" }
+              return list
+            end
           end
         end
       end
