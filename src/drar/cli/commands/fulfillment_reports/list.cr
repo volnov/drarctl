@@ -28,13 +28,12 @@ module Drar
       end
 
       def validate(options : Options) : Nil
-        page_number(options)
         page_size(options)
         filters(options)
       end
 
       def setup(parser : OptionParser, flags : Flags) : Nil
-        setup_pagination parser, flags
+        setup_limit parser, flags
         setup_output parser, flags
         setup_search parser, flags
 

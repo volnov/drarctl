@@ -47,7 +47,6 @@ module Drar
       end
 
       def validate(options : Options) : Nil
-        page_number(options)
         page_size(options)
         PrinterStatus.read(options)
         choice(options, "type", PRINTER_TYPES)
@@ -55,7 +54,7 @@ module Drar
       end
 
       def setup(parser : OptionParser, flags : Flags) : Nil
-        setup_pagination parser, flags
+        setup_limit parser, flags
         setup_output parser, flags
         setup_search parser, flags
         flags.on parser, "--status=STATUS", "Filter by status (#{PrinterStatus::STATUSES.join(", ")})"
@@ -132,11 +131,7 @@ module Drar
       end
 
       private def page_slice(records : Array(Record), options : Options) : Array(Record)
-        limit = limit(options)
-        offset = (page_number(options) - 1).to_i64 * limit
-        return [] of Record if offset >= records.size
-
-        records[offset.to_i32, limit]? || [] of Record
+        records.first(limit(options))
       end
 
       private def limit(options : Options) : Int32

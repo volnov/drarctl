@@ -64,6 +64,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The `--page` flag is removed from the `requests`, `fulfillment-requests`,
+  `fulfillment-reports`, `printers`, `printer-models` and
+  `printer-manufacturers` list commands: they always start at the first page,
+  and `--limit` still fetches later pages automatically. The discussion list
+  commands keep `--page`.
 - `printer-models list` reads the global `GET /api/printers/models` endpoint
   and forwards `--limit`, `--since`, `--query`/`--search`, `--sort` and
   `--type` as `type`, the printer type id.

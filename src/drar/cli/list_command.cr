@@ -8,10 +8,10 @@ module Drar
   module CLI
     # A command that reads records from a list endpoint.
     #
-    # It owns the flags every list shares (`--page`, `--limit` and `--web`) and
-    # the readers that turn flags into API parameters. A subclass declares its
-    # own flags in `#setup`, names its web page, and builds its filters from
-    # them.
+    # It owns the flags every list shares (`--limit` and `--web`), the optional
+    # `--page` flag for lists that choose a starting page, and the readers that
+    # turn flags into API parameters. A subclass declares its own flags in
+    # `#setup`, names its web page, and builds its filters from them.
     abstract class ListCommand < Command
       # The page size a list reads when no flag names one.
       DEFAULT_LIMIT = DEFAULT_PAGE_SIZE
@@ -69,11 +69,18 @@ module Drar
       def max_limit : Int32?
       end
 
-      # Declares the flags every paginated list shares.
-      def setup_pagination(parser : OptionParser, flags : Flags) : Nil
+      # Declares the `--limit` flag every paginated list shares. Reading always
+      # starts at page one; a larger limit fetches the next pages in the
+      # background.
+      def setup_limit(parser : OptionParser, flags : Flags) : Nil
         maximum = max_limit || MAX_PAGE_SIZE
-        flags.on parser, "--page=N", "Page to read (default 1)"
         flags.on parser, "--limit=N", "Number of records to fetch (default 30; max #{maximum} per page, larger limits paginate)"
+      end
+
+      # Declares the pagination flags of a list that also picks a starting page.
+      def setup_pagination(parser : OptionParser, flags : Flags) : Nil
+        flags.on parser, "--page=N", "Page to read (default 1)"
+        setup_limit parser, flags
       end
 
       # Declares the `--limit` flag of a list that trims its records locally.
@@ -109,9 +116,16 @@ module Drar
         field
       end
 
-      # The page a list command reads, from `--page` or one.
+      # The page a list command reads, from `--page` or one. Lists that do not
+      # declare `--page` always start at the first page.
       def page_number(options : Options) : Int32
-        positive(options, "page", DEFAULT_PAGE)
+        value = options.flags["page"]?
+        return DEFAULT_PAGE unless value
+
+        number = value.to_i32?
+        raise UsageError.new("--page needs a positive number") unless number && number > 0
+
+        number
       end
 
       # The page size a list command reads: `--limit` or 30.
@@ -125,9 +139,10 @@ module Drar
       end
 
       # Reads up to `--limit` records from a paginated endpoint, starting at
-      # `--page`. When the limit is larger than one page's cap, subsequent
-      # pages are read automatically until the requested count, the API's
-      # total count/pages, or a partial or empty page ends the list.
+      # the first page (or the `--page` a list that declares it names). When the
+      # limit is larger than one page's cap, subsequent pages are read
+      # automatically until the requested count, the API's total count/pages,
+      # or a partial or empty page ends the list.
       protected def fetch_pages(options : Options, & : (Int32, Int32) -> Page) : Array(JSON::Any)
         maximum = max_limit || MAX_PAGE_SIZE
         limit = page_size(options)
@@ -297,11 +312,6 @@ module Drar
         end
 
         {field, direction.empty? ? negative : direction == "desc"}
-      end
-
-      # The positive number *name* was passed as, or *default*.
-      def positive(options : Options, name : String, default : Int32) : Int32
-        optional_positive(options, name) || default
       end
 
       # The positive number *name* was passed as, or `nil`.

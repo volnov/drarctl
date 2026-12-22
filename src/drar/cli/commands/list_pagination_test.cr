@@ -366,14 +366,14 @@ class CLICommandsListPaginationTest < Minitest::Test
     end
   end
 
-  def test_printers_reject_invalid_pages_before_reading_the_api
-    {"0", "-1", "abc"}.each do |value|
+  def test_printers_reject_the_page_flag_before_reading_the_api
+    ["--page=2", "--page=", "--page"].each do |flag|
       with_server do |server|
-        code, output, error = run_cli(["printers", "list", "--page=#{value}"], api_env(server))
+        code, output, error = run_cli(["printers", "list", flag], api_env(server))
 
         assert_equal 2, code
         assert_empty output
-        assert_includes error, "--page needs a positive number"
+        assert_includes error, "unknown flag --page"
         assert_empty server.calls
       end
     end
@@ -394,7 +394,7 @@ class CLICommandsListPaginationTest < Minitest::Test
     end
   end
 
-  def test_explicit_page_and_limit_read_that_page_only
+  def test_page_flag_is_rejected_for_every_api_list
     API_RESOURCES.each do |resource|
       with_server do |server|
         seed(server, resource, 12)
@@ -404,10 +404,10 @@ class CLICommandsListPaginationTest < Minitest::Test
           api_env(server),
         )
 
-        assert_equal 0, code
-        assert_empty error
-        assert_equal (6..10).map(&.to_s), ids(output)
-        assert_equal ["page=2&per_page=5"], queries(server)
+        assert_equal 2, code
+        assert_empty output
+        assert_includes error, "unknown flag --page"
+        assert_empty server.calls
       end
     end
   end
@@ -1172,21 +1172,21 @@ class CLICommandsListPaginationTest < Minitest::Test
     end
   end
 
-  def test_limit_starting_from_a_later_page_paginates_forward
+  def test_a_limit_above_the_page_cap_starts_at_the_first_page
     with_server do |server|
       seed(server, "fulfillment-requests", 500)
 
       code, output, error = run_cli(
-        ["fulfillment-requests", "list", "--page=2", "--limit=150", "--format=json"],
+        ["fulfillment-requests", "list", "--limit=150", "--format=json"],
         api_env(server),
       )
 
       assert_equal 0, code
       assert_empty error
-      assert_equal (101..250).map(&.to_s), ids(output)
+      assert_equal (1..150).map(&.to_s), ids(output)
       assert_equal [
+        "page=1&per_page=100",
         "page=2&per_page=100",
-        "page=3&per_page=100",
       ], queries(server)
     end
   end
@@ -1292,15 +1292,12 @@ class CLICommandsListPaginationTest < Minitest::Test
     end
   end
 
-  def test_printers_help_documents_page_flags_and_default_limit
+  def test_printers_help_documents_the_default_limit_without_page_flag
     code, output, error = run_cli(["printers", "list", "--help"], no_env)
 
     assert_equal 0, code
     assert_empty error
-
-    page_line = output.lines.find(&.includes?("--page=N"))
-    assert page_line, "the help does not list --page=N"
-    assert_includes page_line.not_nil!, "Page to read (default 1)"
+    refute_includes output, "--page"
 
     limit_line = output.lines.find(&.includes?("--limit=N"))
     assert limit_line, "the help does not list --limit=N"

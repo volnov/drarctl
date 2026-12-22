@@ -71,7 +71,6 @@ class CLICommandsListArgumentsTest < Minitest::Test
 
   # A command and a flag it declares, passed with an empty value.
   EMPTY_LIST_VALUES = [
-    {["requests", "list"], "--page"},
     {["requests", "list"], "--query"},
     {["fulfillment-requests", "list"], "--limit"},
     {["fulfillment-requests", "list"], "--state"},
@@ -80,7 +79,6 @@ class CLICommandsListArgumentsTest < Minitest::Test
     {["fulfillment-requests", "list"], "--sort"},
     {["fulfillment-reports", "list"], "--limit"},
     {["fulfillment-reports", "list"], "--day-start"},
-    {["printers", "list"], "--page"},
     {["printers", "list"], "--limit"},
   ]
 
@@ -132,9 +130,11 @@ class CLICommandsListArgumentsTest < Minitest::Test
     assert_match /#{Regex.escape(flag)}\s+#{Regex.escape(description)}$/, line.not_nil!
   end
 
-  def test_page_flag_reads_that_page
-    PAGINATED_COMMANDS.each do |command|
-      assert_query(command + ["--page=3"], defaults({"page" => "3"}))
+  def test_page_flag_is_rejected_as_an_unknown_flag
+    LIST_COMMANDS.each do |command|
+      ["--page=2", "--page=", "--page"].each do |flag|
+        assert_usage(command + [flag], "unknown flag --page")
+      end
     end
   end
 
@@ -156,17 +156,15 @@ class CLICommandsListArgumentsTest < Minitest::Test
     end
   end
 
-  def test_page_flags_refuse_a_non_positive_or_non_numeric_value
+  def test_limit_refuses_a_non_positive_or_non_numeric_value
     PAGINATED_COMMANDS.each do |command|
-      {"--page", "--limit"}.each do |flag|
-        {"0", "-1", "abc"}.each do |value|
-          assert_usage(command + ["#{flag}=#{value}"], "#{flag} needs a positive number")
-        end
+      {"0", "-1", "abc"}.each do |value|
+        assert_usage(command + ["--limit=#{value}"], "--limit needs a positive number")
       end
     end
   end
 
-  def test_page_flags_are_documented
+  def test_limit_is_documented_without_page
     [
       {["requests", "list"], "50"},
       {["fulfillment-requests", "list"], "100"},
@@ -177,7 +175,7 @@ class CLICommandsListArgumentsTest < Minitest::Test
 
       assert_equal 0, code
       assert_empty error
-      assert_help output, "--page=N", "Page to read (default 1)"
+      refute_includes output, "--page"
 
       limit_line = output.lines.find(&.includes?("--limit=N"))
       assert limit_line, "the help does not list --limit=N"
@@ -188,13 +186,15 @@ class CLICommandsListArgumentsTest < Minitest::Test
     end
   end
 
-  def test_every_list_command_help_omits_per_page
+  def test_every_list_command_help_omits_page_and_per_page_but_documents_limit
     LIST_COMMANDS.each do |command|
       code, output, error = run_cli(command + ["--help"], no_env)
 
       assert_equal 0, code
       assert_empty error
+      refute_includes output, "--page"
       refute_includes output, "--per-page"
+      assert_includes output, "--limit=N"
     end
   end
 
@@ -572,7 +572,7 @@ class CLICommandsListArgumentsTest < Minitest::Test
   end
 
   def test_web_still_validates_the_flags_it_is_given
-    assert_usage(["requests", "list", "--web", "--page=abc"], "--page needs a positive number")
+    assert_usage(["requests", "list", "--web", "--page=abc"], "unknown flag --page")
     assert_usage(["requests", "list", "--web", "--type=bogus"], "--type must be one of print, soldering")
   end
 

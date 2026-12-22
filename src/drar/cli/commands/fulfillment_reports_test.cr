@@ -41,15 +41,15 @@ class CLICommandsFulfillmentReportsTest < Minitest::Test
     end
   end
 
-  def test_list_asks_for_the_page_it_was_given
+  def test_list_asks_for_the_first_page_with_a_limit
     with_server do |server|
       code, _output, _error = run_cli(
-        ["fulfillment-reports", "list", "--page=2", "--limit=10"],
+        ["fulfillment-reports", "list", "--limit=10"],
         api_env(server),
       )
 
       assert_equal 0, code
-      assert_equal "page=2&per_page=10", server.calls.last.query
+      assert_equal "page=1&per_page=10", server.calls.last.query
     end
   end
 

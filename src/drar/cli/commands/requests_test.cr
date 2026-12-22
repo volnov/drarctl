@@ -74,23 +74,16 @@ class CLICommandsRequestsTest < Minitest::Test
     end
   end
 
-  def test_list_asks_for_the_page_it_was_given
+  def test_list_asks_for_the_first_page_with_a_limit
     with_server do |server|
       code, output, _error = run_cli(
-        ["requests", "list", "--page=2", "--limit=1"],
+        ["requests", "list", "--limit=1"],
         api_env(server),
       )
 
-      expected = <<-TEXT
-        Showing 1 of 2 requests
-        ID  TYPE   QUANTITY  PRODUCT  PROGRESS  DEADLINE_DATE  REGION  COUNTRY  CREATED_AT
-        --  -----  --------  -------  --------  -------------  ------  -------  --------------------
-        2   print         5  Patch                                              2026-11-30T11:00:00Z
-        TEXT
-
       assert_equal 0, code
-      assert_equal "#{expected}\n", output
-      assert_equal "page=2&per_page=1", server.calls.last.query
+      assert_equal "Showing 1 of 2 requests", output.lines.first
+      assert_equal "page=1&per_page=1", server.calls.last.query
     end
   end
 

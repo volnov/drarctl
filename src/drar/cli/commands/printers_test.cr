@@ -132,15 +132,12 @@ class CLICommandsPrintersTest < Minitest::Test
     end
   end
 
-  def test_list_help_documents_page_and_limit_flags
+  def test_list_help_documents_limit_without_page_flag
     code, output, error = run_cli(["printers", "list", "--help"], no_env)
 
     assert_equal 0, code
     assert_empty error
-
-    page_line = output.lines.find(&.includes?("--page=N"))
-    assert page_line, "the help does not list --page=N"
-    assert_includes page_line.not_nil!, "Page to read (default 1)"
+    refute_includes output, "--page"
 
     limit_line = output.lines.find(&.includes?("--limit=N"))
     assert limit_line, "the help does not list --limit=N"
@@ -150,10 +147,10 @@ class CLICommandsPrintersTest < Minitest::Test
     refute_includes output, "--per-page"
   end
 
-  def test_list_accepts_page_and_limit_flags
+  def test_list_accepts_limit_flag
     with_server do |server|
       code, output, error = run_cli(
-        ["printers", "list", "--page=1", "--limit=1", "--format=json"],
+        ["printers", "list", "--limit=1", "--format=json"],
         api_env(server),
       )
 
@@ -1735,7 +1732,7 @@ class CLICommandsPrintersTest < Minitest::Test
     end
   end
 
-  def test_local_filter_paginates_the_matching_records_after_scanning_all_pages
+  def test_local_filter_slices_from_the_start_with_only_the_limit
     with_server do |server|
       seed_printer_pages(server, 104)
       early = server.printer_records[4]
@@ -1744,15 +1741,15 @@ class CLICommandsPrintersTest < Minitest::Test
       add_detailed_printer(server, 105, "Late Broken", "broken", 1, "Elegoo")
 
       code, output, error = run_cli(
-        ["printers", "list", "--status=broken", "--page=2", "--limit=1"],
+        ["printers", "list", "--status=broken", "--limit=2"],
         api_env(server),
       )
 
       assert_equal 0, code
       assert_empty error
-      assert_equal "Showing 1 of 2 printers", output.lines.first
+      assert_equal "Showing 2 of 2 printers", output.lines.first
+      assert_includes output, "Early Broken"
       assert_includes output, "Late Broken"
-      refute_includes output, "Early Broken"
       assert_equal ["page=1&per_page=100", "page=2&per_page=100"], queries(server)
     end
   end
@@ -1805,14 +1802,14 @@ class CLICommandsPrintersTest < Minitest::Test
 
       server.calls.clear
       code, output, error = run_cli(
-        ["printers", "list", "--sort=id", "--page=2", "--limit=10", "--format=json"],
+        ["printers", "list", "--sort=id", "--limit=10", "--format=json"],
         api_env(server),
       )
 
       assert_equal 0, code
       assert_empty error
-      assert_equal ["page=2&per_page=10&sort=id"], queries(server)
-      assert_equal "11", listed_ids(output).first
+      assert_equal ["page=1&per_page=10&sort=id"], queries(server)
+      assert_equal "1", listed_ids(output).first
     end
   end
 

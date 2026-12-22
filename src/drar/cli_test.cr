@@ -290,7 +290,7 @@ class CLITest < Minitest::Test
     assert_empty error
     assert_includes output, "Usage: drarctl requests list [flags]"
     assert_includes output, "List the requests available to the account"
-    assert_includes output, "--page=N"
+    refute_includes output, "--page"
     assert_includes output, "--limit=N"
     refute_includes output, "--per-page"
     assert_includes output, "--api-url=URL"
@@ -699,7 +699,6 @@ class CLITest < Minitest::Test
 
   private def command_flags : Array(String)
     [
-      "--page=N",
       "--limit=N",
       "--web",
       "--query=TEXT",

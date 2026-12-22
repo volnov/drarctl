@@ -84,7 +84,7 @@ drarctl auth logout
 
 drarctl info
 
-drarctl printers list [--page=N] [--limit=N] [--status=STATUS] [--type=TYPE]
+drarctl printers list [--limit=N] [--status=STATUS] [--type=TYPE]
     [--manufacturer=NAME] [--query=TEXT] [-S TEXT] [--search=TEXT]
     [--sort=SORT] [--web]
 drarctl printers create [--model=ID|NAME]
@@ -99,7 +99,7 @@ drarctl printer-models list [--limit=N] [--since=ID]
     [--manufacturer=ID|NAME] [--type=TYPE] [--query=TEXT] [-S TEXT]
     [--search=TEXT] [--sort=SORT] [--web]
 
-drarctl requests list [--page=N] [--limit=N]
+drarctl requests list [--limit=N]
     [--query=TEXT] [-S TEXT] [--search=TEXT] [--type=TYPE]
     [--request-scope=SCOPE] [--sort=SORT] [--difficulty=LIST]
     [--category=LIST] [--filament-type=LIST] [--printer-type=LIST]
@@ -110,13 +110,13 @@ drarctl requests list [--page=N] [--limit=N]
     [--min-product-size=MM] [--max-product-size=MM] [--web]
 drarctl requests get <id>
 
-drarctl fulfillment-requests list [--page=N] [--limit=N]
+drarctl fulfillment-requests list [--limit=N]
     [--query=TEXT] [-S TEXT] [--search=TEXT] [--sort=SORT]
     [--archived[=BOOL]] [--state=STATE] [--request-id=ID]
     [--product-code=CODE] [--request-type=TYPE] [--web]
 drarctl fulfillment-requests get <id>
 
-drarctl fulfillment-reports list [--page=N] [--limit=N]
+drarctl fulfillment-reports list [--limit=N]
     [--query=TEXT] [-S TEXT] [--search=TEXT] [--sort=SORT]
     [--day-start=DATE] [--day-finish=DATE] [--web]
 drarctl fulfillment-reports get <id>
@@ -158,12 +158,12 @@ drarctl notifications read <id>
 
 Every list command shows at most the first 30 records by default. The
 API-backed lists (`requests`, `fulfillment-requests`, `fulfillment-reports`,
-`printers` and `printer-models`) read one page at a time: `--page` picks the
-starting page (default 1) where the endpoint has pages, and `--limit` sets how
+`printers` and `printer-models`) read from the first page: `--limit` sets how
 many records to fetch and show (default 30). `printer-models` uses the
-endpoint's `since` cursor instead of `--page`: `--since=ID` starts after that
-model id. The local catalog list (`printer-manufacturers`) takes `--limit`
-too, trimming the records it shows after filtering (default 30).
+endpoint's `since` cursor: `--since=ID` starts after that model id. The local
+catalog list (`printer-manufacturers`) takes `--limit` too, trimming the
+records it shows after filtering (default 30). The discussion list commands
+also take `--page` to pick a starting page.
 A request asks for at most 100 records
 per page (50 for `requests list`, the API's cap), and a `--limit` larger than
 that page size is fetched automatically across subsequent pages in the
@@ -186,7 +186,7 @@ through the manufacturers catalog). `--sort`
 takes a column name, optionally followed by
 `asc`/`desc`, or prefixed with `-` for descending. `printers list` sorts on the
 API with the keys `id`, `name`, `model`, `manufacturer`, `type` and `status`;
-its filters read every page before applying `--page` and `--limit`.
+its filters read every page before applying `--limit`.
 Values the API constrains are checked first: `--type` and `--request-type` take `print` or `soldering`,
 `--request-scope` takes `engineering`, `international`, `dummy`, `medical`,
 `veteran` or `special`, `--state` takes `archived`, `active` or `all` (the
