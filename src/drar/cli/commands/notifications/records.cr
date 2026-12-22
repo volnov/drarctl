@@ -13,15 +13,6 @@ module Drar
           "created_at"   => Fields.text_field(json, "created_at"),
         }
       end
-
-      # Whether a notification still waits for an answer: unread, and without
-      # a poll response, the same two the web app's popup queue keeps.
-      private def waiting?(json : JSON::Any) : Bool
-        return false unless Fields.text_field(json, "status") == "unread"
-
-        selected = Fields.node(json, "response", "selected_options").try(&.as_a?)
-        selected.nil? || selected.empty?
-      end
     end
   end
 end

@@ -19,6 +19,9 @@ Start here, then read the document for the task:
   explicitly asks.
 - Tests for an implementation you wrote are written by a separate agent. Do not
   write or edit your own tests.
+- In test assertions, write the expected value literally and never through a
+  constant: `assert_equal "/api/notifications", server.calls.last.path`, not
+  `assert_equal NOTIFICATIONS_PATH, server.calls.last.path`.
 - After the suites pass, get an independent review from a fresh agent with no
   implementation context.
 - Never commit, tag or push until the user explicitly asks.

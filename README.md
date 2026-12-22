@@ -151,7 +151,7 @@ drarctl discussion-comments delete <id>
 drarctl discussion-comments like <id>
 drarctl discussion-comments dislike <id>
 
-drarctl notifications list [--limit=N] [--web]
+drarctl notifications list [--limit=N] [--unread] [--web]
 drarctl notifications get <id>
 drarctl notifications read <id>
 ```
@@ -259,10 +259,10 @@ such as `highlighted`, `request_key`, `plastic_return`, `address_id`,
 `fulfillment-requests get` prints a concise summary of the fulfillment request,
 product, product variant (localized options, variant name, or SKU/slug),
 quantities and timestamps, without dumping the nested request JSON.
-`notifications list` shows the unread notifications that have no poll response
-yet; `get` and `read` work on one received notification. They need the
-`notifications` scope, which `auth login --scope` can add when the OAuth client
-allows it.
+`notifications list` shows the account's notifications, and `--unread` asks the
+active endpoint for the unread ones; `get` and `read` work on one received
+notification. They need the `notifications` scope, which `auth login --scope`
+can add when the OAuth client allows it.
 Apart from signing in and out, the printer mutations (`printers create`,
 `update` and `delete`), the discussion mutations, the notification `read`,
 `respond` and `setting` updates, and the session file a refresh writes back,

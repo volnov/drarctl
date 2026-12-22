@@ -6,11 +6,6 @@ require "./fake"
 
 # :nodoc:
 class ClientNotificationsTest < Minitest::Test
-  NOTIFICATIONS_PATH         = "/api/my/notifications"
-  ACTIVE_NOTIFICATIONS_PATH  = "/api/my/notifications/active"
-  USER_NOTIFICATIONS_PATH    = "/api/my/user_notifications"
-  NOTIFICATION_SETTINGS_PATH = "/api/my/settings/notifications"
-
   # One entry of the notification list, as the API sends it.
   def notification_record : JSON::Any
     JSON.parse(%({"user_notification_id":42,"notification_id":1,"notification_type":"poll","status":"unread","title_uk":"Оновлення","title_en":"Update","snooze_until":null,"created_at":"2026-12-01T10:00:00Z"}))
@@ -42,7 +37,7 @@ class ClientNotificationsTest < Minitest::Test
       assert_equal 1, page.total_count
       assert_equal 1, page.total_pages
       assert_equal 42, page.records.first["user_notification_id"].as_i
-      assert_equal NOTIFICATIONS_PATH, server.calls.last.path
+      assert_equal "/api/my/notifications", server.calls.last.path
       assert_equal "page=1&per_page=30", server.calls.last.query
     end
   end
@@ -61,7 +56,7 @@ class ClientNotificationsTest < Minitest::Test
       page = server.client.active_notifications
 
       assert_equal 1, page.page
-      assert_equal ACTIVE_NOTIFICATIONS_PATH, server.calls.last.path
+      assert_equal "/api/my/notifications/active", server.calls.last.path
       assert_equal "page=1&per_page=30", server.calls.last.query
     end
   end
@@ -75,7 +70,7 @@ class ClientNotificationsTest < Minitest::Test
 
       assert_equal 42, record["id"].as_i
       assert_equal "unread", record["status"].as_s
-      assert_equal "#{NOTIFICATIONS_PATH}/42", server.calls.last.path
+      assert_equal "/api/my/notifications/42", server.calls.last.path
     end
   end
 
@@ -88,7 +83,7 @@ class ClientNotificationsTest < Minitest::Test
 
       assert_equal 42, record["id"].as_i
       assert_equal "poll", record["notification"]["type"].as_s
-      assert_equal "#{USER_NOTIFICATIONS_PATH}/42", server.calls.last.path
+      assert_equal "/api/my/user_notifications/42", server.calls.last.path
     end
   end
 
@@ -101,7 +96,7 @@ class ClientNotificationsTest < Minitest::Test
 
       call = server.calls.last
       assert_equal "PATCH", call.method
-      assert_equal "#{USER_NOTIFICATIONS_PATH}/42", call.path
+      assert_equal "/api/my/user_notifications/42", call.path
       assert_equal %({"status":"read"}), call.body
     end
   end
@@ -115,7 +110,7 @@ class ClientNotificationsTest < Minitest::Test
 
       call = server.calls.last
       assert_equal "POST", call.method
-      assert_equal "#{USER_NOTIFICATIONS_PATH}/42/respond", call.path
+      assert_equal "/api/my/user_notifications/42/respond", call.path
       assert_equal %({"selected_options":[1,3]}), call.body
     end
   end
@@ -130,7 +125,7 @@ class ClientNotificationsTest < Minitest::Test
 
       assert_equal 2, settings.size
       assert_equal "requests", settings.first["topic"].as_s
-      assert_equal NOTIFICATION_SETTINGS_PATH, server.calls.last.path
+      assert_equal "/api/my/settings/notifications", server.calls.last.path
       assert_nil server.calls.last.query
     end
   end
@@ -143,7 +138,7 @@ class ClientNotificationsTest < Minitest::Test
       record = server.client.notification_setting("requests")
 
       assert_equal "requests", record["topic"].as_s
-      assert_equal "#{NOTIFICATION_SETTINGS_PATH}/requests", server.calls.last.path
+      assert_equal "/api/my/settings/notifications/requests", server.calls.last.path
     end
   end
 
@@ -156,7 +151,7 @@ class ClientNotificationsTest < Minitest::Test
 
       call = server.calls.last
       assert_equal "PUT", call.method
-      assert_equal "#{NOTIFICATION_SETTINGS_PATH}/requests", call.path
+      assert_equal "/api/my/settings/notifications/requests", call.path
       assert_equal %({"email":false,"in_app":true}), call.body
     end
   end

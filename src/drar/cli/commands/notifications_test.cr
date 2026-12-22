@@ -8,10 +8,6 @@ require "../test_helper"
 class CLICommandsNotificationsTest < Minitest::Test
   include Drar::CLI::TestHelper
 
-  NOTIFICATIONS_PATH         = "/api/my/notifications"
-  USER_NOTIFICATIONS_PATH    = "/api/my/user_notifications"
-  NOTIFICATION_SETTINGS_PATH = "/api/my/settings/notifications"
-
   def no_env : Hash(String, String)
     Hash(String, String).new
   end
@@ -24,6 +20,22 @@ class CLICommandsNotificationsTest < Minitest::Test
   # The same notification with no Ukrainian title, so English is all there is.
   def english_only_notification_record : JSON::Any
     JSON.parse(%({"user_notification_id":42,"notification_id":1,"notification_type":"poll","status":"unread","title_uk":"","title_en":"Update","created_at":"2026-12-01T10:00:00Z"}))
+  end
+
+  # One entry of the notification list, with only the fields a test varies.
+  def notification_entry(
+    id : Int32,
+    status : String = "unread",
+    title_uk : String = "Оновлення",
+    title_en : String = "Update",
+    selected_options : Array(Int32)? = nil,
+  ) : JSON::Any
+    record = JSON.parse(%({"user_notification_id":#{id},"notification_id":#{id},"notification_type":"poll","status":"#{status}","title_uk":"#{title_uk}","title_en":"#{title_en}","snooze_until":null,"created_at":"2026-12-01T10:00:00Z"}))
+    if selected_options
+      record.as_h["response"] = JSON.parse(%({"selected_options":#{selected_options}}))
+    end
+
+    record
   end
 
   # One poll notification behind its own endpoint.
@@ -51,7 +63,7 @@ class CLICommandsNotificationsTest < Minitest::Test
       assert_includes output, "unread"
       assert_includes output, "Оновлення"
       assert_includes output, "2026-12-01T10:00:00Z"
-      assert_equal NOTIFICATIONS_PATH, server.calls.last.path
+      assert_equal "/api/my/notifications", server.calls.last.path
       assert_equal "page=1&per_page=30", server.calls.last.query
     end
   end
@@ -126,31 +138,169 @@ class CLICommandsNotificationsTest < Minitest::Test
     end
   end
 
-  def test_list_keeps_only_unread_notifications_without_a_selected_response
+  def test_list_shows_read_and_responded_notifications_too
     with_server do |server|
       server.notification_records.clear
-      server.notification_records << JSON.parse(%({"user_notification_id":42,"notification_id":1,"notification_type":"poll","status":"unread","title_uk":"No response","title_en":"No response","snooze_until":null,"created_at":"2026-12-01T10:00:00Z"}))
-      server.notification_records << JSON.parse(%({"user_notification_id":43,"notification_id":2,"notification_type":"poll","status":"unread","title_uk":"Selected","title_en":"Selected","response":{"selected_options":[1]},"snooze_until":null,"created_at":"2026-12-01T11:00:00Z"}))
-      server.notification_records << JSON.parse(%({"user_notification_id":44,"notification_id":3,"notification_type":"poll","status":"read","title_uk":"Already read","title_en":"Already read","snooze_until":null,"created_at":"2026-12-01T12:00:00Z"}))
+      server.notification_records << notification_entry(42, title_uk: "No response", title_en: "No response")
+      server.notification_records << notification_entry(43, title_uk: "Selected", title_en: "Selected", selected_options: [1])
+      server.notification_records << notification_entry(44, status: "read", title_uk: "Already read", title_en: "Already read")
 
       code, output, error = run_cli(["notifications", "list"], api_env(server))
 
       assert_equal 0, code
       assert_empty error
-      assert_match /^Showing 1 of \d+ notifications$/, output.lines.first
+      assert_equal "Showing 3 of 3 notifications", output.lines.first
       assert_includes output, "No response"
-      refute_includes output, "Selected"
-      refute_includes output, "Already read"
+      assert_includes output, "Selected"
+      assert_includes output, "Already read"
 
       code, output, error = run_cli(["notifications", "list", "--format=json"], api_env(server))
-      parsed = JSON.parse(output).as_a
 
       assert_equal 0, code
       assert_empty error
-      assert_equal 1, parsed.size
-      assert_equal "No response", parsed.first["title"].as_s
-      assert_equal NOTIFICATIONS_PATH, server.calls.last.path
+      parsed = JSON.parse(output).as_a
+      assert_equal ["No response", "Selected", "Already read"], parsed.map(&.["title"].as_s)
+      assert_equal "/api/my/notifications", server.calls.last.path
       assert_equal "page=1&per_page=30", server.calls.last.query
+    end
+  end
+
+  def test_list_unread_reads_the_active_endpoint
+    with_server do |server|
+      server.notification_records.clear
+      server.notification_records << notification_entry(42, title_uk: "No response", title_en: "No response")
+      server.notification_records << notification_entry(43, title_uk: "Selected", title_en: "Selected", selected_options: [1])
+      server.notification_records << notification_entry(44, status: "read", title_uk: "Already read", title_en: "Already read")
+
+      code, output, error = run_cli(["notifications", "list", "--unread"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "Showing 2 of 2 notifications", output.lines.first
+      assert_includes output, "No response"
+      assert_includes output, "Selected"
+      refute_includes output, "Already read"
+      assert_equal "/api/my/notifications/active", server.calls.last.path
+      assert_equal "page=1&per_page=30", server.calls.last.query
+    end
+  end
+
+  def test_list_unread_asks_for_the_limit
+    with_server do |server|
+      code, _output, error = run_cli(["notifications", "list", "--unread", "--limit=5"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "/api/my/notifications/active", server.calls.last.path
+      assert_equal "page=1&per_page=5", server.calls.last.query
+    end
+  end
+
+  def test_list_unread_reads_the_second_page_from_the_active_endpoint
+    with_server do |server|
+      server.notification_records.clear
+      (1..101).each { |id| server.notification_records << notification_entry(id) }
+
+      code, output, error = run_cli(
+        ["notifications", "list", "--unread", "--limit=101", "--format=json"],
+        api_env(server),
+      )
+
+      assert_equal 0, code
+      assert_empty error
+      parsed = JSON.parse(output).as_a
+      assert_equal (1..101).to_a, parsed.map(&.["id"].as_s.to_i)
+
+      active_calls = server.calls.select { |call| call.path == "/api/my/notifications/active" }
+      assert_equal 2, active_calls.size
+      assert_equal ["page=1&per_page=100", "page=2&per_page=100"], active_calls.map(&.query)
+    end
+  end
+
+  def test_list_unread_in_json_has_the_fixed_columns
+    with_server do |server|
+      server.notification_records.clear
+      server.notification_records << notification_entry(42)
+
+      code, output, error = run_cli(["notifications", "list", "--unread", "--format=json"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      parsed = JSON.parse(output).as_a.first
+      assert_equal %w[id type status title snooze_until created_at], parsed.as_h.keys
+      assert_equal "42", parsed["id"].as_s
+      assert_equal "poll", parsed["type"].as_s
+      assert_equal "unread", parsed["status"].as_s
+      assert_equal "Оновлення", parsed["title"].as_s
+      assert_nil parsed["snooze_until"].as_s?
+      assert_equal "2026-12-01T10:00:00Z", parsed["created_at"].as_s
+      assert_equal "/api/my/notifications/active", server.calls.last.path
+    end
+  end
+
+  def test_list_unread_falls_back_to_the_english_title
+    with_server do |server|
+      server.notification_records.clear
+      server.notification_records << notification_entry(42, title_uk: "", title_en: "Update")
+
+      code, output, error = run_cli(["notifications", "list", "--unread", "--format=json"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      parsed = JSON.parse(output).as_a.first
+      assert_equal "Update", parsed["title"].as_s
+    end
+  end
+
+  def test_list_unread_with_nothing_active_is_empty
+    with_server do |server|
+      server.notification_records.clear
+      server.notification_records << notification_entry(44, status: "read", title_en: "Already read")
+
+      code, output, error = run_cli(["notifications", "list", "--unread", "--format=json"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_empty JSON.parse(output).as_a
+
+      code, output, error = run_cli(["notifications", "list", "--unread"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "Showing 0 of 0 notifications", output.lines.first
+      assert_includes output, "No records."
+      assert_equal "/api/my/notifications/active", server.calls.last.path
+    end
+  end
+
+  def test_list_unread_refuses_the_page_flag
+    with_server do |server|
+      code, output, error = run_cli(["notifications", "list", "--unread", "--page=2"], api_env(server))
+
+      assert_equal 2, code, "unread list should refuse --page"
+      assert_empty output
+      assert_match /unknown flag --page/, error
+      assert_empty server.calls
+    end
+  end
+
+  def test_list_unread_without_credentials_exits_four
+    with_server do |server|
+      code, output, error = run_cli(["notifications", "list", "--unread"], signed_out_env(server))
+
+      assert_equal 4, code
+      assert_empty output
+      assert_match "not signed in", error
+    end
+  end
+
+  def test_list_unread_with_a_refused_token_exits_four
+    with_server do |server|
+      code, output, error = run_cli(["notifications", "list", "--unread"], api_env(server, "not-the-token"))
+
+      assert_equal 4, code
+      assert_empty output
+      assert_match "refused the credentials", error
     end
   end
 
@@ -170,7 +320,7 @@ class CLICommandsNotificationsTest < Minitest::Test
       assert_equal %({"id":1,"type":"poll","title_uk":"Оновлення","title_en":"Update"}), parsed["notification"].as_s
       assert_equal [%({"id":1,"title":"Yes"}), %({"id":3,"title":"No"})], parsed["options"].as_a.map(&.as_s)
       assert_nil parsed["snooze_until"].as_s?
-      assert_equal "#{USER_NOTIFICATIONS_PATH}/42", server.calls.last.path
+      assert_equal "/api/my/user_notifications/42", server.calls.last.path
     end
   end
 
@@ -240,7 +390,7 @@ class CLICommandsNotificationsTest < Minitest::Test
 
       call = server.calls.last
       assert_equal "PATCH", call.method
-      assert_equal "#{USER_NOTIFICATIONS_PATH}/42", call.path
+      assert_equal "/api/my/user_notifications/42", call.path
       assert_equal %({"status":"read"}), call.body
     end
   end
@@ -338,6 +488,7 @@ class CLICommandsNotificationsTest < Minitest::Test
     assert_equal 0, code
     assert_empty error
     assert_includes output, "--limit=N"
+    assert_includes output, "--unread"
     refute_includes output, "--page"
   end
 end
