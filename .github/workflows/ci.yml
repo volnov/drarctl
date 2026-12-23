@@ -3,43 +3,288 @@ name: CI
 on:
   push:
     branches: [master]
+    tags: ["v*"]
   pull_request:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  meta:
+    name: Meta
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      commit: ${{ steps.version.outputs.commit }}
+      build_date: ${{ steps.version.outputs.build_date }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Read and check the version
+        id: version
+        shell: bash
+        run: |
+          version=$(ruby -e 'print File.read("src/drar/version.cr")[/VERSION = "([^"]+)"/, 1]')
+          shard=$(ruby -ryaml -e 'print YAML.load_file("shard.yml")["version"].to_s')
+          if [ -z "$version" ] || [ "$version" != "$shard" ]; then
+            echo "src/drar/version.cr ($version) and shard.yml ($shard) disagree" >&2
+            exit 1
+          fi
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "tag $GITHUB_REF_NAME does not match version $version" >&2
+            exit 1
+          fi
+          commit=""
+          build_date=""
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            build_date=$(date -u +%F)
+          else
+            commit=$(git rev-parse --short HEAD)
+          fi
+          {
+            echo "version=$version"
+            echo "commit=$commit"
+            echo "build_date=$build_date"
+          } >> "$GITHUB_OUTPUT"
+          echo "drarctl $version (commit=${commit:-none}, date=${build_date:-none})"
+
   format:
     name: Format
     runs-on: ubuntu-latest
-    container: crystallang/crystal:latest
     steps:
       - uses: actions/checkout@v4
-      - run: crystal tool format --check src
+      - uses: crystal-lang/install-crystal@v1
+      - run: rake fmt:check
 
   lint:
     name: Lint
     runs-on: ubuntu-latest
     steps:
-      - name: Download source
-        uses: actions/checkout@v7
-
-      - name: Run Ameba Linter
-        uses: crystal-ameba/github-action@v1
+      - uses: actions/checkout@v4
+      - uses: crystal-ameba/github-action@v1
 
   test:
     name: Test
     runs-on: ubuntu-latest
-    container: crystallang/crystal:latest
     steps:
       - uses: actions/checkout@v4
+      - uses: crystal-lang/install-crystal@v1
+        id: crystal
+      - uses: actions/cache@v4
+        with:
+          path: |
+            lib
+            ~/.cache/shards
+            ${{ runner.temp }}/crystal-cache
+          key: ${{ runner.os }}-${{ runner.arch }}-crystal-${{ steps.crystal.outputs.crystal }}-${{ hashFiles('shard.yml') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-crystal-${{ steps.crystal.outputs.crystal }}-
       - run: shards install
-      - name: Run the suites
-        run: crystal run --error-trace $(find src -name '*_test.cr' -not -path '*/lib/*') -- --verbose
+      - run: rake test:all
+        env:
+          CRYSTAL_CACHE_DIR: ${{ runner.temp }}/crystal-cache
+
+  workflows:
+    name: Workflows
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Parse the workflow YAML
+        run: |
+          ruby -ryaml -e 'Dir[".github/workflows/*.{yml,yaml}"].each { |file| YAML.load_file(file, aliases: true); puts "ok: #{file}" }'
+      - name: Lint the workflows
+        run: |
+          GOBIN="$RUNNER_TEMP/bin" go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+          "$RUNNER_TEMP/bin/actionlint"
 
   build:
-    name: Build
-    runs-on: ubuntu-latest
-    container: crystallang/crystal:latest
+    name: Build (${{ matrix.platform }})
+    needs: [meta, format, lint, test, workflows]
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            platform: linux-amd64
+            asset: linux_amd64
+            archive: tar.gz
+          - os: ubuntu-22.04-arm
+            platform: linux-arm64
+            asset: linux_arm64
+            archive: tar.gz
+          - os: macos-latest
+            platform: darwin-arm64
+            asset: darwin_arm64
+            archive: tar.gz
+          - os: macos-15-intel
+            platform: darwin-amd64
+            asset: darwin_amd64
+            archive: tar.gz
+          - os: windows-latest
+            platform: windows-amd64
+            asset: windows_amd64
+            archive: zip
     steps:
       - uses: actions/checkout@v4
-      - run: shards install
-      - run: crystal build src/cli.cr -o bin/drarctl
-      - run: ./bin/drarctl version
+        with:
+          fetch-depth: 0
+
+      - uses: crystal-lang/install-crystal@v1
+        id: crystal
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            lib
+            ~/.cache/shards
+            ${{ runner.temp }}/crystal-cache
+          key: ${{ runner.os }}-${{ runner.arch }}-crystal-${{ steps.crystal.outputs.crystal }}-${{ hashFiles('shard.yml') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-crystal-${{ steps.crystal.outputs.crystal }}-
+
+      - name: Install dependencies
+        run: shards install
+
+      - name: Build
+        run: rake build
+        env:
+          CRYSTAL_CACHE_DIR: ${{ runner.temp }}/crystal-cache
+
+      - name: Locate the binary
+        id: binary
+        shell: bash
+        run: |
+          for candidate in bin/drarctl.exe bin/drarctl; do
+            if [ -f "$candidate" ]; then
+              echo "path=$candidate" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done
+          echo "no drarctl binary in bin/" >&2
+          exit 1
+
+      - name: Smoke test
+        shell: bash
+        run: |
+          ./${{ steps.binary.outputs.path }} --version
+          ./${{ steps.binary.outputs.path }} --help > /dev/null
+
+      - name: Package
+        shell: bash
+        run: |
+          version="${{ needs.meta.outputs.version }}"
+          name="drarctl_${version}_${{ matrix.asset }}"
+          binary="${{ steps.binary.outputs.path }}"
+          mkdir -p dist
+          if [ "${{ matrix.archive }}" = zip ]; then
+            powershell -NoProfile -Command "Compress-Archive -Path '${binary}' -DestinationPath 'dist/${name}.zip'"
+          else
+            tar -czf "dist/${name}.tar.gz" -C "$(dirname "$binary")" "$(basename "$binary")"
+          fi
+          ls -l dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: drarctl-${{ matrix.platform }}
+          path: dist/*
+          if-no-files-found: error
+
+  container:
+    name: Container
+    needs: [meta, format, lint, test, workflows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        if: github.ref_type == 'tag'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=ref,event=tag
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest,enable=${{ github.ref_type == 'tag' }}
+
+      - name: Build for the smoke test
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          push: false
+          tags: drarctl:smoke
+          build-args: |
+            BUILD_COMMIT=${{ needs.meta.outputs.commit }}
+            BUILD_DATE=${{ needs.meta.outputs.build_date }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Smoke test the container
+        run: |
+          docker run --rm drarctl:smoke --version
+          docker run --rm drarctl:smoke --help > /dev/null
+
+      - name: Build and push
+        if: github.ref_type == 'tag'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            BUILD_COMMIT=${{ needs.meta.outputs.commit }}
+            BUILD_DATE=${{ needs.meta.outputs.build_date }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  release:
+    name: Release
+    if: github.ref_type == 'tag'
+    needs: [meta, build, container]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Write checksums
+        run: |
+          cd dist
+          sha256sum -- * > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Create or update the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* --title "$TAG" --generate-notes
+          fi

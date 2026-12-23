@@ -98,6 +98,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   README testing guide.
 - `rake fmt`, `rake lint`, `rake test:all` and `rake build`, plus a GitHub
   Actions workflow.
+- Cross-platform GitHub Actions builds for Linux (amd64, arm64), macOS (amd64,
+  arm64) and Windows (amd64), with Crystal and shard caching, a
+  format/lint/test gate before the builds and `--version`/`--help` smoke tests.
+- A container image (`Dockerfile`) running as a non-root user, built and smoke
+  tested in CI and published to GHCR on release tags.
+- Tagged releases attach the platform archives and `SHA256SUMS` to the GitHub
+  release.
 - Action help shows an `EXAMPLES` section with copy-pasteable invocations for
   the commands that declare them (the list commands, `auth login`,
   `fulfillment-requests create`, `update` and `archive`, and

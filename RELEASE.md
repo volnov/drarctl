@@ -68,7 +68,12 @@ git push origin master --follow-tags
 
 ## Release
 
-Create a new release on GitHub:
+Pushing the tag starts [the CI workflow](.github/workflows/ci.yml): it builds
+and smoke tests every platform, publishes the container image to GHCR, and
+creates or updates the GitHub release with the archives and `SHA256SUMS`.
+
+The workflow creates the release with generated notes when none exists. To use
+the changelog section instead, edit the release after it is created:
 
 - Title should equal the tag name, for example `v0.1.3`.
 - Description should be the matching section of [CHANGES.md](CHANGES.md).
@@ -76,23 +81,31 @@ Create a new release on GitHub:
 With the GitHub CLI:
 
 ```shell
-gh release create "v${RELEASE_VERSION}" \
+gh release edit "v${RELEASE_VERSION}" \
   --title "v${RELEASE_VERSION}" \
   --notes-file /tmp/drarctl-release-notes.md
 ```
 
 Write the release notes from the changelog section before running the command.
+Do not create the release before pushing the tag: `gh release create` would
+create the tag at the default branch head instead of the release commit.
 
 ## Verify the published build
 
-Build from the release tag in a clean checkout:
+Download the release assets:
 
 ```shell
-git clone --branch "v${RELEASE_VERSION}" git@github.com:volnov/drarctl.git /tmp/drarctl-release
+gh release download "v${RELEASE_VERSION}" --dir /tmp/drarctl-release
 cd /tmp/drarctl-release
-shards install
-rake build
-./bin/drarctl version
+sha256sum -c SHA256SUMS
+tar -xzf "drarctl_${RELEASE_VERSION}_linux_amd64.tar.gz"
+./drarctl --version
 ```
 
 The version line should start with `drarctl version ${RELEASE_VERSION}`.
+
+Check the container too:
+
+```shell
+docker run --rm "ghcr.io/volnov/drarctl:${RELEASE_VERSION}" --version
+```

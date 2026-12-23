@@ -13,6 +13,30 @@ crystal build src/cli.cr -o bin/drarctl
 bin/drarctl --help
 ```
 
+### Supported platforms
+
+GitHub Actions builds native binaries for:
+
+| OS      | Architectures | Archive                                 |
+| ------- | ------------- | --------------------------------------- |
+| Linux   | amd64, arm64  | `drarctl_<version>_linux_<arch>.tar.gz`  |
+| macOS   | amd64, arm64  | `drarctl_<version>_darwin_<arch>.tar.gz` |
+| Windows | amd64         | `drarctl_<version>_windows_amd64.zip`    |
+
+Tagged releases (`v*`) attach the archives and `SHA256SUMS` to the GitHub release.
+
+### Container
+
+The CLI image is published to the GitHub Container Registry on release tags:
+
+```shell
+docker run --rm ghcr.io/volnov/drarctl --help
+docker run --rm -e DRAR_ACCESS_TOKEN ghcr.io/volnov/drarctl requests list
+```
+
+The image is `linux/amd64`, runs as a non-root user and includes CA
+certificates. `podman` works the same way.
+
 ## Register the OAuth client
 
 An administrator registers the client once with `POST /api/admin/oauth/clients`

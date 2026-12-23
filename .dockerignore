@@ -1,0 +1,10 @@
+.git
+.github
+.agents
+bin
+docs
+examples
+lib
+shard.lock
+work
+*.dwarf
