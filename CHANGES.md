@@ -28,9 +28,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `fulfillment-reports update <id>` edits a fulfillment report's TTN, shipping
   method, quantity sent and comment (scope `manage:requests`), validates its
   flags before the API call and prints the updated report.
-- `fulfillment-reports attach-image <id> --file=PATH` uploads one image to a
-  fulfillment report and `remove-image <attachment-id>` deletes one (both scope
-  `manage:requests`). Attach validates image type and size before the API call
+- `fulfillment-reports upload <id> --file=PATH` uploads one image to a
+  fulfillment report and `remove <attachment-id>` deletes one (both scope
+  `manage:requests`). Upload validates image type and size before the API call
   and prints the attachment.
 - `fulfillment-requests update <id>` edits reserved and printed quantities,
   archive state, print time, printer model, touch and quality check comment
@@ -43,9 +43,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (scope `manage:requests`) and prints the updated curated record. Archiving an
   active request cancels it and resets its quantities to the shipped quantity,
   or fulfills it when the shipped quantity covers the positive reserved quantity.
-- `fulfillment-requests attach-image <id> --file=PATH` uploads one quality
-  check image, video or audio file and `remove-image <attachment-id>` deletes
-  one (both scope `manage:requests`). Attach validates file type and size before
+- `fulfillment-requests upload <id> --file=PATH` uploads one quality
+  check image, video or audio file and `remove <attachment-id>` deletes
+  one (both scope `manage:requests`). Upload validates file type and size before
   the API call and prints the attachment.
 - `printers list` reads the printers registered on the account from
   `GET /api/user_printers` one page at a time.
@@ -136,6 +136,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Breaking: `fulfillment-requests` and `fulfillment-reports` rename
+  `attach-image` to `upload` and `remove-image` to `remove`. The arguments,
+  `--file` flag, output and behavior are unchanged, and there is no alias for
+  the old names. `remove` is the counterpart of `upload`.
 - `fulfillment-requests create` takes `--request-id=ID` and `--printer-id=ID`
   instead of `--request=ID` and `--printer=ID`, so flags that name one resource
   by id consistently end in `-id`. Flags that accept a name or id

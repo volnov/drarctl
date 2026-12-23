@@ -3,16 +3,16 @@ require "../../command"
 module Drar
   module CLI
     # Removes one quality check attachment from a fulfillment request.
-    class FulfillmentRequestsRemoveImage < Command
+    class FulfillmentRequestsRemove < Command
       getter resource : String = "fulfillment-requests"
-      getter action : String = "remove-image"
-      getter summary : String = "Remove a quality check image from a fulfillment request"
+      getter action : String = "remove"
+      getter summary : String = "Remove an uploaded quality check attachment from a fulfillment request"
       getter arity : Arity = Arity::One
       getter usage_arguments : String = "<attachment-id>"
 
       def examples : Array(String)
         [
-          "drarctl fulfillment-requests remove-image 31",
+          "drarctl fulfillment-requests remove 31",
         ]
       end
 
@@ -25,6 +25,6 @@ module Drar
       end
     end
 
-    register FulfillmentRequestsRemoveImage.new
+    register FulfillmentRequestsRemove.new
   end
 end

@@ -162,8 +162,8 @@ drarctl fulfillment-requests update <id> [--reserved=N] [--printed=N]
     [--touch[=BOOL]] [--quality-check-comment=TEXT]
 drarctl fulfillment-requests cancel <id> [--archived[=BOOL]]
 drarctl fulfillment-requests archive <id>
-drarctl fulfillment-requests attach-image <id> --file=PATH
-drarctl fulfillment-requests remove-image <attachment-id>
+drarctl fulfillment-requests upload <id> --file=PATH
+drarctl fulfillment-requests remove <attachment-id>
 
 drarctl fulfillment-reports list [--limit=N]
     [--query=TEXT] [-S TEXT] [--search=TEXT] [--sort=SORT]
@@ -173,8 +173,8 @@ drarctl fulfillment-reports create --fulfillment-request-id=ID --quantity=N
     [--comment=TEXT]
 drarctl fulfillment-reports update <id> [--ttn=TEXT]
     [--shipping-method=METHOD] [--quantity=N] [--comment=TEXT]
-drarctl fulfillment-reports attach-image <id> --file=PATH
-drarctl fulfillment-reports remove-image <attachment-id>
+drarctl fulfillment-reports upload <id> --file=PATH
+drarctl fulfillment-reports remove <attachment-id>
 
 drarctl discussion-threads list --discussable-type=TYPE --discussable-id=ID
     [--page=N] [--limit=N] [--sort=SORT] [--web]
@@ -415,11 +415,11 @@ shipped quantity, and turns it
 `fulfilled` instead when the shipped quantity covers a positive reserved
 quantity. Terminal states keep their state. `update --archived=false` only
 clears the flag; it does not restore a cancelled request.
-`fulfillment-requests attach-image <id> --file=PATH` uploads one quality check
+`fulfillment-requests upload <id> --file=PATH` uploads one quality check
 image, video or audio file as a multipart attachment and prints the created
 attachment record. Run it once per file. It accepts the API's image, video and
 WEBM audio formats and refuses unreadable, empty, unsupported or 100 MB-or-larger
-files before the API call. `fulfillment-requests remove-image <attachment-id>`
+files before the API call. `fulfillment-requests remove <attachment-id>`
 deletes one quality check attachment and prints its id. Both commands need the
 `manage:requests` scope.
 `fulfillment-reports get` prints the scalar fields as a table, with nested
@@ -439,12 +439,12 @@ the API call. It needs the `manage:requests` scope and prints the updated report
 returned by the API; a `404` explains the missing report or scope. The shipping
 method and TTN can also be added through the fulfillment report's tracking
 entries.
-`fulfillment-reports attach-image <id> --file=PATH` uploads one image as a
+`fulfillment-reports upload <id> --file=PATH` uploads one image as a
 multipart attachment and prints the created attachment record. Run it once per
 file. It accepts the API's image formats (PNG, GIF, HEIC, HEIF, JPG, TIFF, BMP,
 WEBP, ICO, SVG, AVIF). To bound local uploads, the CLI refuses unreadable,
 empty, unsupported or 100 MB-or-larger files before the API call.
-`fulfillment-reports remove-image <attachment-id>` deletes one report image and
+`fulfillment-reports remove <attachment-id>` deletes one report image and
 prints its id. Both commands need the `manage:requests` scope.
 `notifications list` shows the account's notifications, and `--unread` (or
 `--unread=true`) asks the active endpoint for the unread ones while
@@ -606,7 +606,7 @@ updated_at  2026-12-23T11:27:34Z
 ```
 
 ```shell
-drarctl fulfillment-requests attach-image 11 --file=photo.jpg
+drarctl fulfillment-requests upload 11 --file=photo.jpg
 ```
 
 ```text
@@ -619,7 +619,7 @@ created_at       2026-12-23T11:27:34Z
 ...
 ```
 
-Run `attach-image` once per file; `remove-image <attachment-id>` deletes one.
+Run `upload` once per file; `remove <attachment-id>` deletes one.
 `update` also takes `--quality-check-comment="..."`, `--printer-model-id`,
 `--time-to-print` and `--touch`.
 
@@ -671,7 +671,7 @@ fulfillment_request
 ```
 
 ```shell
-drarctl fulfillment-reports attach-image 21 --file=photo.jpg
+drarctl fulfillment-reports upload 21 --file=photo.jpg
 ```
 
 ```text

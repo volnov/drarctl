@@ -24,17 +24,22 @@ class CLITest < Minitest::Test
       {"fulfillment-requests", "list"},
       {"fulfillment-requests", "get"},
       {"fulfillment-requests", "update"},
-      {"fulfillment-requests", "attach-image"},
-      {"fulfillment-requests", "remove-image"},
+      {"fulfillment-requests", "upload"},
+      {"fulfillment-requests", "remove"},
       {"fulfillment-reports", "list"},
       {"fulfillment-reports", "get"},
       {"fulfillment-reports", "create"},
       {"fulfillment-reports", "update"},
-      {"fulfillment-reports", "attach-image"},
-      {"fulfillment-reports", "remove-image"},
+      {"fulfillment-reports", "upload"},
+      {"fulfillment-reports", "remove"},
     }.each do |pair|
       assert_includes names, pair.join(" ")
     end
+
+    refute_includes names, "fulfillment-requests attach-image"
+    refute_includes names, "fulfillment-requests remove-image"
+    refute_includes names, "fulfillment-reports attach-image"
+    refute_includes names, "fulfillment-reports remove-image"
   end
 
   def test_the_shipped_resources_are_registered

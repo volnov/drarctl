@@ -1717,105 +1717,109 @@ class CLICommandsFulfillmentReportsTest < Minitest::Test
     server.fulfillment_report_records.first.as_h["images"] = JSON.parse("[#{record.to_json}]")
   end
 
-  def test_attach_image_and_remove_image_are_registered_under_fulfillment_reports
+  def test_upload_and_remove_are_registered_under_fulfillment_reports
     commands = Drar::CLI::COMMANDS.select { |command| command.resource == "fulfillment-reports" }
-    attach = commands.find { |command| command.action == "attach-image" }
-    remove = commands.find { |command| command.action == "remove-image" }
+    upload = commands.find { |command| command.action == "upload" }
+    remove = commands.find { |command| command.action == "remove" }
 
-    refute_nil attach
-    assert_equal "Attach an image to a fulfillment report", attach.not_nil!.summary
+    refute_nil upload
+    assert_equal "Upload an image to a fulfillment report", upload.not_nil!.summary
     refute_nil remove
-    assert_equal "Remove an image from a fulfillment report", remove.not_nil!.summary
+    assert_equal "Remove an uploaded image attachment from a fulfillment report", remove.not_nil!.summary
+    refute commands.any? { |command| command.action == "attach-image" }
+    refute commands.any? { |command| command.action == "remove-image" }
   end
 
-  def test_attach_image_help_names_the_argument_summary_file_flag_and_example
-    code, output, error = run_cli(["fulfillment-reports", "attach-image", "--help"], no_env)
+  def test_upload_help_names_the_argument_summary_file_flag_and_example
+    code, output, error = run_cli(["fulfillment-reports", "upload", "--help"], no_env)
 
     assert_equal 0, code
     assert_empty error
-    assert_includes output, "Usage: drarctl fulfillment-reports attach-image <id> [flags]"
-    assert_includes output, "Attach an image to a fulfillment report"
+    assert_includes output, "Usage: drarctl fulfillment-reports upload <id> [flags]"
+    assert_includes output, "Upload an image to a fulfillment report"
     assert_includes output, "--file"
-    assert_includes output, "drarctl fulfillment-reports attach-image 20 --file=photo.jpg"
+    assert_includes output, "drarctl fulfillment-reports upload 20 --file=photo.jpg"
   end
 
-  def test_remove_image_help_names_the_argument_summary_and_has_no_file_flag
-    code, output, error = run_cli(["fulfillment-reports", "remove-image", "--help"], no_env)
+  def test_remove_help_names_the_argument_summary_and_has_no_file_flag
+    code, output, error = run_cli(["fulfillment-reports", "remove", "--help"], no_env)
 
     assert_equal 0, code
     assert_empty error
-    assert_includes output, "Usage: drarctl fulfillment-reports remove-image <attachment-id> [flags]"
-    assert_includes output, "Remove an image from a fulfillment report"
+    assert_includes output, "Usage: drarctl fulfillment-reports remove <attachment-id> [flags]"
+    assert_includes output, "Remove an uploaded image attachment from a fulfillment report"
     refute_includes output, "--file"
   end
 
-  def test_the_resource_help_lists_attach_image_and_remove_image
+  def test_the_resource_help_lists_upload_and_remove
     code, output, error = run_cli(["fulfillment-reports", "--help"], no_env)
 
     assert_equal 0, code
     assert_empty error
-    assert_includes output, "attach-image:"
-    assert_includes output, "Attach an image to a fulfillment report"
-    assert_includes output, "remove-image:"
-    assert_includes output, "Remove an image from a fulfillment report"
+    assert_includes output, "upload:"
+    assert_includes output, "Upload an image to a fulfillment report"
+    assert_includes output, "remove:"
+    assert_includes output, "Remove an uploaded image attachment from a fulfillment report"
+    refute_includes output, "attach-image:"
+    refute_includes output, "remove-image:"
   end
 
-  def test_attach_image_needs_one_argument_and_takes_one_argument
+  def test_upload_needs_one_argument_and_takes_one_argument
     with_server do |server|
       code, output, error = run_cli(
-        ["fulfillment-reports", "attach-image"],
+        ["fulfillment-reports", "upload"],
         signed_out_env(server),
       )
 
       assert_equal 2, code
       assert_empty output
-      assert_match "fulfillment-reports attach-image needs one argument", error
+      assert_match "fulfillment-reports upload needs one argument", error
       assert_empty server.calls
 
       code, output, error = run_cli(
-        ["fulfillment-reports", "attach-image", "20", "21", "--file=photo.jpg"],
+        ["fulfillment-reports", "upload", "20", "21", "--file=photo.jpg"],
         signed_out_env(server),
       )
 
       assert_equal 2, code
       assert_empty output
-      assert_match "fulfillment-reports attach-image takes one argument", error
+      assert_match "fulfillment-reports upload takes one argument", error
       assert_empty server.calls
     end
   end
 
-  def test_attach_image_refuses_an_id_that_is_not_a_positive_number_before_the_api_call
+  def test_upload_refuses_an_id_that_is_not_a_positive_number_before_the_api_call
     with_server do |server|
       with_temp_file("photo.jpg") do |path|
         ["0", "-1", "abc", "1.5"].each do |id|
           code, output, error = run_cli(
-            ["fulfillment-reports", "attach-image", "--file=#{path}", "--", id],
+            ["fulfillment-reports", "upload", "--file=#{path}", "--", id],
             signed_out_env(server),
           )
 
           assert_equal 2, code, id
           assert_empty output, id
-          assert_equal "drarctl: fulfillment-reports attach-image id needs a positive number\n", error, id
+          assert_equal "drarctl: fulfillment-reports upload id needs a positive number\n", error, id
           assert_empty server.calls, id
         end
       end
     end
   end
 
-  def test_attach_image_needs_file_before_the_api_call
+  def test_upload_needs_file_before_the_api_call
     with_server do |server|
       code, output, error = run_cli(
-        ["fulfillment-reports", "attach-image", "20"],
+        ["fulfillment-reports", "upload", "20"],
         signed_out_env(server),
       )
 
       assert_equal 2, code
       assert_empty output
-      assert_equal "drarctl: fulfillment-reports attach-image needs --file\n", error
+      assert_equal "drarctl: fulfillment-reports upload needs --file\n", error
       assert_empty server.calls
 
       code, output, error = run_cli(
-        ["fulfillment-reports", "attach-image", "20", "--file="],
+        ["fulfillment-reports", "upload", "20", "--file="],
         signed_out_env(server),
       )
 
@@ -1826,11 +1830,11 @@ class CLICommandsFulfillmentReportsTest < Minitest::Test
     end
   end
 
-  def test_attach_image_refuses_a_missing_or_unreadable_file_before_the_api_call
+  def test_upload_refuses_a_missing_or_unreadable_file_before_the_api_call
     with_server do |server|
       missing = File.join(Dir.tempdir, "drarctl-report-missing-#{Process.pid}-#{Random::Secure.hex(8)}.jpg")
       code, output, error = run_cli(
-        ["fulfillment-reports", "attach-image", "20", "--file=#{missing}"],
+        ["fulfillment-reports", "upload", "20", "--file=#{missing}"],
         signed_out_env(server),
       )
 
@@ -1843,7 +1847,7 @@ class CLICommandsFulfillmentReportsTest < Minitest::Test
         path = File.join(directory, "folder.jpg")
         Dir.mkdir_p(path)
         code, output, error = run_cli(
-          ["fulfillment-reports", "attach-image", "20", "--file=#{path}"],
+          ["fulfillment-reports", "upload", "20", "--file=#{path}"],
           signed_out_env(server),
         )
 
@@ -1855,11 +1859,11 @@ class CLICommandsFulfillmentReportsTest < Minitest::Test
     end
   end
 
-  def test_attach_image_refuses_an_empty_file_before_the_api_call
+  def test_upload_refuses_an_empty_file_before_the_api_call
     with_server do |server|
       with_temp_file("empty.jpg", "") do |path|
         code, output, error = run_cli(
-          ["fulfillment-reports", "attach-image", "20", "--file=#{path}"],
+          ["fulfillment-reports", "upload", "20", "--file=#{path}"],
           signed_out_env(server),
         )
 
@@ -1871,12 +1875,12 @@ class CLICommandsFulfillmentReportsTest < Minitest::Test
     end
   end
 
-  def test_attach_image_refuses_an_unsupported_file_type_before_the_api_call
+  def test_upload_refuses_an_unsupported_file_type_before_the_api_call
     with_server do |server|
       {"photo.txt", "document.pdf"}.each do |filename|
         with_temp_file(filename, "image-bytes") do |path|
           code, output, error = run_cli(
-            ["fulfillment-reports", "attach-image", "20", "--file=#{path}"],
+            ["fulfillment-reports", "upload", "20", "--file=#{path}"],
             signed_out_env(server),
           )
 
@@ -1889,12 +1893,12 @@ class CLICommandsFulfillmentReportsTest < Minitest::Test
     end
   end
 
-  def test_attach_image_refuses_non_image_media_before_the_api_call
+  def test_upload_refuses_non_image_media_before_the_api_call
     with_server do |server|
       {"clip.mp4", "clip.webm", "clip.weba"}.each do |filename|
         with_temp_file(filename, "media-bytes") do |path|
           code, output, error = run_cli(
-            ["fulfillment-reports", "attach-image", "20", "--file=#{path}"],
+            ["fulfillment-reports", "upload", "20", "--file=#{path}"],
             signed_out_env(server),
           )
 
@@ -1907,12 +1911,12 @@ class CLICommandsFulfillmentReportsTest < Minitest::Test
     end
   end
 
-  def test_attach_image_refuses_a_file_of_100_mb_before_the_api_call
+  def test_upload_refuses_a_file_of_100_mb_before_the_api_call
     with_server do |server|
       [100_u64 * 1024_u64 * 1024_u64, 100_u64 * 1024_u64 * 1024_u64 + 1_u64].each do |size|
         with_sparse_file("huge.jpg", size) do |path|
           code, output, error = run_cli(
-            ["fulfillment-reports", "attach-image", "20", "--file=#{path}"],
+            ["fulfillment-reports", "upload", "20", "--file=#{path}"],
             signed_out_env(server),
           )
 
@@ -1925,11 +1929,11 @@ class CLICommandsFulfillmentReportsTest < Minitest::Test
     end
   end
 
-  def test_attach_image_uploads_a_report_image_and_writes_the_record_in_text
+  def test_upload_uploads_a_report_image_and_writes_the_record_in_text
     with_server do |server|
       with_temp_file("photo.jpg", "image-bytes") do |path|
         code, output, error = run_cli(
-          ["fulfillment-reports", "attach-image", "20", "--file=#{path}"],
+          ["fulfillment-reports", "upload", "20", "--file=#{path}"],
           api_env(server),
         )
 
@@ -1993,11 +1997,11 @@ class CLICommandsFulfillmentReportsTest < Minitest::Test
     end
   end
 
-  def test_attach_image_in_json_is_one_object_with_the_attachment_fields
+  def test_upload_in_json_is_one_object_with_the_attachment_fields
     with_server do |server|
       with_temp_file("photo.jpg", "image-bytes") do |path|
         code, output, error = run_cli(
-          ["fulfillment-reports", "attach-image", "20", "--file=#{path}", "--format=json"],
+          ["fulfillment-reports", "upload", "20", "--file=#{path}", "--format=json"],
           api_env(server),
         )
 
@@ -2020,11 +2024,11 @@ class CLICommandsFulfillmentReportsTest < Minitest::Test
     end
   end
 
-  def test_attach_image_in_markdown_is_a_table_of_the_attachment_fields
+  def test_upload_in_markdown_is_a_table_of_the_attachment_fields
     with_server do |server|
       with_temp_file("photo.jpg", "image-bytes") do |path|
         code, output, error = run_cli(
-          ["fulfillment-reports", "attach-image", "20", "--file=#{path}", "--format=markdown"],
+          ["fulfillment-reports", "upload", "20", "--file=#{path}", "--format=markdown"],
           api_env(server),
         )
 
@@ -2056,11 +2060,11 @@ class CLICommandsFulfillmentReportsTest < Minitest::Test
     end
   end
 
-  def test_attach_image_of_an_unknown_fulfillment_report_is_a_failure
+  def test_upload_of_an_unknown_fulfillment_report_is_a_failure
     with_server do |server|
       with_temp_file("photo.jpg") do |path|
         code, output, error = run_cli(
-          ["fulfillment-reports", "attach-image", "999", "--file=#{path}"],
+          ["fulfillment-reports", "upload", "999", "--file=#{path}"],
           api_env(server),
         )
 
@@ -2075,7 +2079,7 @@ class CLICommandsFulfillmentReportsTest < Minitest::Test
     end
   end
 
-  def test_attach_image_maps_an_images_server_error_to_the_file_flag
+  def test_upload_maps_an_images_server_error_to_the_file_flag
     with_temp_file("photo.jpg", "image-bytes") do |path|
       body = <<-JSON
         {"success":false,"error":{"fields":{"images":[{"code":"content_type_invalid","message":"is not an accepted file type"}]}}}
@@ -2083,14 +2087,14 @@ class CLICommandsFulfillmentReportsTest < Minitest::Test
       with_json_stub(body, HTTP::Status::UNPROCESSABLE_ENTITY) do |url|
         env = {"DRAR_API_URL" => url, "DRAR_ACCESS_TOKEN" => "some-token"}
         code, output, error = run_cli(
-          ["fulfillment-reports", "attach-image", "20", "--file=#{path}"],
+          ["fulfillment-reports", "upload", "20", "--file=#{path}"],
           env,
         )
 
         assert_equal 1, code
         assert_empty output
         assert_equal(
-          "drarctl: fulfillment-reports attach-image: the server rejected these values\n" \
+          "drarctl: fulfillment-reports upload: the server rejected these values\n" \
           "* --file=#{path} (images): is not an accepted file type\n",
           error,
         )
@@ -2098,7 +2102,7 @@ class CLICommandsFulfillmentReportsTest < Minitest::Test
     end
   end
 
-  def test_attach_image_maps_a_base_server_error_to_the_file_flag
+  def test_upload_maps_a_base_server_error_to_the_file_flag
     with_temp_file("photo.jpg", "image-bytes") do |path|
       body = <<-JSON
         {"success":false,"error":{"fields":{"base":[{"code":"no_file","message":"No file provided"}]}}}
@@ -2106,14 +2110,14 @@ class CLICommandsFulfillmentReportsTest < Minitest::Test
       with_json_stub(body, HTTP::Status::UNPROCESSABLE_ENTITY) do |url|
         env = {"DRAR_API_URL" => url, "DRAR_ACCESS_TOKEN" => "some-token"}
         code, output, error = run_cli(
-          ["fulfillment-reports", "attach-image", "20", "--file=#{path}"],
+          ["fulfillment-reports", "upload", "20", "--file=#{path}"],
           env,
         )
 
         assert_equal 1, code
         assert_empty output
         assert_equal(
-          "drarctl: fulfillment-reports attach-image: the server rejected these values\n" \
+          "drarctl: fulfillment-reports upload: the server rejected these values\n" \
           "* --file=#{path} (base): No file provided\n",
           error,
         )
@@ -2121,11 +2125,11 @@ class CLICommandsFulfillmentReportsTest < Minitest::Test
     end
   end
 
-  def test_attach_image_without_credentials_exits_four
+  def test_upload_without_credentials_exits_four
     with_server do |server|
       with_temp_file("photo.jpg") do |path|
         code, output, error = run_cli(
-          ["fulfillment-reports", "attach-image", "20", "--file=#{path}"],
+          ["fulfillment-reports", "upload", "20", "--file=#{path}"],
           signed_out_env(server),
         )
 
@@ -2137,11 +2141,11 @@ class CLICommandsFulfillmentReportsTest < Minitest::Test
     end
   end
 
-  def test_attach_image_with_a_refused_token_exits_four
+  def test_upload_with_a_refused_token_exits_four
     with_server do |server|
       with_temp_file("photo.jpg") do |path|
         code, output, error = run_cli(
-          ["fulfillment-reports", "attach-image", "20", "--file=#{path}"],
+          ["fulfillment-reports", "upload", "20", "--file=#{path}"],
           api_env(server, "not-the-token"),
         )
 
@@ -2153,51 +2157,51 @@ class CLICommandsFulfillmentReportsTest < Minitest::Test
     end
   end
 
-  def test_remove_image_needs_one_argument_and_takes_one_argument
+  def test_remove_needs_one_argument_and_takes_one_argument
     with_server do |server|
       code, output, error = run_cli(
-        ["fulfillment-reports", "remove-image"],
+        ["fulfillment-reports", "remove"],
         signed_out_env(server),
       )
 
       assert_equal 2, code
       assert_empty output
-      assert_match "fulfillment-reports remove-image needs one argument", error
+      assert_match "fulfillment-reports remove needs one argument", error
       assert_empty server.calls
 
       code, output, error = run_cli(
-        ["fulfillment-reports", "remove-image", "31", "32"],
+        ["fulfillment-reports", "remove", "31", "32"],
         signed_out_env(server),
       )
 
       assert_equal 2, code
       assert_empty output
-      assert_match "fulfillment-reports remove-image takes one argument", error
+      assert_match "fulfillment-reports remove takes one argument", error
       assert_empty server.calls
     end
   end
 
-  def test_remove_image_refuses_an_id_that_is_not_a_positive_number_before_the_api_call
+  def test_remove_refuses_an_id_that_is_not_a_positive_number_before_the_api_call
     with_server do |server|
       ["0", "-1", "abc", "1.5"].each do |id|
         code, output, error = run_cli(
-          ["fulfillment-reports", "remove-image", "--", id],
+          ["fulfillment-reports", "remove", "--", id],
           api_env(server),
         )
 
         assert_equal 2, code, id
         assert_empty output, id
-        assert_equal "drarctl: fulfillment-reports remove-image id needs a positive number\n", error, id
+        assert_equal "drarctl: fulfillment-reports remove id needs a positive number\n", error, id
         assert_empty server.calls, id
       end
     end
   end
 
-  def test_remove_image_deletes_the_attachment_and_writes_the_id_in_text
+  def test_remove_deletes_the_attachment_and_writes_the_id_in_text
     with_server do |server|
       seed_report_attachment(server, 31)
 
-      code, output, error = run_cli(["fulfillment-reports", "remove-image", "31"], api_env(server))
+      code, output, error = run_cli(["fulfillment-reports", "remove", "31"], api_env(server))
 
       assert_equal 0, code
       assert_empty error
@@ -2212,12 +2216,12 @@ class CLICommandsFulfillmentReportsTest < Minitest::Test
     end
   end
 
-  def test_remove_image_in_json_is_one_object_with_the_id
+  def test_remove_in_json_is_one_object_with_the_id
     with_server do |server|
       seed_report_attachment(server, 31)
 
       code, output, error = run_cli(
-        ["fulfillment-reports", "remove-image", "31", "--format=json"],
+        ["fulfillment-reports", "remove", "31", "--format=json"],
         api_env(server),
       )
 
@@ -2229,12 +2233,12 @@ class CLICommandsFulfillmentReportsTest < Minitest::Test
     end
   end
 
-  def test_remove_image_in_markdown_is_a_table_with_the_id
+  def test_remove_in_markdown_is_a_table_with_the_id
     with_server do |server|
       seed_report_attachment(server, 31)
 
       code, output, error = run_cli(
-        ["fulfillment-reports", "remove-image", "31", "--format=markdown"],
+        ["fulfillment-reports", "remove", "31", "--format=markdown"],
         api_env(server),
       )
 
@@ -2244,9 +2248,9 @@ class CLICommandsFulfillmentReportsTest < Minitest::Test
     end
   end
 
-  def test_remove_image_of_an_unknown_attachment_is_a_failure
+  def test_remove_of_an_unknown_attachment_is_a_failure
     with_server do |server|
-      code, output, error = run_cli(["fulfillment-reports", "remove-image", "999"], api_env(server))
+      code, output, error = run_cli(["fulfillment-reports", "remove", "999"], api_env(server))
 
       assert_equal 1, code
       assert_empty output
@@ -2257,10 +2261,10 @@ class CLICommandsFulfillmentReportsTest < Minitest::Test
     end
   end
 
-  def test_remove_image_without_credentials_exits_four
+  def test_remove_without_credentials_exits_four
     with_server do |server|
       code, output, error = run_cli(
-        ["fulfillment-reports", "remove-image", "31"],
+        ["fulfillment-reports", "remove", "31"],
         signed_out_env(server),
       )
 
@@ -2271,10 +2275,10 @@ class CLICommandsFulfillmentReportsTest < Minitest::Test
     end
   end
 
-  def test_remove_image_with_a_refused_token_exits_four
+  def test_remove_with_a_refused_token_exits_four
     with_server do |server|
       code, output, error = run_cli(
-        ["fulfillment-reports", "remove-image", "31"],
+        ["fulfillment-reports", "remove", "31"],
         api_env(server, "not-the-token"),
       )
 

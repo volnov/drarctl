@@ -2,27 +2,27 @@ require "../../command"
 
 module Drar
   module CLI
-    # Uploads one image for a fulfillment report.
-    class FulfillmentReportsAttachImage < Command
-      getter resource : String = "fulfillment-reports"
-      getter action : String = "attach-image"
-      getter summary : String = "Attach an image to a fulfillment report"
+    # Uploads one quality check image, video or audio file for a fulfillment request.
+    class FulfillmentRequestsUpload < Command
+      getter resource : String = "fulfillment-requests"
+      getter action : String = "upload"
+      getter summary : String = "Upload a quality check file to a fulfillment request"
       getter arity : Arity = Arity::One
       getter usage_arguments : String = "<id>"
 
       def examples : Array(String)
         [
-          "drarctl fulfillment-reports attach-image 20 --file=photo.jpg",
+          "drarctl fulfillment-requests upload 10 --file=photo.jpg",
         ]
       end
 
       def setup(parser : OptionParser, flags : Flags) : Nil
-        flags.on parser, "--file=PATH", "Image file to upload (required, smaller than 100 MB)"
+        flags.on parser, "--file=PATH", "Image, video or audio file to upload (required, smaller than 100 MB)"
       end
 
       def field_flag(field : String) : String?
         case field
-        when "images", "base", "file" then "file"
+        when "quality_checks", "base", "file" then "file"
         end
       end
 
@@ -31,7 +31,7 @@ module Drar
         path = file_path(options)
         validate_file(path)
 
-        json = options.client.attach_fulfillment_report_image(id, path)
+        json = options.client.attach_fulfillment_request_image(id, path)
         options.formatter.single output, Fields.record(Fields.unwrap(json))
 
         EXIT_SUCCESS
@@ -47,12 +47,12 @@ module Drar
       end
 
       private def validate_file(path : String) : Nil
-        Client.validate_attachment_file(path, images_only: true)
+        Client.validate_attachment_file(path)
       rescue ex : Drar::Error
         raise UsageError.new(ex.message)
       end
     end
 
-    register FulfillmentReportsAttachImage.new
+    register FulfillmentRequestsUpload.new
   end
 end
