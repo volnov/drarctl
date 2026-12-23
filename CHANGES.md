@@ -25,6 +25,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `fulfillment-reports create` creates a fulfillment report for a fulfillment
   request (scope `manage:requests`), validates its flags before the API call
   and prints the created report.
+- `fulfillment-reports update <id>` edits a fulfillment report's TTN, shipping
+  method, quantity sent and comment (scope `manage:requests`), validates its
+  flags before the API call and prints the updated report.
 - `fulfillment-requests update <id>` edits reserved and printed quantities,
   archive state, print time, printer model, touch and quality check comment
   (scope `manage:requests`) and prints the updated curated record. It needs at
@@ -74,8 +77,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   one-shot mode and in the shell (`drarctl> info`).
 - `Drar::Fake::Server`, an in-process stand-in for the API used by the tests.
   It answers `POST /api/fulfillment_requests`, `PUT /api/fulfillment_requests/:id`,
-  `POST /api/fulfillment_reports` and `POST`/`DELETE /api/attachments`,
-  validating fields like the API.
+  `POST /api/fulfillment_reports`, `PUT /api/fulfillment_reports/:id` and
+  `POST`/`DELETE /api/attachments`, validating fields like the API.
 - Public test entrypoints `require "drarctl/fake"` and
   `require "drarctl/cli/test_helper"`, plus `examples/fake_server.cr` and a
   README testing guide.
@@ -84,7 +87,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Action help shows an `EXAMPLES` section with copy-pasteable invocations for
   the commands that declare them (the list commands, `auth login`,
   `fulfillment-requests create`, `update` and `archive`, and
-  `fulfillment-reports create`); a command without examples omits the section.
+  `fulfillment-reports create` and `update`); a command without examples omits
+  the section.
 - List commands print a gh-style `Showing X of Y <resource>` summary before
   the text table, dimmed when color is on. Paginated endpoints use the
   page's total count; local catalog lists use the filtered match count before

@@ -764,6 +764,18 @@ module Drar
       create_fulfillment_report(hash)
     end
 
+    # `PUT /api/fulfillment_reports/:id`: updates a fulfillment report,
+    # sending only the given fields.
+    def update_fulfillment_report(id : String | Int32, fields : Hash(String, _) = {} of String => String?) : JSON::Any
+      update_record(FULFILLMENT_REPORTS_PATH, id, fields)
+    end
+
+    def update_fulfillment_report(id : String | Int32, **fields) : JSON::Any
+      hash = {} of String => String | Int32 | Int64 | Bool | Float64?
+      fields.each { |name, value| hash[name.to_s] = value }
+      update_fulfillment_report(id, hash)
+    end
+
     # `GET /api/discussion_threads`: one page of threads for a discussable,
     # with `discussable_type`/`discussable_id` and any other filters.
     def discussion_threads(

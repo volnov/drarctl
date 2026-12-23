@@ -735,4 +735,495 @@ class CLICommandsFulfillmentReportsTest < Minitest::Test
     assert_includes output, "create:"
     assert_includes output, "Create a fulfillment report"
   end
+
+  # Asserts *args* fail as a usage error carrying *message*, before signing in
+  # or calling the API.
+  private def assert_update_usage(args : Array(String), message : String) : Nil
+    with_server do |server|
+      code, output, error = run_cli(args, signed_out_env(server))
+
+      assert_equal 2, code
+      assert_empty output
+      assert_includes error, message
+      assert_empty server.calls
+    end
+  end
+
+  def test_update_needs_one_argument
+    with_server do |server|
+      code, output, error = run_cli(
+        ["fulfillment-reports", "update", "--ttn=20450000000001"],
+        api_env(server),
+      )
+
+      assert_equal 2, code
+      assert_empty output
+      assert_includes error, "fulfillment-reports update needs one argument"
+      assert_empty server.calls
+    end
+  end
+
+  def test_update_takes_one_argument
+    with_server do |server|
+      code, output, error = run_cli(
+        ["fulfillment-reports", "update", "20", "21", "--ttn=20450000000001"],
+        api_env(server),
+      )
+
+      assert_equal 2, code
+      assert_empty output
+      assert_includes error, "fulfillment-reports update takes one argument"
+      assert_empty server.calls
+    end
+  end
+
+  def test_update_refuses_an_id_that_is_not_a_positive_number_before_the_api_call
+    ["0", "-1", "abc", "1.5", "2147483648"].each do |id|
+      with_server do |server|
+        code, output, error = run_cli(
+          ["fulfillment-reports", "update", "--ttn=20450000000001", "--", id],
+          api_env(server),
+        )
+
+        assert_equal 2, code
+        assert_empty output
+        assert_equal "drarctl: fulfillment-reports update id needs a positive number\n", error
+        assert_empty server.calls
+      end
+    end
+  end
+
+  def test_update_needs_at_least_one_field_before_the_api_call
+    with_server do |server|
+      code, output, error = run_cli(["fulfillment-reports", "update", "20"], api_env(server))
+
+      assert_equal 2, code
+      assert_empty output
+      assert_includes error, "fulfillment-reports update needs at least one field"
+      assert_empty server.calls
+    end
+  end
+
+  def test_update_rejects_empty_values_before_the_api_call
+    {
+      "--ttn="             => "--ttn needs a value",
+      "--shipping-method=" => "--shipping-method needs a value",
+      "--quantity="        => "--quantity needs a value",
+      "--comment="         => "--comment needs a value",
+    }.each do |flag, message|
+      assert_update_usage(["fulfillment-reports", "update", "20", flag], message)
+    end
+  end
+
+  def test_update_rejects_invalid_quantities_before_the_api_call
+    ["0", "-1", "abc", "1.5"].each do |value|
+      assert_update_usage(
+        ["fulfillment-reports", "update", "20", "--quantity=#{value}"],
+        "--quantity needs a positive number",
+      )
+    end
+
+    assert_update_usage(
+      ["fulfillment-reports", "update", "20", "--quantity=100001"],
+      "--quantity must be at most 100000",
+    )
+  end
+
+  def test_update_accepts_quantity_bounds
+    ["1", "100000"].each do |value|
+      with_server do |server|
+        code, _output, error = run_cli(
+          ["fulfillment-reports", "update", "20", "--quantity=#{value}"],
+          api_env(server),
+        )
+
+        assert_equal 0, code, value
+        assert_empty error, value
+        body = JSON.parse(server.calls.last.body.not_nil!)
+        assert_equal ["quantity_sent"], body.as_h.keys, value
+        assert_equal value.to_i, body["quantity_sent"].as_i, value
+      end
+    end
+  end
+
+  def test_update_rejects_a_comment_longer_than_2000_characters_before_the_api_call
+    comment = "a" * 2001
+
+    assert_update_usage(
+      ["fulfillment-reports", "update", "20", "--comment=#{comment}"],
+      "--comment is too long (maximum 2000 characters)",
+    )
+  end
+
+  def test_update_accepts_a_2000_character_comment
+    with_server do |server|
+      comment = "a" * 2000
+
+      code, _output, error = run_cli(
+        ["fulfillment-reports", "update", "20", "--comment=#{comment}"],
+        api_env(server),
+      )
+
+      assert_equal 0, code
+      assert_empty error
+      body = JSON.parse(server.calls.last.body.not_nil!)
+      assert_equal ["fulfillment_request_comment"], body.as_h.keys
+      assert_equal comment, body["fulfillment_request_comment"].as_s
+    end
+  end
+
+  def test_update_rejects_invalid_ttns_before_the_api_call
+    ["bad!", "abc#def"].each do |value|
+      assert_update_usage(
+        ["fulfillment-reports", "update", "20", "--ttn=#{value}"],
+        "--ttn is not valid",
+      )
+    end
+  end
+
+  def test_update_accepts_valid_ttn_values
+    [
+      "20450000000001",
+      "ABCabc123",
+      "Чрахатик",
+      "Chrachatik, Ukraine",
+      "a_b+c(d)@e,f. 1-2",
+    ].each do |value|
+      with_server do |server|
+        code, _output, error = run_cli(
+          ["fulfillment-reports", "update", "20", "--ttn=#{value}", "--shipping-method=personal"],
+          api_env(server),
+        )
+
+        assert_equal 0, code, value
+        assert_empty error, value
+        body = JSON.parse(server.calls.last.body.not_nil!)
+        assert_equal value, body["ttn"].as_s, value
+      end
+    end
+  end
+
+  def test_update_rejects_invalid_shipping_methods_before_the_api_call
+    ["pickup", "shipping", "NP"].each do |value|
+      assert_update_usage(
+        ["fulfillment-reports", "update", "20", "--shipping-method=#{value}"],
+        "--shipping-method must be one of unknown, np, datn, personal, meest, ukrposhta, globalpost, dhl, dpd, fedex, ups, in_post",
+      )
+    end
+  end
+
+  def test_update_accepts_every_shipping_method
+    [
+      "unknown", "np", "datn", "personal", "meest", "ukrposhta",
+      "globalpost", "dhl", "dpd", "fedex", "ups", "in_post",
+    ].each do |value|
+      with_server do |server|
+        code, _output, error = run_cli(
+          ["fulfillment-reports", "update", "20", "--shipping-method=#{value}"],
+          api_env(server),
+        )
+
+        assert_equal 0, code, value
+        assert_empty error, value
+        body = JSON.parse(server.calls.last.body.not_nil!)
+        assert_equal ["shipping_method"], body.as_h.keys, value
+        assert_equal value, body["shipping_method"].as_s, value
+      end
+    end
+  end
+
+  def test_update_rejects_old_long_flags_as_unknown_flags_before_the_api_call
+    [
+      ["--quantity-sent=5"],
+      ["--fulfillment-request-comment=test"],
+      ["--shipping=np"],
+    ].each do |flags|
+      with_server do |server|
+        code, output, error = run_cli(
+          ["fulfillment-reports", "update", "20"] + flags,
+          api_env(server),
+        )
+
+        assert_equal 2, code, flags.join(" ")
+        assert_empty output, flags.join(" ")
+        assert_includes error, "unknown flag", flags.join(" ")
+        assert_empty server.calls, flags.join(" ")
+      end
+    end
+  end
+
+  def test_update_sends_each_flag_with_its_api_name_and_json_type
+    cases = [
+      {["--ttn=20450000000001"], "ttn", %("20450000000001")},
+      {["--shipping-method=datn"], "shipping_method", %("datn")},
+      {["--quantity=5"], "quantity_sent", "5"},
+      {["--comment=Looks good"], "fulfillment_request_comment", %("Looks good")},
+    ]
+    cases.each do |flags, field, expected_json|
+      with_server do |server|
+        code, _output, error = run_cli(
+          ["fulfillment-reports", "update", "20"] + flags,
+          api_env(server),
+        )
+
+        assert_equal 0, code, flags.join(" ")
+        assert_empty error, flags.join(" ")
+        assert_equal 1, server.calls.size, flags.join(" ")
+
+        call = server.calls.last
+        assert_equal "PUT", call.method, flags.join(" ")
+        assert_equal "/api/fulfillment_reports/20", call.path, flags.join(" ")
+        body = JSON.parse(call.body.not_nil!)
+        assert_equal [field], body.as_h.keys, flags.join(" ")
+        assert_equal expected_json, body[field].to_json, flags.join(" ")
+      end
+    end
+  end
+
+  def test_update_sends_all_provided_flags_in_one_put
+    with_server do |server|
+      code, _output, error = run_cli(
+        [
+          "fulfillment-reports", "update", "20",
+          "--ttn=20450000000001",
+          "--shipping-method=np",
+          "--quantity=5",
+          "--comment=Looks good",
+        ],
+        api_env(server),
+      )
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal 1, server.calls.size
+      call = server.calls.last
+      assert_equal "PUT", call.method
+      assert_equal "/api/fulfillment_reports/20", call.path
+      assert_equal "Bearer #{server.access_token}", call.headers["Authorization"]?
+      body = JSON.parse(call.body.not_nil!)
+      assert_equal %w[fulfillment_request_comment quantity_sent shipping_method ttn], body.as_h.keys.sort!
+      assert_equal "20450000000001", body["ttn"].as_s
+      assert_equal "np", body["shipping_method"].as_s
+      assert_equal 5, body["quantity_sent"].as_i
+      assert_equal "Looks good", body["fulfillment_request_comment"].as_s
+    end
+  end
+
+  def test_update_writes_the_updated_fulfillment_report_in_text
+    with_server do |server|
+      code, output, error = run_cli(
+        [
+          "fulfillment-reports", "update", "20",
+          "--ttn=20450000000001",
+          "--shipping-method=np",
+          "--quantity=5",
+          "--comment=Looks good",
+        ],
+        api_env(server),
+      )
+
+      assert_equal 0, code
+      assert_empty error
+
+      rows = {} of String => String
+      output.each_line do |line|
+        parts = line.strip.split(/\s+/, 2)
+        rows[parts[0]] = parts[1]? || ""
+      end
+
+      %w[
+        id request quantity_sent ttn ttn_status shipping_method
+        fulfillment_request_comment created_at
+      ].each do |field|
+        assert rows.has_key?(field), "the text output is missing #{field}:\n#{output}"
+      end
+
+      assert_equal "20", rows["id"]
+      assert_equal "5", rows["quantity_sent"]
+      assert_equal "20450000000001", rows["ttn"]
+      assert_equal "untracked", rows["ttn_status"]
+      assert_equal "np", rows["shipping_method"]
+      assert_equal "Looks good", rows["fulfillment_request_comment"]
+    end
+  end
+
+  def test_update_in_json_writes_the_updated_fulfillment_report_as_a_record
+    with_server do |server|
+      code, output, error = run_cli(
+        [
+          "fulfillment-reports", "update", "20",
+          "--ttn=20450000000001",
+          "--shipping-method=np",
+          "--quantity=5",
+          "--comment=Looks good",
+          "--format=json",
+        ],
+        api_env(server),
+      )
+
+      assert_equal 0, code
+      assert_empty error
+      parsed = JSON.parse(output)
+
+      %w[
+        id request quantity_sent ttn ttn_status shipping_method
+        fulfillment_request_comment created_at
+      ].each do |field|
+        assert parsed.as_h.has_key?(field), "the JSON output is missing #{field}:\n#{output}"
+      end
+
+      assert_equal "20", parsed["id"].as_s
+      assert_equal %({"id":1}), parsed["request"].as_s
+      assert_equal "5", parsed["quantity_sent"].as_s
+      assert_equal "20450000000001", parsed["ttn"].as_s
+      assert_equal "untracked", parsed["ttn_status"].as_s
+      assert_equal "np", parsed["shipping_method"].as_s
+      assert_equal "Looks good", parsed["fulfillment_request_comment"].as_s
+      assert_equal "2026-11-30T12:00:00Z", parsed["created_at"].as_s
+    end
+  end
+
+  def test_update_in_markdown_writes_the_updated_fulfillment_report_as_a_table
+    with_server do |server|
+      code, output, error = run_cli(
+        [
+          "fulfillment-reports", "update", "20",
+          "--ttn=20450000000001",
+          "--shipping-method=np",
+          "--quantity=5",
+          "--comment=Looks good",
+          "--format=markdown",
+        ],
+        api_env(server),
+      )
+
+      assert_equal 0, code
+      assert_empty error
+      lines = output.chomp.split("\n")
+      assert_equal 3, lines.size
+
+      header = lines[0].split('|').map(&.strip).reject(&.empty?)
+      %w[
+        id request quantity_sent ttn ttn_status shipping_method
+        fulfillment_request_comment created_at
+      ].each do |field|
+        assert_includes header, field
+      end
+      assert_includes lines[1], "---:"
+      assert_includes lines[2], "20"
+      assert_includes lines[2], "20450000000001"
+      assert_includes lines[2], "np"
+      assert_includes lines[2], "Looks good"
+    end
+  end
+
+  def test_update_maps_server_field_errors_to_flags
+    body = <<-JSON
+      {"success":false,"error":{"fields":{"ttn":[{"code":"invalid","message":"is not valid"}],"shipping_method":[{"code":"values","message":"does not have a valid value"}],"quantity_sent":[{"code":"invalid","message":"is not a number"}],"fulfillment_request_comment":[{"code":"invalid","message":"is not valid"}]}}}
+      JSON
+    with_json_stub(body, HTTP::Status::UNPROCESSABLE_ENTITY) do |url|
+      env = {"DRAR_API_URL" => url, "DRAR_ACCESS_TOKEN" => "some-token"}
+      code, output, error = run_cli(
+        [
+          "fulfillment-reports", "update", "20",
+          "--ttn=20450000000001",
+          "--shipping-method=np",
+          "--quantity=5",
+          "--comment=Looks good",
+        ],
+        env,
+      )
+
+      assert_equal 1, code
+      assert_empty output
+      assert_equal(
+        "drarctl: fulfillment-reports update: the server rejected these values\n" \
+        "* --ttn=20450000000001: is not valid\n" \
+        "* --shipping-method=np: does not have a valid value\n" \
+        "* --quantity=5 (quantity_sent): is not a number\n" \
+        "* --comment=Looks good (fulfillment_request_comment): is not valid\n",
+        error,
+      )
+    end
+  end
+
+  def test_update_of_an_unknown_fulfillment_report_is_a_failure
+    with_server do |server|
+      code, output, error = run_cli(
+        ["fulfillment-reports", "update", "999", "--ttn=20450000000001"],
+        api_env(server),
+      )
+
+      assert_equal 1, code
+      assert_empty output
+      assert_match "unknown record", error
+      assert_equal "/api/fulfillment_reports/999", server.calls.last.path
+    end
+  end
+
+  def test_update_without_credentials_exits_four_without_calling_the_api
+    with_server do |server|
+      code, output, error = run_cli(
+        ["fulfillment-reports", "update", "20", "--ttn=20450000000001"],
+        signed_out_env(server),
+      )
+
+      assert_equal 4, code
+      assert_empty output
+      assert_match "not signed in", error
+      assert_empty server.calls
+    end
+  end
+
+  def test_update_with_a_refused_token_exits_four
+    with_server do |server|
+      code, output, error = run_cli(
+        ["fulfillment-reports", "update", "20", "--ttn=20450000000001"],
+        api_env(server, "not-the-token"),
+      )
+
+      assert_equal 4, code
+      assert_empty output
+      assert_match "refused the credentials", error
+      assert_includes error, server.api_url
+      assert_equal 1, server.calls.size
+      assert_equal "/api/fulfillment_reports/20", server.calls.last.path
+    end
+  end
+
+  def test_update_help_names_the_usage_summary_flags_and_examples
+    code, output, error = run_cli(["fulfillment-reports", "update", "--help"], no_env)
+
+    assert_equal 0, code
+    assert_empty error
+    assert_includes output, "Usage: drarctl fulfillment-reports update <id> [flags]"
+    assert_includes output, "Update a fulfillment report"
+    [
+      "--ttn=TEXT",
+      "--shipping-method=METHOD",
+      "--quantity=N",
+      "--comment=TEXT",
+    ].each do |flag|
+      assert_includes output, flag
+    end
+    [
+      "--quantity-sent",
+      "--fulfillment-request-comment",
+    ].each do |old_flag|
+      refute_includes output, old_flag
+    end
+    refute_match /--shipping(?:=|\s|$)/, output
+    assert_includes output, "\nEXAMPLES\n"
+    examples = output.lines.select { |line| line.starts_with?("  $ drarctl fulfillment-reports update ") }
+    refute_empty examples, "expected an example for fulfillment-reports update:\n#{output}"
+  end
+
+  def test_the_resource_help_lists_update
+    code, output, error = run_cli(["fulfillment-reports", "--help"], no_env)
+
+    assert_equal 0, code
+    assert_empty error
+    assert_includes output, "update:"
+    assert_includes output, "Update a fulfillment report"
+  end
 end

@@ -133,6 +133,8 @@ drarctl fulfillment-reports list [--limit=N]
 drarctl fulfillment-reports get <id>
 drarctl fulfillment-reports create --fulfillment-request-id=ID --quantity=N
     [--comment=TEXT]
+drarctl fulfillment-reports update <id> [--ttn=TEXT]
+    [--shipping-method=METHOD] [--quantity=N] [--comment=TEXT]
 
 drarctl discussion-threads list --discussable-type=TYPE --discussable-id=ID
     [--page=N] [--limit=N] [--sort=SORT] [--web]
@@ -358,18 +360,25 @@ deletes one quality check attachment and prints its id. Both commands need the
 It takes `--fulfillment-request-id=ID` and `--quantity=N` (1 to 100000), plus
 optional `--comment=TEXT` (max 2000 characters). It validates the flags before
 the API call, needs the `manage:requests` scope and prints the created report
-in the same format as `fulfillment-reports get`. The shipping method and TTN
-are added later through the fulfillment report's tracking entries.
+in the same format as `fulfillment-reports get`.
+`fulfillment-reports update <id>` edits one fulfillment report with any of
+`--ttn=TEXT`, `--shipping-method=METHOD`, `--quantity=N` (1 to 100000) and
+`--comment=TEXT` (max 2000 characters). It sends only the flags given with a
+`PUT` to `/api/fulfillment_reports/:id`, requires at least one field and
+validates TTN characters, shipping method names, quantities and comments before
+the API call. It needs the `manage:requests` scope and prints the updated report
+returned by the API. The shipping method and TTN can also be added through the
+fulfillment report's tracking entries.
 `notifications list` shows the account's notifications, and `--unread` (or
 `--unread=true`) asks the active endpoint for the unread ones while
 `--unread=false` reads the inbox; `get` and `read` work on one received
 notification. They need the `notifications` scope, which `auth login --scope`
 can add when the OAuth client allows it.
 Apart from signing in and out, the fulfillment-request create, update, cancel,
-archive and image mutations, the fulfillment-report create, the printer
-mutations (`printers create`, `update` and `delete`), the discussion mutations,
-the notification `read` update, and the session file a refresh writes back,
-the tool only reads.
+archive and image mutations, the fulfillment-report create and update, the
+printer mutations (`printers create`, `update` and `delete`), the discussion
+mutations, the notification `read` update, and the session file a refresh writes
+back, the tool only reads.
 
 An access token is refreshed with `grant_type=refresh_token` when it has
 expired, or when a `401` arrives for a token whose expiry was never learned; a

@@ -2004,4 +2004,351 @@ class ClientTest < Minitest::Test
       end
     end
   end
+
+  private def assert_update_fulfillment_report_field_error(
+    fields : Hash(String, _),
+    field : String,
+    code : String,
+    message : String,
+  ) : Nil
+    Drar::Fake::Server.run do |server|
+      error = assert_raises(Drar::ClientError) do
+        server.client.update_fulfillment_report(20, fields)
+      end
+
+      assert_instance_of Drar::ClientError, error
+      assert_equal 422, error.response.try(&.status_code)
+      body = JSON.parse(error.response.not_nil!.body)
+      entry = body["error"]["fields"][field].as_a.first
+      assert_equal code, entry["code"].as_s, "#{field} code"
+      assert_equal message, entry["message"].as_s, "#{field} message"
+    end
+  end
+
+  def test_update_fulfillment_report_puts_the_given_fields_with_json_types
+    Drar::Fake::Server.run do |server|
+      updated = server.client.update_fulfillment_report(20, {
+        "ttn"                         => "20450000000001",
+        "shipping_method"             => "personal",
+        "quantity_sent"               => 5,
+        "fulfillment_request_comment" => "Looks good",
+      })
+
+      call = server.calls.last
+      assert_equal "PUT", call.method
+      assert_equal "/api/fulfillment_reports/20", call.path
+      assert_equal "Bearer fake-access-token", call.headers["Authorization"]?
+      body = JSON.parse(call.body.not_nil!)
+      assert_equal %w[fulfillment_request_comment quantity_sent shipping_method ttn], body.as_h.keys.sort!
+      assert_equal "20450000000001", body["ttn"].as_s
+      assert_equal "personal", body["shipping_method"].as_s
+      assert_equal 5, body["quantity_sent"].as_i
+      assert_equal "Looks good", body["fulfillment_request_comment"].as_s
+
+      assert_equal 20, updated["id"].as_i
+      assert_equal "20450000000001", updated["ttn"].as_s
+      assert_equal "personal", updated["shipping_method"].as_s
+      assert_equal 5, updated["quantity_sent"].as_i
+      assert_equal "Looks good", updated["fulfillment_request_comment"].as_s
+    end
+  end
+
+  def test_update_fulfillment_report_sends_only_the_supplied_fields
+    Drar::Fake::Server.run do |server|
+      updated = server.client.update_fulfillment_report(20, {"ttn" => "20450000000001"})
+
+      call = server.calls.last
+      assert_equal "PUT", call.method
+      assert_equal "/api/fulfillment_reports/20", call.path
+      body = JSON.parse(call.body.not_nil!)
+      assert_equal ["ttn"], body.as_h.keys
+      assert_equal "20450000000001", body["ttn"].as_s
+
+      assert_equal "20450000000001", updated["ttn"].as_s
+      assert_equal 2, updated["quantity_sent"].as_i
+      assert_equal "np", updated["shipping_method"].as_s
+      stored = server.fulfillment_report_records.first
+      assert_equal "20450000000001", stored["ttn"].as_s
+      assert_equal 2, stored["quantity_sent"].as_i
+      assert_equal "np", stored["shipping_method"].as_s
+    end
+  end
+
+  def test_update_fulfillment_report_accepts_a_string_id
+    Drar::Fake::Server.run do |server|
+      updated = server.client.update_fulfillment_report("20", {"quantity_sent" => 5})
+
+      assert_equal "PUT", server.calls.last.method
+      assert_equal "/api/fulfillment_reports/20", server.calls.last.path
+      assert_equal 5, updated["quantity_sent"].as_i
+    end
+  end
+
+  def test_update_fulfillment_report_accepts_keyword_fields
+    Drar::Fake::Server.run do |server|
+      updated = server.client.update_fulfillment_report(
+        20,
+        ttn: "20450000000001",
+        shipping_method: "datn",
+        quantity_sent: 5,
+        fulfillment_request_comment: "Looks good",
+      )
+
+      call = server.calls.last
+      assert_equal "PUT", call.method
+      assert_equal "/api/fulfillment_reports/20", call.path
+      assert_equal "Bearer fake-access-token", call.headers["Authorization"]?
+      body = JSON.parse(call.body.not_nil!)
+      assert_equal %w[fulfillment_request_comment quantity_sent shipping_method ttn], body.as_h.keys.sort!
+      assert_equal "20450000000001", body["ttn"].as_s
+      assert_equal "datn", body["shipping_method"].as_s
+      assert_equal 5, body["quantity_sent"].as_i
+      assert_equal "Looks good", body["fulfillment_request_comment"].as_s
+
+      assert_equal "20450000000001", updated["ttn"].as_s
+      assert_equal "datn", updated["shipping_method"].as_s
+      assert_equal 5, updated["quantity_sent"].as_i
+      assert_equal "Looks good", updated["fulfillment_request_comment"].as_s
+    end
+  end
+
+  def test_fake_server_updates_a_fulfillment_report_and_returns_200
+    Drar::Fake::Server.run do |server|
+      response = server.client.auth_request(
+        "PUT",
+        "/api/fulfillment_reports/20",
+        json: %({"quantity_sent":7,"fulfillment_request_comment":"Updated"}),
+      )
+
+      assert_equal 200, response.status_code
+      updated = JSON.parse(response.body)
+      assert_equal 20, updated["id"].as_i
+      assert_equal 7, updated["quantity_sent"].as_i
+      assert_equal "Updated", updated["fulfillment_request_comment"].as_s
+      assert_equal "20450000000000", updated["ttn"].as_s
+      assert_equal "np", updated["shipping_method"].as_s
+      assert_equal "2026-11-30T12:00:00Z", updated["created_at"].as_s
+
+      stored = server.fulfillment_report_records.first
+      assert_equal 7, stored["quantity_sent"].as_i
+      assert_equal "Updated", stored["fulfillment_request_comment"].as_s
+      assert_equal "20450000000000", stored["ttn"].as_s
+      assert_equal "np", stored["shipping_method"].as_s
+    end
+  end
+
+  def test_update_fulfillment_report_rejects_invalid_ttn_characters
+    ["bad!", "abc#def"].each do |ttn|
+      assert_update_fulfillment_report_field_error(
+        {"ttn" => ttn},
+        "ttn",
+        "invalid",
+        "is not valid",
+      )
+    end
+  end
+
+  def test_update_fulfillment_report_rejects_a_non_string_ttn
+    assert_update_fulfillment_report_field_error({"ttn" => 123}, "ttn", "invalid", "is not valid")
+  end
+
+  def test_fake_server_update_fulfillment_report_accepts_valid_ttn_characters
+    ["Chrachatik, Ukraine", "Чрахатик", "a_b+c(d)@e,f. 1-2"].each do |ttn|
+      Drar::Fake::Server.run do |server|
+        updated = server.client.update_fulfillment_report(20, {
+          "ttn"             => ttn,
+          "shipping_method" => "personal",
+        })
+
+        assert_equal ttn, updated["ttn"].as_s, ttn
+        assert_equal ttn, server.fulfillment_report_records.first["ttn"].as_s, ttn
+      end
+    end
+  end
+
+  def test_update_fulfillment_report_accepts_every_shipping_method
+    [
+      "unknown", "np", "datn", "personal", "meest", "ukrposhta",
+      "globalpost", "dhl", "dpd", "fedex", "ups", "in_post",
+    ].each do |shipping_method|
+      Drar::Fake::Server.run do |server|
+        updated = server.client.update_fulfillment_report(20, {"shipping_method" => shipping_method})
+
+        assert_equal shipping_method, updated["shipping_method"].as_s, shipping_method
+        assert_equal shipping_method, server.fulfillment_report_records.first["shipping_method"].as_s, shipping_method
+      end
+    end
+  end
+
+  def test_update_fulfillment_report_rejects_an_unknown_shipping_method
+    ["pickup", "", "NP"].each do |shipping_method|
+      assert_update_fulfillment_report_field_error(
+        {"shipping_method" => shipping_method},
+        "shipping_method",
+        "values",
+        "does not have a valid value",
+      )
+    end
+  end
+
+  def test_update_fulfillment_report_accepts_quantity_bounds
+    [1, 100000].each do |quantity|
+      Drar::Fake::Server.run do |server|
+        updated = server.client.update_fulfillment_report(20, {"quantity_sent" => quantity})
+
+        assert_equal quantity, updated["quantity_sent"].as_i, quantity.to_s
+        assert_equal quantity, server.fulfillment_report_records.first["quantity_sent"].as_i, quantity.to_s
+      end
+    end
+  end
+
+  def test_update_fulfillment_report_rejects_non_integer_quantities
+    ["abc", 1.5].each do |quantity|
+      assert_update_fulfillment_report_field_error(
+        {"quantity_sent" => quantity},
+        "quantity_sent",
+        "invalid",
+        "is not a number",
+      )
+    end
+  end
+
+  def test_update_fulfillment_report_rejects_quantities_out_of_range
+    [-1, 0].each do |quantity|
+      assert_update_fulfillment_report_field_error(
+        {"quantity_sent" => quantity},
+        "quantity_sent",
+        "greater_than",
+        "must be greater than 0",
+      )
+    end
+
+    assert_update_fulfillment_report_field_error(
+      {"quantity_sent" => 100001},
+      "quantity_sent",
+      "less_than_or_equal_to",
+      "must be less than or equal to 100000",
+    )
+  end
+
+  def test_update_fulfillment_report_rejects_a_non_string_comment
+    assert_update_fulfillment_report_field_error(
+      {"fulfillment_request_comment" => 123},
+      "fulfillment_request_comment",
+      "invalid",
+      "is not valid",
+    )
+  end
+
+  def test_update_fulfillment_report_rejects_a_too_long_comment
+    assert_update_fulfillment_report_field_error(
+      {"fulfillment_request_comment" => "a" * 2001},
+      "fulfillment_request_comment",
+      "too_long",
+      "is too long (maximum is 2000 characters)",
+    )
+  end
+
+  def test_update_fulfillment_report_accepts_a_2000_character_comment
+    Drar::Fake::Server.run do |server|
+      comment = "a" * 2000
+
+      updated = server.client.update_fulfillment_report(20, fulfillment_request_comment: comment)
+
+      assert_equal comment, updated["fulfillment_request_comment"].as_s
+      assert_equal comment, server.fulfillment_report_records.first["fulfillment_request_comment"].as_s
+    end
+  end
+
+  def test_update_fulfillment_report_of_an_unknown_id_raises_client_error
+    Drar::Fake::Server.run do |server|
+      before = server.fulfillment_report_records.first.to_json
+      error = assert_raises(Drar::ClientError) do
+        server.client.update_fulfillment_report(999, {"ttn" => "20450000000001"})
+      end
+
+      assert_instance_of Drar::ClientError, error
+      assert_equal 404, error.response.try(&.status_code)
+      assert_match "unknown record", error.message.to_s
+      assert_equal "PUT", server.calls.last.method
+      assert_equal "/api/fulfillment_reports/999", server.calls.last.path
+      assert_equal before, server.fulfillment_report_records.first.to_json
+    end
+  end
+
+  def test_fake_server_update_fulfillment_report_uppercases_an_alphanumeric_ttn
+    Drar::Fake::Server.run do |server|
+      updated = server.client.update_fulfillment_report(20, {"ttn" => "abc123"})
+
+      assert_equal "ABC123", updated["ttn"].as_s
+      assert_equal "ABC123", server.fulfillment_report_records.first["ttn"].as_s
+    end
+  end
+
+  def test_fake_server_update_fulfillment_report_trims_and_strips_an_np_ttn
+    Drar::Fake::Server.run do |server|
+      updated = server.client.update_fulfillment_report(20, {
+        "ttn"             => "   23 1231 1233 1234   ",
+        "shipping_method" => "np",
+      })
+
+      assert_equal "23123112331234", updated["ttn"].as_s
+      assert_equal "23123112331234", server.fulfillment_report_records.first["ttn"].as_s
+    end
+  end
+
+  def test_fake_server_update_fulfillment_report_strips_dots_and_hyphens_from_an_np_ttn
+    Drar::Fake::Server.run do |server|
+      updated = server.client.update_fulfillment_report(20, {
+        "ttn"             => "  AB-CD.EF 12  ",
+        "shipping_method" => "np",
+      })
+
+      assert_equal "ABCDEF12", updated["ttn"].as_s
+      assert_equal "ABCDEF12", server.fulfillment_report_records.first["ttn"].as_s
+    end
+  end
+
+  def test_fake_server_update_fulfillment_report_keeps_spaces_in_a_personal_ttn
+    Drar::Fake::Server.run do |server|
+      updated = server.client.update_fulfillment_report(20, {
+        "ttn"             => "   23 1231 1233 1234   ",
+        "shipping_method" => "personal",
+      })
+
+      assert_equal "23 1231 1233 1234", updated["ttn"].as_s
+      assert_equal "23 1231 1233 1234", server.fulfillment_report_records.first["ttn"].as_s
+    end
+  end
+
+  def test_fake_server_update_fulfillment_report_resets_ttn_status_when_ttn_changes
+    Drar::Fake::Server.run do |server|
+      server.fulfillment_report_records.clear
+      server.fulfillment_report_records << JSON.parse(
+        %({"id": 20, "request": {"id": 1}, "quantity_sent": 2, "ttn": "20450000000000", "ttn_status": "delivered", "shipping_method": "np", "created_at": "2026-11-30T12:00:00Z"}),
+      )
+
+      updated = server.client.update_fulfillment_report(20, {"ttn" => "20450000000001"})
+
+      assert_equal "untracked", updated["ttn_status"].as_s
+      assert_equal "untracked", server.fulfillment_report_records.first["ttn_status"].as_s
+    end
+  end
+
+  def test_fake_server_update_fulfillment_report_strips_a_personal_ttn_when_shipping_method_becomes_np
+    Drar::Fake::Server.run do |server|
+      server.fulfillment_report_records.clear
+      server.fulfillment_report_records << JSON.parse(
+        %({"id": 20, "request": {"id": 1}, "quantity_sent": 2, "ttn": "23 1231 1233 1234", "ttn_status": "arrived", "shipping_method": "personal", "created_at": "2026-11-30T12:00:00Z"}),
+      )
+
+      updated = server.client.update_fulfillment_report(20, {"shipping_method" => "np"})
+
+      assert_equal "23123112331234", updated["ttn"].as_s
+      assert_equal "untracked", updated["ttn_status"].as_s
+      stored = server.fulfillment_report_records.first
+      assert_equal "23123112331234", stored["ttn"].as_s
+      assert_equal "untracked", stored["ttn_status"].as_s
+    end
+  end
 end

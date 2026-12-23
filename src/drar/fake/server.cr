@@ -332,6 +332,8 @@ module Drar
           discussion_update context, path, body
         elsif path.starts_with?("#{Client::FULFILLMENT_REQUESTS_PATH}/")
           update_fulfillment_request context, path, body
+        elsif path.starts_with?("#{Client::FULFILLMENT_REPORTS_PATH}/")
+          update_fulfillment_report context, path, body
         elsif path.starts_with?("#{Client::USER_PRINTERS_PATH}/")
           update_printer context, path, body
         elsif path.starts_with?("#{Client::MY_NOTIFICATION_SETTINGS_PATH}/")
@@ -1005,6 +1007,145 @@ module Drar
         elsif text.size > 2000
           add_field_error(errors, "fulfillment_request_comment", "too_long", "is too long (maximum is 2000 characters)")
         end
+      end
+
+      FULFILLMENT_REPORT_SHIPPING_METHODS = %w[
+        unknown np datn personal meest ukrposhta globalpost dhl dpd fedex ups in_post
+      ]
+
+      FULFILLMENT_REPORT_TTN_PATTERN = /\A[a-zA-Z0-9_+()@,. \- \p{Cyrillic}]*\z/
+
+      # `PUT /api/fulfillment_reports/:id`: updates one fulfillment report and
+      # returns the record, as the API does.
+      private def update_fulfillment_report(context : HTTP::Server::Context, path : String, body : String?) : Nil
+        id = path.lchop("#{Client::FULFILLMENT_REPORTS_PATH}/")
+        record = fulfillment_report_records.find { |entry| entry["id"]?.try(&.as_i?).to_s == id }
+        return error context, HTTP::Status::NOT_FOUND, "unknown record" unless record
+
+        data = begin
+          JSON.parse(body || "{}")
+        rescue JSON::ParseException
+          return error(context, HTTP::Status::UNPROCESSABLE_ENTITY, "invalid payload")
+        end
+        hash = data.as_h?
+        return error(context, HTTP::Status::UNPROCESSABLE_ENTITY, "invalid payload") unless hash
+
+        errors = fulfillment_report_update_errors(hash)
+        return invalid(context, errors) unless errors.empty?
+
+        apply_fulfillment_report_update(record, hash)
+        context.response.print(record.to_json)
+      end
+
+      # The validations the API runs before it updates a fulfillment report.
+      private def fulfillment_report_update_errors(
+        hash : Hash(String, JSON::Any),
+      ) : Hash(String, Array(Tuple(String, String)))
+        errors = Hash(String, Array(Tuple(String, String))).new
+        validate_fulfillment_report_ttn(errors, hash)
+        validate_fulfillment_report_shipping_method(errors, hash)
+        validate_fulfillment_report_update_quantity(errors, hash)
+        validate_fulfillment_report_update_comment(errors, hash)
+        errors
+      end
+
+      private def validate_fulfillment_report_ttn(
+        errors : Hash(String, Array(Tuple(String, String))),
+        hash : Hash(String, JSON::Any),
+      ) : Nil
+        return unless value = hash["ttn"]?
+
+        text = value.as_s?
+        if text.nil? || !text.matches?(FULFILLMENT_REPORT_TTN_PATTERN)
+          add_field_error(errors, "ttn", "invalid", "is not valid")
+        end
+      end
+
+      private def validate_fulfillment_report_shipping_method(
+        errors : Hash(String, Array(Tuple(String, String))),
+        hash : Hash(String, JSON::Any),
+      ) : Nil
+        return unless value = hash["shipping_method"]?
+
+        text = value.as_s?
+        unless text && FULFILLMENT_REPORT_SHIPPING_METHODS.includes?(text)
+          add_field_error(errors, "shipping_method", "values", "does not have a valid value")
+        end
+      end
+
+      private def validate_fulfillment_report_update_quantity(
+        errors : Hash(String, Array(Tuple(String, String))),
+        hash : Hash(String, JSON::Any),
+      ) : Nil
+        return unless value = hash["quantity_sent"]?
+
+        number = value.as_i64?
+        if number.nil?
+          add_field_error(errors, "quantity_sent", "invalid", "is not a number")
+        elsif number <= 0
+          add_field_error(errors, "quantity_sent", "greater_than", "must be greater than 0")
+        elsif number > 100000
+          add_field_error(errors, "quantity_sent", "less_than_or_equal_to", "must be less than or equal to 100000")
+        end
+      end
+
+      private def validate_fulfillment_report_update_comment(
+        errors : Hash(String, Array(Tuple(String, String))),
+        hash : Hash(String, JSON::Any),
+      ) : Nil
+        return unless value = hash["fulfillment_request_comment"]?
+
+        text = value.as_s?
+        if text.nil?
+          add_field_error(errors, "fulfillment_request_comment", "invalid", "is not valid")
+        elsif text.size > 2000
+          add_field_error(errors, "fulfillment_request_comment", "too_long", "is too long (maximum is 2000 characters)")
+        end
+      end
+
+      private def apply_fulfillment_report_update(record : JSON::Any, hash : Hash(String, JSON::Any)) : Nil
+        target = record.as_h
+        if value = hash["shipping_method"]?
+          if text = value.as_s?
+            target["shipping_method"] = JSON::Any.new(text)
+          end
+        end
+        if value = hash["quantity_sent"]?
+          if number = value.as_i64?
+            target["quantity_sent"] = JSON::Any.new(number)
+          end
+        end
+        if value = hash["fulfillment_request_comment"]?
+          if text = value.as_s?
+            target["fulfillment_request_comment"] = JSON::Any.new(text)
+          end
+        end
+        update_fulfillment_report_ttn(target, hash)
+      end
+
+      private def update_fulfillment_report_ttn(target : Hash(String, JSON::Any), hash : Hash(String, JSON::Any)) : Nil
+        shipping_method = target["shipping_method"]?.try(&.as_s?)
+        old_ttn = target["ttn"]?.try(&.as_s?)
+
+        if value = hash["ttn"]?
+          if text = value.as_s?
+            target["ttn"] = JSON::Any.new(normalize_fulfillment_report_ttn(text, shipping_method))
+          end
+        elsif shipping_method == "np" && old_ttn
+          target["ttn"] = JSON::Any.new(old_ttn.tr(" -.", ""))
+        end
+
+        new_ttn = target["ttn"]?.try(&.as_s?)
+        if new_ttn && !new_ttn.empty? && new_ttn != old_ttn
+          target["ttn_status"] = JSON::Any.new("untracked")
+        end
+      end
+
+      private def normalize_fulfillment_report_ttn(ttn : String, shipping_method : String?) : String
+        value = ttn.strip
+        value = value.upcase if value.matches?(/\A[a-z0-9]+\z/i)
+        value = value.tr(" -.", "") if shipping_method == "np"
+        value
       end
 
       # The fields `PUT /api/fulfillment_requests/:id` accepts, and the record
