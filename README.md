@@ -209,8 +209,13 @@ a boolean flag is true when passed alone and takes `=true`/`=false` otherwise,
 and list filters are comma separated. `-S` is the short form of `--search`,
 which is itself an alias for `--query`. Where a list supports them, `--query`
 searches and `--sort` orders: `notifications list` takes neither, and the
-discussion lists take only `--sort`. `requests`, `fulfillment-requests`, `fulfillment-reports` and
-`printer-models` pass both to the API. `printers` passes `--sort` to the API but
+discussion lists take only `--sort`. `requests`, `fulfillment-reports` and
+`printer-models` pass both to the API. `fulfillment-requests` forwards them too,
+but also sorts its records locally: with `--sort` it reads every page before
+applying `--limit`, so every listed column orders (`id`, `state`, `request`,
+`product`, `reserved`, `printed`, `shipped`, `created_at`, `updated_at`), and the
+API column names (`request_id`, `reserved_quantity`, `fullfilled_quantity`,
+`total_shipped`) work as aliases. `printers` passes `--sort` to the API but
 filters `--query` locally. `printer-manufacturers` filters and sorts its
 records locally. `printer-models` reads the global catalog and forwards
 `--query` as `q`, plus `--sort`, `--limit`, `--since` and `--type` as `type`,

@@ -10,13 +10,30 @@ module Drar
       getter action : String = "list"
       getter summary : String = "List the account's fulfillment requests"
 
+      # The API column each display sort field maps to.
+      SORT_FIELDS = {
+        "request"  => "request_id",
+        "reserved" => "reserved_quantity",
+        "printed"  => "fullfilled_quantity",
+        "shipped"  => "total_shipped",
+      }
+
+      # The display field each API sort column maps back to for local sorting.
+      LOCAL_SORT_FIELDS = {
+        "request_id"          => "request",
+        "reserved_quantity"   => "reserved",
+        "fullfilled_quantity" => "printed",
+        "fulfilled_quantity"  => "printed",
+        "total_shipped"       => "shipped",
+      }
+
       def examples : Array(String)
         [
           "drarctl fulfillment-requests list",
           "drarctl fulfillment-requests list --state=archived",
           "drarctl fulfillment-requests list --day-start=2024-01-01 --day-finish=2024-01-31",
           "drarctl fulfillment-requests list --request-type=print --limit=10",
-          "drarctl fulfillment-requests list --query=Tourniquet --sort=created_at",
+          "drarctl fulfillment-requests list --query=Tourniquet --sort=-created_at",
         ]
       end
 
@@ -49,11 +66,12 @@ module Drar
 
       def records_for(options : Options) : Array(Record)
         filters = filters(options)
-        records = fetch_pages(options) do |page, per_page|
+        sorting = options.flags.set?("sort")
+        records = fetch_pages(options, all: sorting) do |page, per_page|
           options.client.fulfillment_requests(page, per_page, filters)
         end
 
-        records.map do |json|
+        rows = records.map do |json|
           Record{
             "id"         => Fields.value(json, "id"),
             "state"      => Fields.value(json, "state"),
@@ -66,6 +84,19 @@ module Drar
             "updated_at" => Fields.value(json, "updated_at"),
           }
         end
+        return rows unless sorting
+
+        sort_records(rows, options).first(page_size(options))
+      end
+
+      # The API sorts with its own column names; the records show friendlier ones.
+      def sort_field_name(field : String) : String
+        SORT_FIELDS[field]? || field
+      end
+
+      # The display field an API column name orders locally.
+      def local_sort_field(field : String) : String
+        LOCAL_SORT_FIELDS[field]? || field
       end
 
       # The API parameters the flags name, in a stable order. `--state` is the

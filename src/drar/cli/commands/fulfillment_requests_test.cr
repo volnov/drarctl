@@ -4,6 +4,7 @@ require "json"
 require "minitest/autorun"
 require "random/secure"
 require "socket"
+require "uri"
 
 require "../../cli"
 require "../test_helper"
@@ -214,6 +215,182 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
     assert_equal 2, code
     assert_empty output
     assert_match "fulfillment-requests list takes no arguments", error
+  end
+
+  # Appends one fulfillment request to the fake API, in the given order.
+  private def seed_fulfillment_request(
+    server : Drar::Fake::Server,
+    id : Int32,
+    state : String = "approved",
+    request : Int32 = 1,
+    reserved : Int32 = 0,
+    printed : Int32 = 0,
+    shipped : Int32 = 0,
+    created_at : String = "2026-01-01T00:00:00Z",
+  ) : Nil
+    server.fulfillment_request_records << JSON.parse(
+      %({"id": #{id}, "state": "#{state}", "request": {"id": #{request}, "product": {"name_uk": "Tourniquet"}}, "reserved": #{reserved}, "printed": #{printed}, "shipped": #{shipped}, "created_at": "#{created_at}", "updated_at": "#{created_at}"}),
+    )
+  end
+
+  # The ids of a `--format=json` list, in the order it printed them.
+  private def listed_ids(output : String) : Array(String)
+    JSON.parse(output).as_a.map(&.["id"].as_s)
+  end
+
+  # The decoded query of the last API call.
+  private def last_query(server : Drar::Fake::Server) : Hash(String, String)
+    URI::Params.parse(server.calls.last.query || "").to_h
+  end
+
+  def test_list_forwards_each_sort_field_under_its_api_name
+    {
+      "id"         => "id",
+      "-id"        => "-id",
+      "reserved"   => "reserved_quantity",
+      "request"    => "request_id",
+      "printed"    => "fullfilled_quantity",
+      "shipped"    => "total_shipped",
+      "state"      => "state",
+      "created_at" => "created_at",
+    }.each do |flag, expected|
+      with_server do |server|
+        code, _output, error = run_cli(["fulfillment-requests", "list", "--sort=#{flag}"], api_env(server))
+
+        assert_equal 0, code, flag
+        assert_empty error, flag
+        params = last_query(server)
+        assert_equal expected, params["sort"], flag
+        assert_equal "1", params["page"], flag
+      end
+    end
+  end
+
+  def test_list_sorts_by_id_ascending_and_descending_locally
+    with_server do |server|
+      server.fulfillment_request_records.clear
+      [3, 1, 2].each { |id| seed_fulfillment_request(server, id) }
+
+      code, output, error = run_cli(
+        ["fulfillment-requests", "list", "--sort=id", "--format=json"],
+        api_env(server),
+      )
+      assert_equal 0, code
+      assert_empty error
+      assert_equal ["1", "2", "3"], listed_ids(output)
+
+      code, output, error = run_cli(
+        ["fulfillment-requests", "list", "--sort=-id", "--format=json"],
+        api_env(server),
+      )
+      assert_equal 0, code
+      assert_empty error
+      assert_equal ["3", "2", "1"], listed_ids(output)
+    end
+  end
+
+  def test_list_sorts_by_state_and_created_at_in_both_directions
+    with_server do |server|
+      server.fulfillment_request_records.clear
+      seed_fulfillment_request(server, 1, state: "pending", created_at: "2026-01-02T00:00:00Z")
+      seed_fulfillment_request(server, 2, state: "approved", created_at: "2026-01-03T00:00:00Z")
+      seed_fulfillment_request(server, 3, state: "archived", created_at: "2026-01-01T00:00:00Z")
+
+      {
+        "--sort=state"       => ["2", "3", "1"],
+        "--sort=-state"      => ["1", "3", "2"],
+        "--sort=created_at"  => ["3", "1", "2"],
+        "--sort=-created_at" => ["2", "1", "3"],
+      }.each do |flag, expected|
+        code, output, error = run_cli(
+          ["fulfillment-requests", "list", flag, "--format=json"],
+          api_env(server),
+        )
+
+        assert_equal 0, code, flag
+        assert_empty error, flag
+        assert_equal expected, listed_ids(output), flag
+      end
+    end
+  end
+
+  def test_list_sorts_by_several_keys_with_the_leftmost_most_significant
+    with_server do |server|
+      server.fulfillment_request_records.clear
+      seed_fulfillment_request(server, 5, state: "approved")
+      seed_fulfillment_request(server, 2, state: "approved")
+      seed_fulfillment_request(server, 9, state: "archived")
+      seed_fulfillment_request(server, 1, state: "pending")
+      seed_fulfillment_request(server, 7, state: "approved")
+
+      {
+        "--sort=state,-id" => ["7", "5", "2", "9", "1"],
+        "--sort=-state,id" => ["1", "9", "2", "5", "7"],
+      }.each do |flag, expected|
+        code, output, error = run_cli(
+          ["fulfillment-requests", "list", flag, "--format=json"],
+          api_env(server),
+        )
+
+        assert_equal 0, code, flag
+        assert_empty error, flag
+        assert_equal expected, listed_ids(output), flag
+      end
+    end
+  end
+
+  def test_list_sorts_locally_by_api_field_aliases
+    with_server do |server|
+      server.fulfillment_request_records.clear
+      seed_fulfillment_request(server, 1, request: 30, reserved: 20, printed: 30, shipped: 10)
+      seed_fulfillment_request(server, 2, request: 10, reserved: 30, printed: 20, shipped: 30)
+      seed_fulfillment_request(server, 3, request: 20, reserved: 10, printed: 10, shipped: 20)
+
+      {
+        "request_id"          => ["2", "3", "1"],
+        "reserved_quantity"   => ["3", "1", "2"],
+        "fullfilled_quantity" => ["3", "2", "1"],
+        "total_shipped"       => ["1", "3", "2"],
+      }.each do |field, expected|
+        code, output, error = run_cli(
+          ["fulfillment-requests", "list", "--sort=#{field}", "--format=json"],
+          api_env(server),
+        )
+
+        assert_equal 0, code, field
+        assert_empty error, field
+        assert_equal expected, listed_ids(output), field
+      end
+    end
+  end
+
+  def test_list_with_sort_reads_every_page_before_applying_the_limit
+    with_server do |server|
+      server.fulfillment_request_records.clear
+      order = [50, 51, 52, 53, 54] + ((1..101).to_a - [50, 51, 52, 53, 54])
+      order.each { |id| seed_fulfillment_request(server, id) }
+
+      {
+        "--sort=id"  => ["1", "2", "3", "4", "5"],
+        "--sort=-id" => ["101", "100", "99", "98", "97"],
+      }.each do |flag, expected|
+        server.calls.clear
+        code, output, error = run_cli(
+          ["fulfillment-requests", "list", flag, "--limit=5", "--format=json"],
+          api_env(server),
+        )
+
+        assert_equal 0, code, flag
+        assert_empty error, flag
+        assert_equal expected, listed_ids(output), flag
+
+        pages = server.calls.map { |call| URI::Params.parse(call.query || "")["page"].to_i }
+        per_page = URI::Params.parse(server.calls.first.query || "")["per_page"].to_i
+        total_pages = (101 + per_page - 1) // per_page
+        assert_equal (1..total_pages).to_a, pages.first(total_pages), flag
+        assert pages.size >= total_pages, flag
+      end
+    end
   end
 
   def test_get_help_names_the_resource_the_action_and_the_argument

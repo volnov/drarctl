@@ -346,6 +346,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `fulfillment-requests list --sort` orders every field. The sort is forwarded
+  under the API column name (`request_id`, `reserved_quantity`,
+  `fullfilled_quantity`, `total_shipped`, ...) and applied locally after every
+  page is read, so `--sort=id` and `--sort=-id` no longer return the same order.
 - `--color` styles identifier and cross-resource reference fields (`request`,
   `fulfillment_request`, `printer`, `manufacturer`, `model`, `product`, `ttn`,
   `sku`, `slug`, `branch`, `branches`, `*_id`, `*_ids`) like `id` in lists and

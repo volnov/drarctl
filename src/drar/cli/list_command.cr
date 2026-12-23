@@ -126,6 +126,12 @@ module Drar
         field
       end
 
+      # The display field a sort key orders locally, when it is an API column
+      # name. Most lists use the same name.
+      def local_sort_field(field : String) : String
+        field
+      end
+
       # The page a list command reads, from `--page` or one. Lists that do not
       # declare `--page` always start at the first page.
       def page_number(options : Options) : Int32
@@ -152,8 +158,9 @@ module Drar
       # the first page (or the `--page` a list that declares it names). When the
       # limit is larger than one page's cap, subsequent pages are read
       # automatically until the requested count, the API's total count/pages,
-      # or a partial or empty page ends the list.
-      protected def fetch_pages(options : Options, & : (Int32, Int32) -> Page) : Array(JSON::Any)
+      # or a partial or empty page ends the list. With *all*, every page is read
+      # so a caller can order the whole result before applying the limit.
+      protected def fetch_pages(options : Options, all : Bool = false, & : (Int32, Int32) -> Page) : Array(JSON::Any)
         maximum = max_limit || MAX_PAGE_SIZE
         limit = page_size(options)
         per_page = Math.min(limit, maximum)
@@ -173,17 +180,33 @@ module Drar
           end
 
           records.concat(page.records)
-          break if records.size >= limit
-          break if page.records.empty?
-          break if page.records.size < per_page
-          break if page.total_pages > 0 && page_number >= page.total_pages
-          break if total_count > 0 && read_before + records.size >= total_count
+          break if done_reading?(page, page_number, records.size, per_page, limit, total_count, read_before, all)
           break if page_number == Int32::MAX
 
           page_number += 1
         end
 
-        records.first(limit)
+        all ? records : records.first(limit)
+      end
+
+      # Whether the pages read so far fill the request or the endpoint.
+      private def done_reading?(
+        page : Page,
+        page_number : Int32,
+        read : Int32,
+        per_page : Int32,
+        limit : Int32,
+        total_count : Int32,
+        read_before : Int64,
+        all : Bool,
+      ) : Bool
+        return true if !all && read >= limit
+        return true if page.records.empty?
+        return true if page.records.size < per_page
+        return true if page.total_pages > 0 && page_number >= page.total_pages
+        return true if total_count > 0 && read_before + read >= total_count
+
+        false
       end
 
       # The value of *name*, or `nil` when it was not passed.
@@ -244,7 +267,7 @@ module Drar
       # Adds the search and sort the flags name to *filters*.
       def add_search(filters : Hash(String, String), options : Options) : Nil
         add filters, "query", search_query(options)
-        add filters, "sort", sort_order(options)
+        add filters, "sort", marten_sort(options)
       end
 
       # The sort in the API's Marten format: `field` or `-field` for descending,
@@ -265,13 +288,22 @@ module Drar
       # separated, with the leftmost key the most significant. Ties keep their
       # original order in both directions.
       def narrow(records : Array(Record), options : Options) : Array(Record)
-        if query = search_query(options)
-          needle = query.downcase
-          records = records.select do |record|
-            record.each_value.any?(&.to_s.downcase.includes?(needle))
-          end
-        end
+        sort_records(filter_query(records, options), options)
+      end
 
+      # Keeps the *records* whose any cell contains `--query`, case-insensitively.
+      def filter_query(records : Array(Record), options : Options) : Array(Record)
+        query = search_query(options)
+        return records unless query
+
+        needle = query.downcase
+        records.select do |record|
+          record.each_value.any?(&.to_s.downcase.includes?(needle))
+        end
+      end
+
+      # Orders *records* by `--sort` when the list sorts locally.
+      def sort_records(records : Array(Record), options : Options) : Array(Record)
         sort = sort_order(options)
         return records unless sort
         return records unless sorts_locally?
@@ -279,7 +311,7 @@ module Drar
 
         sort.split(',').reverse_each do |key|
           descending = key.starts_with?('-')
-          field = descending ? key[1..] : key
+          field = local_sort_field(descending ? key[1..] : key)
           keyed = records.map_with_index { |record, index| {sort_key(record[field]?.to_s), index, record} }
           keyed.sort! do |left, right|
             order = (left[0] <=> right[0]) || 0
