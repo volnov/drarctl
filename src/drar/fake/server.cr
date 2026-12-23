@@ -292,6 +292,8 @@ module Drar
       private def post_route(context : HTTP::Server::Context, path : String, body : String?) : Nil
         if path == Client::USER_PRINTERS_PATH
           create_printer context, body
+        elsif path == Client::FULFILLMENT_REQUESTS_PATH
+          create_fulfillment_request context, body
         elsif path.starts_with?("#{Client::MY_USER_NOTIFICATIONS_PATH}/") && path.ends_with?("/respond")
           respond_user_notification context, path, body
         elsif discussion_base(path)
@@ -881,6 +883,125 @@ module Drar
         "printer_model_id"      => "printer_model_id",
         "quality_check_comment" => "quality_check_comment",
       }
+
+      # The validations the API runs before it creates a fulfillment request.
+      private def fulfillment_request_create_errors(
+        hash : Hash(String, JSON::Any),
+      ) : Hash(String, Array(Tuple(String, String)))
+        errors = Hash(String, Array(Tuple(String, String))).new
+        validate_fulfillment_request_id(errors, hash)
+        validate_fulfillment_request_quantity(errors, hash)
+        validate_fulfillment_request_optional_integers(errors, hash)
+        errors
+      end
+
+      private def validate_fulfillment_request_id(
+        errors : Hash(String, Array(Tuple(String, String))),
+        hash : Hash(String, JSON::Any),
+      ) : Nil
+        value = hash["request_id"]?
+        if value.nil? || value.raw.nil?
+          add_field_error(errors, "request_id", "presence", "is missing")
+        elsif fulfillment_request_integer(value).nil?
+          add_field_error(errors, "request_id", "invalid", "is not a number")
+        end
+      end
+
+      private def validate_fulfillment_request_quantity(
+        errors : Hash(String, Array(Tuple(String, String))),
+        hash : Hash(String, JSON::Any),
+      ) : Nil
+        value = hash["reserved_quantity"]?
+        if value.nil? || value.raw.nil?
+          add_field_error(errors, "reserved_quantity", "presence", "is missing")
+          add_field_error(errors, "reserved_quantity", "values", "does not have a valid value")
+          return
+        end
+
+        number = fulfillment_request_integer(value)
+        if number.nil?
+          add_field_error(errors, "reserved_quantity", "invalid", "is not a number")
+        elsif number < 1 || number > 100_000
+          add_field_error(errors, "reserved_quantity", "values", "does not have a valid value")
+        end
+      end
+
+      private def validate_fulfillment_request_optional_integers(
+        errors : Hash(String, Array(Tuple(String, String))),
+        hash : Hash(String, JSON::Any),
+      ) : Nil
+        {"time_to_print", "printer_id"}.each do |field|
+          value = hash[field]?
+          next if value.nil? || value.raw.nil?
+          if fulfillment_request_integer(value).nil?
+            add_field_error(errors, field, "invalid", "is not a number")
+          end
+        end
+      end
+
+      private def create_fulfillment_request(context : HTTP::Server::Context, body : String?) : Nil
+        data = begin
+          JSON.parse(body || "{}")
+        rescue JSON::ParseException
+          return error(context, HTTP::Status::UNPROCESSABLE_ENTITY, "invalid payload")
+        end
+        hash = data.as_h?
+        return error(context, HTTP::Status::UNPROCESSABLE_ENTITY, "invalid payload") unless hash
+
+        errors = fulfillment_request_create_errors(hash)
+        return invalid(context, errors) unless errors.empty?
+
+        request_id = hash["request_id"]?.try { |value| fulfillment_request_integer(value) }
+        return error(context, HTTP::Status::UNPROCESSABLE_ENTITY, "invalid payload") unless request_id
+        quantity = hash["reserved_quantity"]?.try { |value| fulfillment_request_integer(value) }
+        return error(context, HTTP::Status::UNPROCESSABLE_ENTITY, "invalid payload") unless quantity
+
+        request = request_records.find { |entry| entry["id"]?.try(&.as_i64?) == request_id }
+        return error(context, HTTP::Status::NOT_FOUND, "unknown record") unless request
+
+        record = build_fulfillment_request_record(request, hash, request_id, quantity)
+        fulfillment_request_records << record
+        context.response.status = HTTP::Status::CREATED
+        context.response.print(record.to_json)
+      end
+
+      private def build_fulfillment_request_record(
+        request : JSON::Any,
+        hash : Hash(String, JSON::Any),
+        request_id : Int64,
+        quantity : Int64,
+      ) : JSON::Any
+        new_id = (fulfillment_request_records.max_of? { |record| record["id"]?.try(&.as_i64?) || 0_i64 } || 0_i64) + 1
+        now = Time.utc.to_rfc3339
+
+        record = JSON.parse(%({"id":#{new_id}}))
+        target = record.as_h
+        target["state"] = JSON::Any.new("application")
+        target["request"] = request
+        target["archived"] = JSON::Any.new(false)
+        target["reserved"] = JSON::Any.new(quantity)
+        target["printed"] = JSON::Any.new(0_i64)
+        target["shipped"] = JSON::Any.new(0_i64)
+        target["request_id"] = JSON::Any.new(request_id)
+        target["reserved_quantity"] = JSON::Any.new(quantity)
+        target["fullfilled_quantity"] = JSON::Any.new(0_i64)
+        target["created_at"] = JSON::Any.new(now)
+        target["updated_at"] = JSON::Any.new(now)
+        add_fulfillment_request_optional_fields(target, hash)
+        record
+      end
+
+      private def add_fulfillment_request_optional_fields(
+        target : Hash(String, JSON::Any),
+        hash : Hash(String, JSON::Any),
+      ) : Nil
+        {"time_to_print", "printer_id"}.each do |field|
+          value = hash[field]?
+          next unless value
+          number = fulfillment_request_integer(value)
+          target[field] = JSON::Any.new(number) if number
+        end
+      end
 
       private def update_fulfillment_request(context : HTTP::Server::Context, path : String, body : String?) : Nil
         id = path.lchop("#{Client::FULFILLMENT_REQUESTS_PATH}/")

@@ -117,6 +117,8 @@ drarctl fulfillment-requests list [--limit=N]
     [--archived[=BOOL]] [--state=STATE] [--request-id=ID]
     [--product-code=CODE] [--request-type=TYPE] [--web]
 drarctl fulfillment-requests get <id>
+drarctl fulfillment-requests create --request=ID --reserved=N
+    [--time-to-print=N] [--printer=ID]
 drarctl fulfillment-requests update <id> [--reserved=N] [--printed=N]
     [--archived[=BOOL]] [--time-to-print=N] [--printer-model-id=ID]
     [--touch[=BOOL]] [--quality-check-comment=TEXT]
@@ -298,6 +300,11 @@ such as `highlighted`, `request_key`, `plastic_return`, `address_id`,
 `fulfillment-requests get` prints a concise summary of the fulfillment request,
 product, product variant (localized options, variant name, or SKU/slug),
 quantities and timestamps, without dumping the nested request JSON.
+`fulfillment-requests create` takes an existing request with `--request=ID` and
+a `--reserved=N` from 1 to 100000, plus optional `--time-to-print=N` and
+`--printer=ID`. It refuses missing or invalid values before the API call; an
+unknown request is an API error. It needs the `manage:requests` scope and
+prints the created request in the same curated format as `fulfillment-requests get`.
 `fulfillment-requests update <id>` changes one fulfillment request with any of
 `--reserved=N`, `--printed=N`, `--archived[=BOOL]`, `--time-to-print=N`,
 `--printer-model-id=ID`, `--touch[=BOOL]` and
@@ -313,8 +320,8 @@ printed in the same curated format as `fulfillment-requests get`. It needs the
 `--unread=false` reads the inbox; `get` and `read` work on one received
 notification. They need the `notifications` scope, which `auth login --scope`
 can add when the OAuth client allows it.
-Apart from signing in and out, the fulfillment-request update, the printer
-mutations (`printers create`, `update` and `delete`), the discussion mutations,
+Apart from signing in and out, the fulfillment-request create and update, the
+printer mutations (`printers create`, `update` and `delete`), the discussion mutations,
 the notification `read` update, and the session file a refresh writes back,
 the tool only reads.
 

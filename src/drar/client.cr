@@ -589,6 +589,18 @@ module Drar
       JSON.parse(auth_request("GET", "#{FULFILLMENT_REQUESTS_PATH}/#{URI.encode_path_segment(id.to_s)}").body)
     end
 
+    # `POST /api/fulfillment_requests`: creates a fulfillment request from a
+    # request with its reserved quantity and optional print settings.
+    def create_fulfillment_request(fields : Hash(String, _) = {} of String => String?) : JSON::Any
+      create_record(FULFILLMENT_REQUESTS_PATH, fields)
+    end
+
+    def create_fulfillment_request(**fields) : JSON::Any
+      hash = {} of String => String | Int32 | Int64 | Bool | Float64?
+      fields.each { |name, value| hash[name.to_s] = value }
+      create_fulfillment_request(hash)
+    end
+
     # `PUT /api/fulfillment_requests/:id`: updates a fulfillment request,
     # sending only the given fields.
     def update_fulfillment_request(id : String | Int32, fields : Hash(String, _) = {} of String => String?) : JSON::Any

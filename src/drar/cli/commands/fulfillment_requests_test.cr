@@ -585,6 +585,19 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
     end
   end
 
+  # Asserts *args* fail as a create usage error with *message*, before signing
+  # in or calling the API.
+  private def assert_create_usage(args : Array(String), message : String) : Nil
+    with_server do |server|
+      code, output, error = run_cli(args, signed_out_env(server))
+
+      assert_equal 2, code
+      assert_empty output
+      assert_equal "drarctl: #{message}\n", error
+      assert_empty server.calls
+    end
+  end
+
   def test_update_sends_each_flag_with_its_api_name_and_json_type
     cases = [
       {["--reserved=6"], "reserved", "6"},
@@ -1118,5 +1131,416 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
       call = server.calls.find { |candidate| candidate.path == "/api/oauth/device/code" }.not_nil!
       assert_includes call.form["scope"], "manage:requests"
     end
+  end
+
+  def test_create_sends_a_post_with_typed_fields
+    with_server do |server|
+      code, _output, error = run_cli(
+        [
+          "fulfillment-requests", "create",
+          "--request=1",
+          "--reserved=5",
+          "--time-to-print=90",
+          "--printer=7",
+        ],
+        api_env(server),
+      )
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal 1, server.calls.size
+      call = server.calls.last
+      assert_equal "POST", call.method
+      assert_equal "/api/fulfillment_requests", call.path
+      assert_equal "Bearer #{server.access_token}", call.headers["Authorization"]?
+      body = JSON.parse(call.body.not_nil!)
+      assert_equal %w[printer_id request_id reserved_quantity time_to_print], body.as_h.keys.sort!
+      assert_equal 1, body["request_id"].as_i
+      assert_equal 5, body["reserved_quantity"].as_i
+      assert_equal 90, body["time_to_print"].as_i
+      assert_equal 7, body["printer_id"].as_i
+    end
+  end
+
+  def test_create_sends_only_the_required_fields
+    with_server do |server|
+      code, _output, error = run_cli(
+        ["fulfillment-requests", "create", "--request=1", "--reserved=5"],
+        api_env(server),
+      )
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal 1, server.calls.size
+      body = JSON.parse(server.calls.last.body.not_nil!)
+      assert_equal %w[request_id reserved_quantity], body.as_h.keys.sort!
+      assert_equal 1, body["request_id"].as_i
+      assert_equal 5, body["reserved_quantity"].as_i
+    end
+  end
+
+  def test_create_takes_no_arguments
+    code, output, error = run_cli(["fulfillment-requests", "create", "10"], no_env)
+
+    assert_equal 2, code
+    assert_empty output
+    assert_match "fulfillment-requests create takes no arguments", error
+  end
+
+  def test_create_rejects_reserved_quantity_as_an_unknown_flag_before_the_api_call
+    with_server do |server|
+      code, output, error = run_cli(
+        ["fulfillment-requests", "create", "--request=1", "--reserved-quantity=5"],
+        signed_out_env(server),
+      )
+
+      assert_equal 2, code
+      assert_empty output
+      assert_equal "drarctl: unknown flag --reserved-quantity=5\n", error
+      assert_empty server.calls
+    end
+  end
+
+  def test_create_rejects_request_id_as_an_unknown_flag_before_the_api_call
+    with_server do |server|
+      code, output, error = run_cli(
+        ["fulfillment-requests", "create", "--request-id=1", "--reserved=5"],
+        signed_out_env(server),
+      )
+
+      assert_equal 2, code
+      assert_empty output
+      assert_equal "drarctl: unknown flag --request-id=1\n", error
+      assert_empty server.calls
+    end
+  end
+
+  def test_create_rejects_printer_id_as_an_unknown_flag_before_the_api_call
+    with_server do |server|
+      code, output, error = run_cli(
+        ["fulfillment-requests", "create", "--request=1", "--reserved=5", "--printer-id=7"],
+        signed_out_env(server),
+      )
+
+      assert_equal 2, code
+      assert_empty output
+      assert_equal "drarctl: unknown flag --printer-id=7\n", error
+      assert_empty server.calls
+    end
+  end
+
+  def test_create_needs_request_and_reserved_before_the_api_call
+    assert_create_usage(
+      ["fulfillment-requests", "create"],
+      "fulfillment-requests create needs --request, --reserved",
+    )
+    assert_create_usage(
+      ["fulfillment-requests", "create", "--reserved=5"],
+      "fulfillment-requests create needs --request",
+    )
+    assert_create_usage(
+      ["fulfillment-requests", "create", "--request=1"],
+      "fulfillment-requests create needs --reserved",
+    )
+  end
+
+  def test_create_rejects_empty_values_before_the_api_call
+    assert_create_usage(
+      ["fulfillment-requests", "create", "--request=", "--reserved=5"],
+      "--request needs a value",
+    )
+    assert_create_usage(
+      ["fulfillment-requests", "create", "--request=1", "--reserved="],
+      "--reserved needs a value",
+    )
+    assert_create_usage(
+      ["fulfillment-requests", "create", "--request=1", "--reserved=5", "--time-to-print="],
+      "--time-to-print needs a value",
+    )
+    assert_create_usage(
+      ["fulfillment-requests", "create", "--request=1", "--reserved=5", "--printer="],
+      "--printer needs a value",
+    )
+  end
+
+  def test_create_rejects_invalid_request_ids_before_the_api_call
+    ["0", "-1", "abc", "1.5"].each do |value|
+      assert_create_usage(
+        ["fulfillment-requests", "create", "--request=#{value}", "--reserved=5"],
+        "--request needs a positive number",
+      )
+    end
+  end
+
+  def test_create_rejects_invalid_reserved_quantities_before_the_api_call
+    ["0", "-1", "abc", "1.5"].each do |value|
+      assert_create_usage(
+        ["fulfillment-requests", "create", "--request=1", "--reserved=#{value}"],
+        "--reserved needs a positive number",
+      )
+    end
+    ["100001", "200000"].each do |value|
+      assert_create_usage(
+        ["fulfillment-requests", "create", "--request=1", "--reserved=#{value}"],
+        "--reserved must be at most 100000",
+      )
+    end
+  end
+
+  def test_create_rejects_invalid_time_to_print_before_the_api_call
+    ["-1", "abc", "1.5", "2147483648"].each do |value|
+      assert_create_usage(
+        ["fulfillment-requests", "create", "--request=1", "--reserved=5", "--time-to-print=#{value}"],
+        "--time-to-print needs a non-negative number",
+      )
+    end
+  end
+
+  def test_create_rejects_invalid_printer_ids_before_the_api_call
+    ["0", "-1", "abc", "1.5", "9223372036854775808"].each do |value|
+      assert_create_usage(
+        ["fulfillment-requests", "create", "--request=1", "--reserved=5", "--printer=#{value}"],
+        "--printer needs a positive number",
+      )
+    end
+  end
+
+  def test_create_accepts_the_reserved_and_numeric_bounds
+    [
+      {["--reserved=1", "--time-to-print=0", "--printer=1"], 1_i64, 0_i64, 1_i64},
+      {["--reserved=100000", "--time-to-print=2147483647", "--printer=9223372036854775807"], 100000_i64, 2147483647_i64, 9223372036854775807_i64},
+    ].each do |flags, reserved, time_to_print, printer_id|
+      with_server do |server|
+        code, _output, error = run_cli(
+          ["fulfillment-requests", "create", "--request=1"] + flags,
+          api_env(server),
+        )
+
+        assert_equal 0, code, flags.join(" ")
+        assert_empty error, flags.join(" ")
+        assert_equal 1, server.calls.size, flags.join(" ")
+        body = JSON.parse(server.calls.last.body.not_nil!)
+        assert_equal reserved, body["reserved_quantity"].as_i64, flags.join(" ")
+        assert_equal time_to_print, body["time_to_print"].as_i64, flags.join(" ")
+        assert_equal printer_id, body["printer_id"].as_i64, flags.join(" ")
+      end
+    end
+  end
+
+  def test_create_writes_the_curated_record_in_text
+    with_server do |server|
+      code, output, error = run_cli(
+        ["fulfillment-requests", "create", "--request=1", "--reserved=5"],
+        api_env(server),
+      )
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal ["POST"], server.calls.map(&.method)
+      assert_equal "/api/fulfillment_requests", server.calls.last.path
+
+      stored = server.fulfillment_request_records.last
+      created_at = stored["created_at"].as_s
+      updated_at = stored["updated_at"].as_s
+      Time.parse_rfc3339(created_at)
+      Time.parse_rfc3339(updated_at)
+
+      expected = <<-TEXT
+        id          11
+        state       application
+        request     1
+        product     Tourniquet
+        reserved    5
+        printed     0
+        shipped     0
+        created_at  #{created_at}
+        updated_at  #{updated_at}
+        TEXT
+      assert_equal "#{expected}\n", output
+    end
+  end
+
+  def test_create_in_json_is_one_curated_object
+    with_server do |server|
+      code, output, error = run_cli(
+        ["fulfillment-requests", "create", "--request=1", "--reserved=5", "--format=json"],
+        api_env(server),
+      )
+      parsed = JSON.parse(output)
+      stored = server.fulfillment_request_records.last
+      created_at = stored["created_at"].as_s
+      updated_at = stored["updated_at"].as_s
+      Time.parse_rfc3339(created_at)
+      Time.parse_rfc3339(updated_at)
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal %w[id state request product reserved printed shipped created_at updated_at], parsed.as_h.keys
+      assert_equal "11", parsed["id"].as_s
+      assert_equal "application", parsed["state"].as_s
+      assert_equal "1", parsed["request"].as_s
+      assert_equal "Tourniquet", parsed["product"].as_s
+      assert_equal "5", parsed["reserved"].as_s
+      assert_equal "0", parsed["printed"].as_s
+      assert_equal "0", parsed["shipped"].as_s
+      assert_equal created_at, parsed["created_at"].as_s
+      assert_equal updated_at, parsed["updated_at"].as_s
+    end
+  end
+
+  def test_create_in_markdown_is_a_table_of_curated_fields
+    with_server do |server|
+      code, output, error = run_cli(
+        ["fulfillment-requests", "create", "--request=1", "--reserved=5", "--format=markdown"],
+        api_env(server),
+      )
+      lines = output.chomp.split("\n")
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal 3, lines.size
+      assert_includes lines[0], "| id "
+      assert_includes lines[0], "| state "
+      assert_includes lines[0], "| request "
+      assert_includes lines[0], "| product "
+      assert_includes lines[0], "| reserved "
+      assert_includes lines[0], "| printed "
+      assert_includes lines[0], "| shipped "
+      assert_includes lines[0], "| created_at "
+      assert_includes lines[0], "| updated_at "
+      assert_includes lines[2], "| 11  | application | 1       | Tourniquet |        5 |       0 |       0 |"
+      refute_includes lines[0], "variant"
+
+      get_code, get_output, get_error = run_cli(
+        ["fulfillment-requests", "get", "11", "--format=markdown"],
+        api_env(server),
+      )
+      assert_equal 0, get_code
+      assert_empty get_error
+      assert_equal get_output, output
+    end
+  end
+
+  def test_create_maps_api_fields_to_the_create_flags
+    body = <<-JSON
+      {"success":false,"error":{"fields":{"request_id":[{"code":"presence","message":"is missing"}],"reserved_quantity":[{"code":"values","message":"does not have a valid value"}],"time_to_print":[{"code":"invalid","message":"is not a number"}],"printer_id":[{"code":"invalid","message":"is not a number"}]}}}
+      JSON
+    args = [
+      "fulfillment-requests", "create",
+      "--request=1",
+      "--reserved=5",
+      "--time-to-print=90",
+      "--printer=7",
+    ]
+    with_json_stub(body, HTTP::Status::UNPROCESSABLE_ENTITY) do |url|
+      env = {"DRAR_API_URL" => url, "DRAR_ACCESS_TOKEN" => "some-token"}
+      code, output, error = run_cli(args, env)
+
+      assert_equal 1, code
+      assert_empty output
+      assert_equal(
+        "drarctl: fulfillment-requests create: the server rejected these values\n" \
+        "* --request=1 (request_id): is missing\n" \
+        "* --reserved=5 (reserved_quantity): does not have a valid value\n" \
+        "* --time-to-print=90: is not a number\n" \
+        "* --printer=7 (printer_id): is not a number\n",
+        error,
+      )
+    end
+  end
+
+  def test_create_without_credentials_exits_four
+    with_server do |server|
+      code, output, error = run_cli(
+        ["fulfillment-requests", "create", "--request=1", "--reserved=5"],
+        signed_out_env(server),
+      )
+
+      assert_equal 4, code
+      assert_empty output
+      assert_match "not signed in", error
+    end
+  end
+
+  def test_create_with_a_refused_token_exits_four
+    with_server do |server|
+      code, output, error = run_cli(
+        ["fulfillment-requests", "create", "--request=1", "--reserved=5"],
+        api_env(server, "not-the-token"),
+      )
+
+      assert_equal 4, code
+      assert_empty output
+      assert_match "refused the credentials", error
+      assert_includes error, server.api_url
+    end
+  end
+
+  def test_create_of_an_unknown_request_is_a_failure
+    with_server do |server|
+      code, output, error = run_cli(
+        ["fulfillment-requests", "create", "--request=999", "--reserved=5"],
+        api_env(server),
+      )
+
+      assert_equal 1, code
+      assert_empty output
+      assert_match "unknown record", error
+      assert_equal 1, server.calls.size
+      assert_equal "POST", server.calls.last.method
+      assert_equal "/api/fulfillment_requests", server.calls.last.path
+      assert_equal 1, server.fulfillment_request_records.size
+    end
+  end
+
+  def test_create_help_names_the_summary_and_all_flags
+    code, output, error = run_cli(["fulfillment-requests", "create", "--help"], no_env)
+
+    assert_equal 0, code
+    assert_empty error
+    assert_includes output, "Usage: drarctl fulfillment-requests create [flags]"
+    assert_match /create a fulfillment request/i, output
+    [
+      "--request",
+      "--reserved",
+      "--time-to-print",
+      "--printer",
+    ].each do |flag|
+      assert_includes output, flag
+    end
+    assert_includes output, "Printer id used for the test object (positive integer)"
+    assert_includes output, "--printer=7"
+    refute_includes output, "--printer-id"
+    refute_includes output, "--request-id"
+    refute_includes output, "--reserved-quantity"
+  end
+
+  def test_the_resource_help_lists_create
+    code, output, error = run_cli(["fulfillment-requests", "--help"], no_env)
+
+    assert_equal 0, code
+    assert_empty error
+    assert_includes output, "create:"
+    assert_match /create a fulfillment request/i, output
+  end
+
+  def test_the_program_help_and_resource_summary_mention_create_and_update
+    code, output, error = run_cli(["--help"], no_env)
+
+    assert_equal 0, code
+    assert_empty error
+    summary_line = output.lines.find(&.includes?("fulfillment-requests:"))
+    assert summary_line, "the program help does not list fulfillment-requests"
+    assert_match /create/i, summary_line.not_nil!
+    assert_match /update/i, summary_line.not_nil!
+
+    code, output, error = run_cli(["fulfillment-requests", "--help"], no_env)
+
+    assert_equal 0, code
+    assert_empty error
+    first_line = output.lines.find { |line| !line.strip.empty? }
+    assert first_line, "the resource help has no summary line"
+    assert_match /create/i, first_line.not_nil!
+    assert_match /update/i, first_line.not_nil!
   end
 end

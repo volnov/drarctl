@@ -604,6 +604,26 @@ class ClientTest < Minitest::Test
     end
   end
 
+  private def assert_create_field_error(
+    fields : Hash(String, _),
+    field : String,
+    code : String,
+    message : String,
+  ) : Nil
+    Drar::Fake::Server.run do |server|
+      error = assert_raises(Drar::ClientError) do
+        server.client.create_fulfillment_request(fields)
+      end
+
+      assert_instance_of Drar::ClientError, error
+      assert_equal 422, error.response.try(&.status_code)
+      body = JSON.parse(error.response.not_nil!.body)
+      entry = body["error"]["fields"][field].as_a.first
+      assert_equal code, entry["code"].as_s, "#{field} code"
+      assert_equal message, entry["message"].as_s, "#{field} message"
+    end
+  end
+
   def test_update_fulfillment_request_puts_the_given_fields_with_json_types
     Drar::Fake::Server.run do |server|
       updated = server.client.update_fulfillment_request(10, {
@@ -755,6 +775,176 @@ class ClientTest < Minitest::Test
       updated = server.client.update_fulfillment_request(10, quality_check_comment: comment)
 
       assert_equal comment, updated["quality_check_comment"].as_s
+    end
+  end
+
+  def test_create_fulfillment_request_posts_the_given_fields_with_json_types
+    Drar::Fake::Server.run do |server|
+      created = server.client.create_fulfillment_request({
+        "request_id"        => 1,
+        "reserved_quantity" => 5,
+        "time_to_print"     => 90,
+        "printer_id"        => 7,
+      })
+
+      call = server.calls.last
+      assert_equal "POST", call.method
+      assert_equal "/api/fulfillment_requests", call.path
+      assert_equal "Bearer #{server.access_token}", call.headers["Authorization"]?
+      body = JSON.parse(call.body.not_nil!)
+      assert_equal %w[printer_id request_id reserved_quantity time_to_print], body.as_h.keys.sort!
+      assert_equal 1, body["request_id"].as_i
+      assert_equal 5, body["reserved_quantity"].as_i
+      assert_equal 90, body["time_to_print"].as_i
+      assert_equal 7, body["printer_id"].as_i
+
+      assert_equal 11, created["id"].as_i
+      assert_equal 5, created["reserved"].as_i
+    end
+  end
+
+  def test_create_fulfillment_request_creates_a_fulfillment_request_record
+    Drar::Fake::Server.run do |server|
+      created = server.client.create_fulfillment_request({"request_id" => 1, "reserved_quantity" => 5})
+
+      stored = server.fulfillment_request_records.last
+      assert_equal 2, server.fulfillment_request_records.size
+      [created, stored].each do |record|
+        assert_equal 11, record["id"].as_i
+        assert_equal "application", record["state"].as_s
+        assert_equal 1, record["request"]["id"].as_i
+        assert_equal "Tourniquet", record["request"]["product"]["name_uk"].as_s
+        assert_equal 5, record["reserved"].as_i
+        assert_equal 0, record["printed"].as_i
+        assert_equal 0, record["shipped"].as_i
+        assert_equal false, record["archived"].as_bool
+        assert_equal 1, record["request_id"].as_i
+        assert_equal 5, record["reserved_quantity"].as_i
+        assert_equal 0, record["fullfilled_quantity"].as_i
+        Time.parse_rfc3339(record["created_at"].as_s)
+        Time.parse_rfc3339(record["updated_at"].as_s)
+      end
+    end
+  end
+
+  def test_fake_server_answers_201_created_for_a_new_fulfillment_request
+    Drar::Fake::Server.run do |server|
+      response = server.client.auth_request(
+        "POST",
+        "/api/fulfillment_requests",
+        json: %({"request_id":1,"reserved_quantity":5}),
+      )
+
+      assert_equal 201, response.status_code
+      created = JSON.parse(response.body)
+      assert_equal 11, created["id"].as_i
+      assert_equal "application", created["state"].as_s
+    end
+  end
+
+  def test_create_fulfillment_request_accepts_keyword_fields
+    Drar::Fake::Server.run do |server|
+      created = server.client.create_fulfillment_request(
+        request_id: 1,
+        reserved_quantity: 7,
+        time_to_print: 45,
+        printer_id: 7,
+      )
+
+      call = server.calls.last
+      assert_equal "POST", call.method
+      assert_equal "/api/fulfillment_requests", call.path
+      body = JSON.parse(call.body.not_nil!)
+      assert_equal %w[printer_id request_id reserved_quantity time_to_print], body.as_h.keys.sort!
+      assert_equal 1, body["request_id"].as_i
+      assert_equal 7, body["reserved_quantity"].as_i
+      assert_equal 45, body["time_to_print"].as_i
+      assert_equal 7, body["printer_id"].as_i
+
+      assert_equal 7, created["reserved"].as_i
+      assert_equal 45, created["time_to_print"].as_i
+      assert_equal 7, created["printer_id"].as_i
+      stored = server.fulfillment_request_records.last
+      assert_equal 45, stored["time_to_print"].as_i
+      assert_equal 7, stored["printer_id"].as_i
+    end
+  end
+
+  def test_create_fulfillment_request_accepts_the_reserved_quantity_bounds
+    [1, 100000].each do |quantity|
+      Drar::Fake::Server.run do |server|
+        created = server.client.create_fulfillment_request({"request_id" => 1, "reserved_quantity" => quantity})
+
+        assert_equal 11, created["id"].as_i
+        assert_equal quantity, created["reserved"].as_i
+        assert_equal quantity, server.fulfillment_request_records.last["reserved_quantity"].as_i
+      end
+    end
+  end
+
+  def test_create_fulfillment_request_rejects_missing_fields
+    assert_create_field_error(
+      {"reserved_quantity" => 5},
+      "request_id",
+      "presence",
+      "is missing",
+    )
+
+    Drar::Fake::Server.run do |server|
+      error = assert_raises(Drar::ClientError) do
+        server.client.create_fulfillment_request({"request_id" => 1})
+      end
+
+      assert_equal 422, error.response.try(&.status_code)
+      body = JSON.parse(error.response.not_nil!.body)
+      entries = body["error"]["fields"]["reserved_quantity"].as_a.map do |entry|
+        {entry["code"].as_s, entry["message"].as_s}
+      end
+      assert_equal 2, entries.size
+      assert_includes entries, {"presence", "is missing"}
+      assert_includes entries, {"values", "does not have a valid value"}
+    end
+  end
+
+  def test_create_fulfillment_request_rejects_reserved_quantity_out_of_range
+    [-1, 0, 100001].each do |quantity|
+      assert_create_field_error(
+        {"request_id" => 1, "reserved_quantity" => quantity},
+        "reserved_quantity",
+        "values",
+        "does not have a valid value",
+      )
+    end
+  end
+
+  def test_create_fulfillment_request_rejects_non_integer_numeric_fields
+    {
+      "request_id"        => ["abc", 1.5],
+      "reserved_quantity" => ["abc", 1.5],
+      "time_to_print"     => ["abc", 1.5],
+      "printer_id"        => ["abc", 1.5],
+    }.each do |field, values|
+      values.each do |value|
+        fields = {} of String => String | Int32 | Float64
+        fields["request_id"] = 1
+        fields["reserved_quantity"] = 5
+        fields[field] = value
+        assert_create_field_error(fields, field, "invalid", "is not a number")
+      end
+    end
+  end
+
+  def test_create_fulfillment_request_of_an_unknown_request_raises_client_error
+    Drar::Fake::Server.run do |server|
+      error = assert_raises(Drar::ClientError) do
+        server.client.create_fulfillment_request({"request_id" => 999, "reserved_quantity" => 5})
+      end
+
+      assert_instance_of Drar::ClientError, error
+      assert_equal 404, error.response.try(&.status_code)
+      assert_match "unknown record", error.message.to_s
+      assert_equal "/api/fulfillment_requests", server.calls.last.path
+      assert_equal 1, server.fulfillment_request_records.size
     end
   end
 end

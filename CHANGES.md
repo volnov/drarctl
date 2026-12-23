@@ -18,6 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the session.
 - `requests list|get`, `fulfillment-requests list|get` and
   `fulfillment-reports list|get` read the account's records one page at a time.
+- `fulfillment-requests create` creates a fulfillment request from an existing
+  request with a reserved quantity and optional print time and printer id
+  (scope `manage:requests`), validates values and prints the created curated
+  record.
 - `fulfillment-requests update <id>` edits reserved and printed quantities,
   archive state, print time, printer model, touch and quality check comment
   (scope `manage:requests`) and prints the updated curated record. It needs at
@@ -55,8 +59,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   refresh token, expiry and expiry state without making a request. It works in
   one-shot mode and in the shell (`drarctl> info`).
 - `Drar::Fake::Server`, an in-process stand-in for the API used by the tests.
-  It answers `PUT /api/fulfillment_requests/:id` and validates the update
-  fields like the API.
+  It answers `POST /api/fulfillment_requests` and
+  `PUT /api/fulfillment_requests/:id`, validating fields like the API.
 - Public test entrypoints `require "drarctl/fake"` and
   `require "drarctl/cli/test_helper"`, plus `examples/fake_server.cr` and a
   README testing guide.

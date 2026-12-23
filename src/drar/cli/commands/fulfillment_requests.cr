@@ -3,4 +3,5 @@
 require "./fulfillment_requests/resource"
 require "./fulfillment_requests/list"
 require "./fulfillment_requests/get"
+require "./fulfillment_requests/create"
 require "./fulfillment_requests/update"
