@@ -88,6 +88,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `drarctl auth status` reports the host, account, session file, masked token,
   scopes and expiry, verifies the token with `GET /api/oauth/me`, and exits
   non-zero when signed out, rejected, unreadable or unreachable.
+- `drarctl auth token` prints the current access token unmasked for scripting,
+  refreshing an expired one when the session can, and exits non-zero when the
+  session is missing, expired or refused.
 - `Drar::Fake::Server`, an in-process stand-in for the API used by the tests.
   It answers `POST /api/fulfillment_requests`, `PUT /api/fulfillment_requests/:id`,
   `POST /api/fulfillment_reports`, `PUT /api/fulfillment_reports/:id` and

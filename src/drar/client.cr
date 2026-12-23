@@ -1352,16 +1352,50 @@ module Drar
       body : String?,
       response : HTTP::Client::Response,
     ) : Nil
+      # The credential values this exchange carries, masked wherever they
+      # appear: a field name is not the only place a token can show up.
+      secrets = trace_secrets(headers, body)
       Log.trace do
         "Request method=#{method.upcase} url=#{request_url(path)} " \
-        "headers=#{trace_headers(headers)} " \
-        "body=#{one_line(redacted_body(body, headers["Content-Type"]?))}"
+        "headers=#{masked(trace_headers(headers), secrets)} " \
+        "body=#{one_line(masked(redacted_body(body, headers["Content-Type"]?), secrets))}"
       end
       Log.trace do
         "Response status=#{response.status_code} #{response.status_message} " \
-        "headers=#{trace_headers(response.headers)} " \
-        "body=#{one_line(redacted_json(response.body))}"
+        "headers=#{masked(trace_headers(response.headers), secrets)} " \
+        "body=#{one_line(masked(redacted_json(response.body), secrets))}"
       end
+    end
+
+    # The credential values a trace must never show, whatever field or text
+    # they appear in: the authorization credential and every sensitive form
+    # value.
+    private def trace_secrets(headers : HTTP::Headers, body : String?) : Array(String)
+      secrets = [] of String
+
+      if authorization = headers["Authorization"]?
+        _scheme, _space, credential = authorization.partition(' ')
+        secrets << credential unless credential.empty?
+      end
+
+      if body && headers["Content-Type"]?.try(&.starts_with?("application/x-www-form-urlencoded"))
+        begin
+          URI::Params.parse(body).each do |name, value|
+            secrets << value if sensitive?(name) && !value.empty?
+          end
+        rescue ArgumentError
+          # A body that is not a form carries no field to mask by name.
+        end
+      end
+
+      # Longest first, so a token that contains another is masked whole.
+      secrets.uniq!.sort! { |left, right| right.size <=> left.size }
+    end
+
+    # *text* with every secret replaced by `[REDACTED]`.
+    private def masked(text : String, secrets : Array(String)) : String
+      secrets.each { |secret| text = text.gsub(secret, "[REDACTED]") }
+      text
     end
 
     # The headers as one line, with every credential value replaced by

@@ -118,6 +118,7 @@ can already read your account's files.
 drarctl auth login [--client-id=<uuid>] [--scope="user read:requests read:printers manage:printers manage:requests"]
 drarctl auth me
 drarctl auth status
+drarctl auth token
 drarctl auth logout
 
 drarctl info
@@ -333,6 +334,11 @@ masked token, token scopes and expiry, and verifies the stored token with
 is stored. It exits `4` when signed out, expired or when the API rejects the
 token, and `1` when the session file is unreadable or the API cannot be reached
 or answers unusably. `--format=json` prints the same fields as one object.
+
+`auth token` prints only the current access token, unmasked, for scripts. It
+refreshes an expired one when the session can, and exits `4` when the session
+is missing, expired or refused, or `1` when the session file cannot be read or
+unlocked. `--format` is ignored: stdout is always the bare token.
 
 `info` prints the current session without making a request: the API URL,
 client id, access token, refresh token, expiry and whether the access token is
