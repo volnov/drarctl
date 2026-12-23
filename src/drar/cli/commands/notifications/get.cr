@@ -1,9 +1,12 @@
 require "../../command"
+require "./records"
 
 module Drar
   module CLI
-    # Shows every field of one received notification.
+    # Shows the useful fields of one received notification.
     class NotificationsGet < Command
+      include NotificationRecords
+
       getter resource : String = "notifications"
       getter action : String = "get"
       getter summary : String = "Get one received notification"
@@ -19,8 +22,7 @@ module Drar
       def run(options : Options, output : IO) : Int32
         id = id_argument(options)
         json = options.client.user_notification(id)
-        record = Fields.record(Fields.unwrap(json))
-        options.formatter.single output, record
+        options.formatter.single output, user_notification_record(Fields.unwrap(json))
 
         EXIT_SUCCESS
       end

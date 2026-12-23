@@ -9,6 +9,11 @@ module Drar
       getter action : String = "logout"
       getter summary : String = "Sign out and forget the tokens"
 
+      # The answer is plain text, not a formatted record.
+      def formats_output? : Bool
+        false
+      end
+
       def run(options : Options, output : IO) : Int32
         removed = options.client.logout!
         output.puts "Signed out."

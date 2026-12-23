@@ -644,6 +644,24 @@ class CLITest < Minitest::Test
     assert_match "text, json, markdown", error
   end
 
+  def test_a_bad_format_is_a_usage_error_before_the_api_is_called
+    [
+      ["requests", "get", "1", "--format=yaml"],
+      ["fulfillment-requests", "create", "--request-id=1", "--reserved=5", "--format=yaml"],
+      ["printers", "update", "7", "--status=working", "--format=yaml"],
+    ].each do |args|
+      with_server do |server|
+        code, output, error = run_cli(args, api_env(server))
+
+        assert_equal 2, code, args.join(" ")
+        assert_empty output, args.join(" ")
+        assert_match /unknown format/, error, args.join(" ")
+        assert_match /text, json, markdown/, error, args.join(" ")
+        assert_empty server.calls, args.join(" ")
+      end
+    end
+  end
+
   def test_a_record_the_api_does_not_have_is_a_failure
     with_server do |server|
       code, output, error = run_cli(["requests", "get", "999"], api_env(server))

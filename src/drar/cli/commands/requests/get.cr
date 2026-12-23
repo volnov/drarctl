@@ -45,9 +45,7 @@ module Drar
 
         text_output = options.formatter.is_a?(TextFormatter)
 
-        product_name = Fields.value(data, "product", "name") ||
-                       Fields.value(data, "product", "name_uk") ||
-                       Fields.value(data, "product", "name_en")
+        product_name = Fields.node(data, "product").try { |product| Fields.product_name(product) }
         record["product"] = product_name if product_name
 
         record.delete("highlighted")

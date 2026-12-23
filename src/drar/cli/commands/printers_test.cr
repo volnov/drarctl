@@ -913,7 +913,7 @@ class CLICommandsPrintersTest < Minitest::Test
   def test_create_validates_other_flags_before_resolving_a_model
     [
       {["--model=10", "--x-size=abc"], "--x-size needs a positive number"},
-      {["--model=10", "--type=bogus"], "--type must be one of FDM, SLA"},
+      {["--model=10", "--type=bogus"], "--type must be one of FDM, SLA, or the type id 0 or 1"},
       {["--model=10", "--manufacturer=0"], "--manufacturer needs a positive number"},
     ].each do |flags, message|
       assert_create_usage(["printers", "create"] + flags, message)
@@ -926,7 +926,7 @@ class CLICommandsPrintersTest < Minitest::Test
       {"--x-size=0", "--x-size needs a positive number"},
       {"--y-size=-1", "--y-size needs a positive number"},
       {"--z-size=abc", "--z-size needs a positive number"},
-      {"--type=resin", "--type must be one of FDM, SLA"},
+      {"--type=resin", "--type must be one of FDM, SLA, or the type id 0 or 1"},
       {"--manufacturer=0", "--manufacturer needs a positive number"},
       {"--filament-size=-1", "--filament-size needs a positive number"},
       {"--image-url=", "--image-url needs a value"},
@@ -1282,7 +1282,7 @@ class CLICommandsPrintersTest < Minitest::Test
 
   def test_create_validates_type_and_manufacturer_before_reading_the_catalog
     [
-      {"--type=bogus", "--type must be one of FDM, SLA"},
+      {"--type=bogus", "--type must be one of FDM, SLA, or the type id 0 or 1"},
       {"--manufacturer=0", "--manufacturer needs a positive number"},
     ].each do |flag, message|
       with_server do |server|
@@ -2108,8 +2108,24 @@ class CLICommandsPrintersTest < Minitest::Test
     end
   end
 
+  def test_delete_accepts_an_id_larger_than_int32
+    with_server do |server|
+      add_printer(server, 2147483648, "Big Id Printer")
+
+      code, output, error = run_cli(["printers", "delete", "2147483648"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_includes output, "2147483648"
+      call = server.calls.last
+      assert_equal "DELETE", call.method
+      assert_equal "/api/user_printers/2147483648", call.path
+      refute server.printer_records.any? { |entry| entry["id"]?.try(&.as_i64?) == 2147483648_i64 }
+    end
+  end
+
   def test_delete_refuses_an_id_that_is_not_a_positive_number_before_the_api_call
-    ["0", "-1", "abc", "1.5", "2147483648"].each do |id|
+    ["0", "-1", "abc", "1.5"].each do |id|
       with_server do |server|
         code, output, error = run_cli(["printers", "delete", "--", id], api_env(server))
 
@@ -2122,7 +2138,7 @@ class CLICommandsPrintersTest < Minitest::Test
   end
 
   def test_update_refuses_an_id_that_is_not_a_positive_number_before_the_api_call
-    ["0", "-1", "abc", "1.5", "2147483648"].each do |id|
+    ["0", "-1", "abc", "1.5"].each do |id|
       with_server do |server|
         code, output, error = run_cli(["printers", "update", "--status=working", "--", id], api_env(server))
 
@@ -2481,6 +2497,26 @@ class CLICommandsPrintersTest < Minitest::Test
       first = JSON.parse(output).as_a.first
       assert_nil first["manufacturer"]
       assert_nil first["filament_size"]
+    end
+  end
+
+  def test_models_list_displays_a_numeric_printer_type_as_its_name
+    with_server do |server|
+      server.printer_model_records.clear
+      add_model(server, 10, "MK4", "0")
+
+      code, output, error = run_cli(["printer-models", "list"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      row = output.lines.find(&.includes?("MK4")).not_nil!
+      assert_includes row, "FDM"
+
+      code, output, error = run_cli(["printer-models", "list", "--format=json"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "FDM", JSON.parse(output).as_a.first["type"].as_s
     end
   end
 
@@ -2939,7 +2975,7 @@ class CLICommandsPrintersTest < Minitest::Test
     assert_empty error
     assert_includes output, "--status=STATUS"
     assert_includes output, "working, updating, broken, maintenance"
-    assert_includes output, "--type=TYPE"
+    assert_includes output, "--type=ID|NAME"
     assert_includes output, "FDM or SLA"
     assert_includes output, "--manufacturer=ID|NAME"
     assert_includes output, "Filter by manufacturer id or name"
@@ -2948,7 +2984,7 @@ class CLICommandsPrintersTest < Minitest::Test
 
     assert_equal 0, code
     assert_empty error
-    assert_includes output, "--type=TYPE"
+    assert_includes output, "--type=ID|NAME"
     assert_includes output, "FDM or SLA"
     assert_includes output, "--manufacturer=ID|NAME"
     assert_includes output, "Filter by manufacturer id or name"

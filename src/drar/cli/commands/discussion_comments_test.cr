@@ -342,6 +342,13 @@ class CLICommandsDiscussionCommentsTest < Minitest::Test
     )
   end
 
+  def test_create_reports_every_missing_required_flag_at_once
+    assert_usage(
+      ["discussion-comments", "create"],
+      "discussion-comments create needs --commentable-type, --commentable-id, --content",
+    )
+  end
+
   def test_create_rejects_an_unknown_commentable_type
     assert_usage(
       ["discussion-comments", "create", "--commentable-type=Bogus", "--commentable-id=301", "--content=Same here."],

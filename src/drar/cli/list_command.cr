@@ -383,6 +383,18 @@ module Drar
         number
       end
 
+      # The positive id *name* was passed as, or `nil`, up to the API's
+      # 64-bit range.
+      def optional_id(options : Options, name : String) : Int64?
+        value = text(options, name)
+        return unless value
+
+        number = value.to_i64?
+        raise UsageError.new("--#{name} needs a positive number") unless number && number > 0
+
+        number
+      end
+
       # The boolean *name* was passed as: true for a bare flag or `true`,
       # false for `false`, and `nil` when it was not passed.
       def boolean(options : Options, name : String) : Bool?

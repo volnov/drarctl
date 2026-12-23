@@ -76,7 +76,7 @@ module Drar
             "id"         => Fields.value(json, "id"),
             "state"      => Fields.value(json, "state"),
             "request"    => Fields.value(json, "request", "id"),
-            "product"    => Fields.value(json, "request", "product", "name_uk"),
+            "product"    => Fields.node(json, "request", "product").try { |product| Fields.product_name(product) },
             "reserved"   => Fields.value(json, "reserved"),
             "printed"    => Fields.value(json, "printed"),
             "shipped"    => Fields.value(json, "shipped"),
@@ -121,7 +121,7 @@ module Drar
           add filters, "archived", archived
         end
 
-        add filters, "request_id", optional_positive(options, "request-id").try(&.to_s)
+        add filters, "request_id", optional_id(options, "request-id").try(&.to_s)
         add filters, "product_code", text(options, "product-code")
         add filters, "request_type", choice(options, "request-type", REQUEST_TYPES)
 

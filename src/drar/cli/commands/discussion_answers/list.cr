@@ -54,8 +54,8 @@ module Drar
         records.map { |json| record(json) }
       end
 
-      private def discussion_thread_id(options : Options) : Int32
-        id = optional_positive(options, "discussion-thread-id")
+      private def discussion_thread_id(options : Options) : Int64
+        id = optional_id(options, "discussion-thread-id")
         raise UsageError.new("discussion-answers list needs --discussion-thread-id") unless id
 
         id

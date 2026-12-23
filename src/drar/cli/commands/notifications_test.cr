@@ -335,6 +335,18 @@ class CLICommandsNotificationsTest < Minitest::Test
     end
   end
 
+  # One field per line, keyed by the record field, with the value it printed.
+  private def rows_of(output : String) : Hash(String, String)
+    rows = {} of String => String
+    output.each_line do |line|
+      next if line.empty?
+
+      parts = line.strip.split(/\s+/, 2)
+      rows[parts[0]] = parts[1]? || ""
+    end
+    rows
+  end
+
   def test_get_prints_one_user_notification
     with_server do |server|
       server.user_notification_records.clear
@@ -345,12 +357,14 @@ class CLICommandsNotificationsTest < Minitest::Test
 
       assert_equal 0, code
       assert_empty error
-      assert_equal %w[id notification_id status notification options snooze_until created_at], parsed.as_h.keys
+      assert_equal %w[id type status title options snooze_until created_at], parsed.as_h.keys
       assert_equal "42", parsed["id"].as_s
+      assert_equal "poll", parsed["type"].as_s
       assert_equal "unread", parsed["status"].as_s
-      assert_equal %({"id":1,"type":"poll","title_uk":"Оновлення","title_en":"Update"}), parsed["notification"].as_s
-      assert_equal [%({"id":1,"title":"Yes"}), %({"id":3,"title":"No"})], parsed["options"].as_a.map(&.as_s)
-      assert_nil parsed["snooze_until"].as_s?
+      assert_equal "Оновлення", parsed["title"].as_s
+      assert_equal ["Yes", "No"], parsed["options"].as_a.map(&.as_s)
+      assert_nil parsed["snooze_until"].raw
+      assert_equal "2026-12-01T10:00:00Z", parsed["created_at"].as_s
       assert_equal "/api/my/user_notifications/42", server.calls.last.path
     end
   end
@@ -364,14 +378,61 @@ class CLICommandsNotificationsTest < Minitest::Test
 
       assert_equal 0, code
       assert_empty error
-      assert_includes output, "id"
-      assert_includes output, "42"
-      assert_includes output, "notification"
-      assert_includes output, %({"id":1,"type":"poll","title_uk":"Оновлення","title_en":"Update"})
-      snooze = output.lines.find(&.starts_with?("snooze_until"))
-      assert snooze
-      assert_equal "snooze_until", snooze.not_nil!.strip
-      refute_includes output, "null"
+      rows = rows_of(output)
+      assert_equal %w[id type status title options snooze_until created_at], rows.keys
+      assert_equal "42", rows["id"]
+      assert_equal "poll", rows["type"]
+      assert_equal "unread", rows["status"]
+      assert_equal "Оновлення", rows["title"]
+      assert_equal "Yes, No", rows["options"]
+      assert_equal "", rows["snooze_until"]
+      refute_includes output, "{\""
+      refute_includes output, "[\""
+    end
+  end
+
+  def test_get_falls_back_to_the_english_title
+    with_server do |server|
+      server.user_notification_records.clear
+      server.user_notification_records << JSON.parse(%({"id":42,"status":"unread","notification":{"type":"poll","title_uk":"","title_en":"Update"},"options":[],"created_at":"2026-12-01T10:00:00Z"}))
+
+      code, output, error = run_cli(["notifications", "get", "42", "--format=json"], api_env(server))
+      parsed = JSON.parse(output)
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "Update", parsed["title"]?.try(&.as_s)
+      assert_equal "poll", parsed["type"]?.try(&.as_s)
+    end
+  end
+
+  def test_get_renders_a_record_with_only_an_id
+    with_server do |server|
+      server.user_notification_records.clear
+      server.user_notification_records << JSON.parse(%({"id": 43}))
+
+      code, output, error = run_cli(["notifications", "get", "43"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      rows = rows_of(output)
+      assert_equal %w[id type status title options snooze_until created_at], rows.keys
+      assert_equal "43", rows["id"]
+      %w[type status title options snooze_until created_at].each do |field|
+        assert_equal "", rows[field], field
+      end
+
+      code, output, error = run_cli(["notifications", "get", "43", "--format=json"], api_env(server))
+      parsed = JSON.parse(output)
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal %w[id type status title options snooze_until created_at], parsed.as_h.keys
+      assert_equal "43", parsed["id"].as_s
+      %w[type status title snooze_until created_at].each do |field|
+        assert_nil parsed[field].raw, field
+      end
+      assert parsed["options"].raw.nil? || parsed["options"].as_a.empty?
     end
   end
 

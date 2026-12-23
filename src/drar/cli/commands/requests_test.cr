@@ -1360,14 +1360,15 @@ class CLICommandsRequestsTest < Minitest::Test
 
       assert_equal 0, code
       assert_empty error
-      assert_includes output, "Chosen"
+      assert_includes output, "Обране"
+      refute_includes output, "Chosen"
 
       code, output, error = run_cli(["requests", "get", "4", "--format=json"], api_env(server))
       parsed = JSON.parse(output)
 
       assert_equal 0, code
       assert_empty error
-      assert_equal "Chosen", parsed["product"].as_s
+      assert_equal "Обране", parsed["product"].as_s
     end
   end
 
@@ -1388,7 +1389,7 @@ class CLICommandsRequestsTest < Minitest::Test
   end
 
   def test_get_refuses_an_id_that_is_not_a_positive_number_before_the_api_call
-    ["0", "-1", "abc", "1.5", "2147483648"].each do |id|
+    ["0", "-1", "abc", "1.5"].each do |id|
       with_server do |server|
         code, output, error = run_cli(["requests", "get", "--", id], api_env(server))
 
@@ -1397,6 +1398,43 @@ class CLICommandsRequestsTest < Minitest::Test
         assert_equal "drarctl: requests get id needs a positive number\n", error
         assert_empty server.calls
       end
+    end
+  end
+
+  def test_get_accepts_an_id_larger_than_int32
+    with_server do |server|
+      server.request_records << JSON.parse(%({"id": 2147483648, "type": "print", "state": "confirmed", "quantity": 1, "product": {"name_uk": "Tourniquet"}, "created_at": "2026-11-30T10:00:00Z"}))
+
+      code, output, error = run_cli(["requests", "get", "2147483648"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "/api/requests/2147483648", server.calls.last.path
+      assert_includes output, "2147483648"
+      assert_includes output, "Tourniquet"
+    end
+  end
+
+  def test_fulfillment_requests_list_falls_back_to_the_plain_product_name
+    with_server do |server|
+      server.fulfillment_request_records.clear
+      server.fulfillment_request_records << JSON.parse(%({"id": 10, "state": "approved", "request": {"id": 1, "product": {"name": "Patch"}}, "reserved": 1, "printed": 0, "shipped": 0, "created_at": "2026-11-30T10:00:00Z", "updated_at": "2026-11-30T10:00:00Z"}))
+
+      code, output, error = run_cli(["fulfillment-requests", "list"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_includes output, "Patch"
+    end
+  end
+
+  def test_fulfillment_requests_list_forwards_a_request_id_larger_than_int32
+    with_server do |server|
+      code, _output, error = run_cli(["fulfillment-requests", "list", "--request-id=2147483648"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "2147483648", query(server)["request_id"]?
     end
   end
 

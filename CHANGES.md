@@ -153,6 +153,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Help shows `--discussable-id=ID|CODE` and `--commentable-id=ID|CODE`, the
   values those flags accept. `discussion-threads update` marks its fields
   optional and asks for at least one.
+- `notifications get` prints the inbox fields plus the option titles, never
+  the nested notification JSON.
+- `discussion-* create` reports every missing required flag at once, like the
+  other create commands.
+- `printers list` and `printer-models list` name `--type` values as `ID|NAME`,
+  matching `printers create`, and a bad create type names the type ids it
+  accepts.
+- `printer-models list` shows a numeric printer type as `FDM` or `SLA`, like
+  `printers list`.
 - The `--page` flag is removed from the `requests`, `fulfillment-requests`,
   `fulfillment-reports`, `printers`, `printer-models` and
   `printer-manufacturers` list commands: they always start at the first page,
@@ -367,6 +376,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A bad `--format` is a usage error before any command reads or changes data,
+  not only for lists.
+- `fulfillment-requests update` refuses a quality check comment longer than
+  2000 characters before the API call.
+- `fulfillment-requests cancel`/`archive` and `fulfillment-reports
+  create`/`update` explain a `404` with the `manage:requests` scope and how to
+  sign in again.
+- Positional ids, `fulfillment-requests list --request-id` and
+  `discussion-answers list --discussion-thread-id` accept the API's 64-bit ids.
+- `requests get` reads the product name with the same Ukrainian-first fallback
+  as `requests list`, and `fulfillment-requests list` falls back past a missing
+  `name_uk`.
 - `fulfillment-requests list --sort` orders every field. The sort is forwarded
   under the API column name (`request_id`, `reserved_quantity`,
   `fullfilled_quantity`, `total_shipped`, ...) and applied locally after every

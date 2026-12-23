@@ -20,6 +20,12 @@ module Drar
 
       TTN_PATTERN = /\A[a-zA-Z0-9_+()@,. \- \p{Cyrillic}]*\z/
 
+      # What a 404 from the update endpoint can mean: the API hides a record
+      # that is not the account's and a token without the write scope.
+      NOT_FOUND_HINT = "hint: the API answers 404 when the fulfillment report is missing or belongs to " \
+                       "another account, or when the session lacks the manage:requests scope; " \
+                       "check 'drarctl auth me' and run 'drarctl auth login' to sign in again"
+
       # The JSON field each flag sets, in request order.
       FIELDS = [
         {"ttn", "ttn"},
@@ -54,7 +60,7 @@ module Drar
         fields = update_fields(options)
         raise UsageError.new("fulfillment-reports update needs at least one field") if fields.empty?
 
-        json = options.client.update_fulfillment_report(id, fields)
+        json = explain_not_found(NOT_FOUND_HINT) { options.client.update_fulfillment_report(id, fields) }
 
         FulfillmentReportRecords.single(options.formatter, output, json)
 

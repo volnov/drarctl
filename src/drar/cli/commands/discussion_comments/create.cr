@@ -34,6 +34,7 @@ module Drar
       end
 
       def run(options : Options, output : IO) : Int32
+        require_flags(options, "commentable-type", "commentable-id", "content")
         fields = {} of String => String | Int64 | Bool
         fields["commentable_type"] = required_choice(options, "commentable-type", COMMENTABLE_TYPES)
         fields["commentable_id"] = required(options, "commentable-id")

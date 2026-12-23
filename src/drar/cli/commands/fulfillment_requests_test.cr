@@ -125,6 +125,19 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
     end
   end
 
+  def test_list_request_id_filter_accepts_an_id_larger_than_int32
+    with_server do |server|
+      code, _output, error = run_cli(
+        ["fulfillment-requests", "list", "--request-id=2147483648"],
+        api_env(server),
+      )
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "2147483648", last_query(server)["request_id"]
+    end
+  end
+
   def test_list_in_json_is_an_array_with_no_page_footer
     with_server do |server|
       code, output, error = run_cli(
@@ -749,7 +762,7 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
   end
 
   def test_get_refuses_an_id_that_is_not_a_positive_number_before_the_api_call
-    ["0", "-1", "abc", "1.5", "2147483648"].each do |id|
+    ["0", "-1", "abc", "1.5"].each do |id|
       with_server do |server|
         code, output, error = run_cli(["fulfillment-requests", "get", "--", id], api_env(server))
 
@@ -758,6 +771,22 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
         assert_equal "drarctl: fulfillment-requests get id needs a positive number\n", error
         assert_empty server.calls
       end
+    end
+  end
+
+  def test_get_accepts_an_id_larger_than_int32
+    with_server do |server|
+      record = JSON.parse(
+        %({"id": 2147483648, "state": "approved", "request": {"id": 1, "product": {"name_uk": "Tourniquet"}}, "reserved": 1, "printed": 1, "shipped": 1, "created_at": "2026-11-30T10:00:00Z", "updated_at": "2026-11-30T10:00:00Z"}),
+      )
+      server.fulfillment_request_records << record
+
+      code, output, error = run_cli(["fulfillment-requests", "get", "2147483648"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_includes output, "2147483648"
+      assert_equal "/api/fulfillment_requests/2147483648", server.calls.last.path
     end
   end
 
@@ -1113,7 +1142,7 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
   end
 
   def test_update_refuses_an_id_that_is_not_a_positive_number_before_the_api_call
-    ["0", "-1", "abc", "1.5", "2147483648"].each do |id|
+    ["0", "-1", "abc", "1.5"].each do |id|
       with_server do |server|
         code, output, error = run_cli(
           ["fulfillment-requests", "update", "--reserved=6", "--", id],
@@ -1214,7 +1243,7 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
     end
   end
 
-  def test_update_sends_a_long_quality_check_comment_and_reports_the_api_error
+  def test_update_rejects_a_quality_check_comment_longer_than_2000_characters_before_the_api_call
     with_server do |server|
       comment = "a" * 2001
       code, output, error = run_cli(
@@ -1222,18 +1251,24 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
         api_env(server),
       )
 
-      assert_equal 1, code
+      assert_equal 2, code
       assert_empty output
-      assert_equal(
-        "drarctl: fulfillment-requests update: the server rejected these values\n" \
-        "* --quality-check-comment=#{comment}: is too long (maximum is 2000 characters)\n",
-        error,
+      assert_equal "drarctl: --quality-check-comment is too long (maximum 2000 characters)\n", error
+      assert_empty server.calls
+    end
+  end
+
+  def test_update_accepts_a_quality_check_comment_of_2000_characters
+    with_server do |server|
+      comment = "a" * 2000
+      code, _output, error = run_cli(
+        ["fulfillment-requests", "update", "10", "--quality-check-comment=#{comment}"],
+        api_env(server),
       )
-      assert_equal 1, server.calls.size
-      call = server.calls.last
-      assert_equal "PUT", call.method
-      assert_equal "/api/fulfillment_requests/10", call.path
-      body = JSON.parse(call.body.not_nil!)
+
+      assert_equal 0, code
+      assert_empty error
+      body = JSON.parse(server.calls.last.body.not_nil!)
       assert_equal comment, body["quality_check_comment"].as_s
     end
   end
@@ -1978,7 +2013,7 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
   end
 
   def test_cancel_refuses_an_id_that_is_not_a_positive_number_before_the_api_call
-    ["0", "-1", "abc", "1.5", "2147483648"].each do |id|
+    ["0", "-1", "abc", "1.5"].each do |id|
       with_server do |server|
         code, output, error = run_cli(
           ["fulfillment-requests", "cancel", "--", id],
@@ -2198,6 +2233,41 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
     end
   end
 
+  def test_cancel_404_explains_the_missing_record_and_the_write_scope
+    with_server do |server|
+      server.path_failures["/api/fulfillment_requests/10/cancel"] = {
+        HTTP::Status::NOT_FOUND,
+        %({"success":false,"error":{"code":"not_found","message":"Not Found"}}),
+      }
+
+      code, output, error = run_cli(["fulfillment-requests", "cancel", "10"], api_env(server))
+
+      assert_equal 1, code
+      assert_empty output
+      assert_includes error, "Not Found"
+      assert_includes error, "manage:requests"
+      assert_includes error, "drarctl auth login"
+      refute_includes error, server.access_token
+    end
+  end
+
+  def test_cancel_non_404_api_error_does_not_hint_at_the_manage_requests_scope
+    with_server do |server|
+      server.path_failures["/api/fulfillment_requests/10/cancel"] = {
+        HTTP::Status::INTERNAL_SERVER_ERROR,
+        %({"success":false,"error":{"code":"failure","message":"the API refused the request"}}),
+      }
+
+      code, output, error = run_cli(["fulfillment-requests", "cancel", "10"], api_env(server))
+
+      assert_equal 1, code
+      assert_empty output
+      assert_includes error, "the API refused the request"
+      refute_includes error, "manage:requests"
+      refute_includes error, "drarctl auth login"
+    end
+  end
+
   def test_cancel_of_a_non_cancelable_fulfillment_request_is_a_failure
     ["cancelled", "fulfilled"].each do |state|
       with_server do |server|
@@ -2384,7 +2454,7 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
   end
 
   def test_archive_refuses_an_id_that_is_not_a_positive_number_before_the_api_call
-    ["0", "-1", "abc", "1.5", "2147483648"].each do |id|
+    ["0", "-1", "abc", "1.5"].each do |id|
       with_server do |server|
         code, output, error = run_cli(
           ["fulfillment-requests", "archive", "--", id],
@@ -2440,6 +2510,41 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
       assert_equal 1, server.calls.size
       assert_equal "PUT", server.calls.last.method
       assert_equal "/api/fulfillment_requests/999", server.calls.last.path
+    end
+  end
+
+  def test_archive_404_explains_the_missing_record_and_the_write_scope
+    with_server do |server|
+      server.path_failures["/api/fulfillment_requests/10"] = {
+        HTTP::Status::NOT_FOUND,
+        %({"success":false,"error":{"code":"not_found","message":"Not Found"}}),
+      }
+
+      code, output, error = run_cli(["fulfillment-requests", "archive", "10"], api_env(server))
+
+      assert_equal 1, code
+      assert_empty output
+      assert_includes error, "Not Found"
+      assert_includes error, "manage:requests"
+      assert_includes error, "drarctl auth login"
+      refute_includes error, server.access_token
+    end
+  end
+
+  def test_archive_non_404_api_error_does_not_hint_at_the_manage_requests_scope
+    with_server do |server|
+      server.path_failures["/api/fulfillment_requests/10"] = {
+        HTTP::Status::INTERNAL_SERVER_ERROR,
+        %({"success":false,"error":{"code":"failure","message":"the API refused the request"}}),
+      }
+
+      code, output, error = run_cli(["fulfillment-requests", "archive", "10"], api_env(server))
+
+      assert_equal 1, code
+      assert_empty output
+      assert_includes error, "the API refused the request"
+      refute_includes error, "manage:requests"
+      refute_includes error, "drarctl auth login"
     end
   end
 
@@ -2678,7 +2783,7 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
   def test_attach_image_refuses_an_id_that_is_not_a_positive_number_before_the_api_call
     with_server do |server|
       with_temp_file("photo.jpg") do |path|
-        ["0", "-1", "abc", "1.5", "2147483648"].each do |id|
+        ["0", "-1", "abc", "1.5"].each do |id|
           code, output, error = run_cli(
             ["fulfillment-requests", "attach-image", "--file=#{path}", "--", id],
             signed_out_env(server),
@@ -3058,7 +3163,7 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
 
   def test_remove_image_refuses_an_id_that_is_not_a_positive_number_before_the_api_call
     with_server do |server|
-      ["0", "-1", "abc", "1.5", "2147483648"].each do |id|
+      ["0", "-1", "abc", "1.5"].each do |id|
         code, output, error = run_cli(
           ["fulfillment-requests", "remove-image", "--", id],
           api_env(server),

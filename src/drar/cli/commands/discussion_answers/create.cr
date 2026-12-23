@@ -24,6 +24,7 @@ module Drar
       end
 
       def run(options : Options, output : IO) : Int32
+        require_flags(options, "discussion-thread-id", "content")
         fields = {
           "discussion_thread_id" => required_positive(options, "discussion-thread-id").to_s,
           "content"              => required(options, "content"),

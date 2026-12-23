@@ -10,9 +10,8 @@ module Drar
       getter action : String = "create"
       getter summary : String = "Add a printer to the account"
 
-      # What the API accepts for a printer's type, and the id each name has.
-      TYPES    = Dictionary::PRINTER_TYPES
-      TYPE_IDS = Dictionary::PRINTER_TYPE_IDS
+      # What the API accepts for a printer's type.
+      TYPES = Dictionary::PRINTER_TYPES
 
       # A numeric `--manufacturer` or `--filament-size` value: an id, not a name.
       ID = /\A[+-]?\d+\z/
@@ -168,11 +167,7 @@ module Drar
         value = Fields.text_value(model, "printer_type")
         return "FDM" unless value
 
-        type = case value.upcase
-               when "0" then "FDM"
-               when "1" then "SLA"
-               else          value.upcase
-               end
+        type = Dictionary.printer_type_name(value) || value.upcase
         return type if TYPES.includes?(type)
 
         raise Error.new(%(the printer model has an unknown printer type "#{value}"))
@@ -288,11 +283,11 @@ module Drar
       private def printer_type(value : String) : String
         type = value.upcase
         return type if TYPES.includes?(type)
-        if number = value.to_i32?
-          TYPE_IDS.each { |name, id| return name if id == number }
+        if name = Dictionary.printer_type_name(value)
+          return name
         end
 
-        raise UsageError.new("--type must be one of #{TYPES.join(", ")}")
+        raise UsageError.new("--type must be one of #{TYPES.join(", ")}, or the type id 0 or 1")
       end
     end
 

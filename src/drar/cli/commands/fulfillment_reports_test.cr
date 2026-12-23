@@ -538,7 +538,7 @@ class CLICommandsFulfillmentReportsTest < Minitest::Test
   end
 
   def test_get_refuses_an_id_that_is_not_a_positive_number_before_the_api_call
-    ["0", "-1", "abc", "1.5", "2147483648"].each do |id|
+    ["0", "-1", "abc", "1.5"].each do |id|
       with_server do |server|
         code, output, error = run_cli(["fulfillment-reports", "get", "--", id], api_env(server))
 
@@ -964,6 +964,26 @@ class CLICommandsFulfillmentReportsTest < Minitest::Test
     end
   end
 
+  def test_create_404_explains_the_missing_request_and_the_write_scope
+    with_server do |server|
+      server.path_failures["/api/fulfillment_reports"] = {
+        HTTP::Status::NOT_FOUND,
+        %({"success":false,"error":{"code":"not_found","message":"Not Found"}}),
+      }
+
+      code, output, error = run_cli(
+        ["fulfillment-reports", "create", "--fulfillment-request-id=10", "--quantity=5"],
+        api_env(server),
+      )
+
+      assert_equal 1, code
+      assert_empty output
+      assert_includes error, "Not Found"
+      assert_includes error, "manage:requests"
+      assert_includes error, "drarctl auth login"
+    end
+  end
+
   def test_create_maps_server_field_errors_to_flags
     body = <<-JSON
       {"success":false,"error":{"fields":{"fulfillment_request_id":[{"code":"invalid","message":"is invalid"}],"quantity_sent":[{"code":"invalid","message":"is invalid"}],"fulfillment_request_comment":[{"code":"invalid","message":"is invalid"}]}}}
@@ -1105,7 +1125,7 @@ class CLICommandsFulfillmentReportsTest < Minitest::Test
   end
 
   def test_update_refuses_an_id_that_is_not_a_positive_number_before_the_api_call
-    ["0", "-1", "abc", "1.5", "2147483648"].each do |id|
+    ["0", "-1", "abc", "1.5"].each do |id|
       with_server do |server|
         code, output, error = run_cli(
           ["fulfillment-reports", "update", "--ttn=20450000000001", "--", id],
@@ -1483,6 +1503,44 @@ class CLICommandsFulfillmentReportsTest < Minitest::Test
     end
   end
 
+  def test_update_404_explains_the_missing_record_and_the_write_scope
+    with_server do |server|
+      server.path_failures["/api/fulfillment_reports/20"] = {
+        HTTP::Status::NOT_FOUND,
+        %({"success":false,"error":{"code":"not_found","message":"Not Found"}}),
+      }
+
+      code, output, error = run_cli(
+        ["fulfillment-reports", "update", "20", "--ttn=20450000000001"],
+        api_env(server),
+      )
+
+      assert_equal 1, code
+      assert_empty output
+      assert_includes error, "Not Found"
+      assert_includes error, "manage:requests"
+      assert_includes error, "drarctl auth login"
+    end
+
+    with_server do |server|
+      server.path_failures["/api/fulfillment_reports/20"] = {
+        HTTP::Status::INTERNAL_SERVER_ERROR,
+        %({"success":false,"error":{"code":"failure","message":"the API refused the request"}}),
+      }
+
+      code, output, error = run_cli(
+        ["fulfillment-reports", "update", "20", "--ttn=20450000000001"],
+        api_env(server),
+      )
+
+      assert_equal 1, code
+      assert_empty output
+      assert_includes error, "the API refused the request"
+      refute_includes error, "manage:requests"
+      refute_includes error, "drarctl auth login"
+    end
+  end
+
   def test_update_without_credentials_exits_four_without_calling_the_api
     with_server do |server|
       code, output, error = run_cli(
@@ -1729,7 +1787,7 @@ class CLICommandsFulfillmentReportsTest < Minitest::Test
   def test_attach_image_refuses_an_id_that_is_not_a_positive_number_before_the_api_call
     with_server do |server|
       with_temp_file("photo.jpg") do |path|
-        ["0", "-1", "abc", "1.5", "2147483648"].each do |id|
+        ["0", "-1", "abc", "1.5"].each do |id|
           code, output, error = run_cli(
             ["fulfillment-reports", "attach-image", "--file=#{path}", "--", id],
             signed_out_env(server),
@@ -2121,7 +2179,7 @@ class CLICommandsFulfillmentReportsTest < Minitest::Test
 
   def test_remove_image_refuses_an_id_that_is_not_a_positive_number_before_the_api_call
     with_server do |server|
-      ["0", "-1", "abc", "1.5", "2147483648"].each do |id|
+      ["0", "-1", "abc", "1.5"].each do |id|
         code, output, error = run_cli(
           ["fulfillment-reports", "remove-image", "--", id],
           api_env(server),

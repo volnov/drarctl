@@ -275,6 +275,13 @@ class CLICommandsDiscussionThreadsTest < Minitest::Test
     end
   end
 
+  def test_create_reports_every_missing_required_flag_at_once
+    assert_usage(
+      ["discussion-threads", "create"],
+      "discussion-threads create needs --discussable-type, --discussable-id, --title, --content",
+    )
+  end
+
   def test_create_rejects_empty_flag_values_before_the_api_call
     REQUIRED_CREATE_FLAGS.each do |flag, _value|
       assert_usage(create_args({flag => ""}), "--#{flag} needs a value")

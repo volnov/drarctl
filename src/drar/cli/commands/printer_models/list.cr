@@ -63,7 +63,7 @@ module Drar
         setup_search parser, flags
         flags.on parser, "--limit=N", "Number of records to fetch (default 30; max 100 per page, larger limits paginate on the id sort)"
         flags.on parser, "--since=ID", "Only list models with an id greater than ID"
-        flags.on parser, "--type=TYPE", "Filter by printer type (#{PRINTER_TYPES.join(" or ")}, or the type id 0 or 1)"
+        flags.on parser, "--type=ID|NAME", "Filter by printer type (#{PRINTER_TYPES.join(" or ")}, or the type id 0 or 1)"
         flags.on parser, "--manufacturer=ID|NAME", "Filter by manufacturer id or name"
       end
 
@@ -150,10 +150,16 @@ module Drar
           "id"            => Fields.value(json, "id"),
           "name"          => Fields.value(json, "name"),
           "manufacturer"  => Fields.value(json, "printer_manufacturer", "name"),
-          "type"          => Fields.value(json, "printer_type"),
+          "type"          => printer_type(json),
           "size"          => size.empty? ? nil : size.join("x"),
           "filament_size" => filament_size(json),
         }
+      end
+
+      # The model's printer type: the API's name, or its numeric id as a name.
+      private def printer_type(json : JSON::Any) : String?
+        value = Fields.value(json, "printer_type")
+        value.try { |type| Dictionary.printer_type_name(type) || type }
       end
 
       # The model's filament size, from the API's size or name, or the built-in sizes.

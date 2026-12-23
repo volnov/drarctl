@@ -145,6 +145,19 @@ class CLICommandsDiscussionAnswersTest < Minitest::Test
     end
   end
 
+  def test_list_discussion_thread_id_accepts_an_id_larger_than_int32
+    with_server do |server|
+      code, _output, error = run_cli(
+        ["discussion-answers", "list", "--discussion-thread-id=2147483648"],
+        api_env(server),
+      )
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "2147483648", last_params(server)["discussion_thread_id"]
+    end
+  end
+
   def test_get_writes_every_field_of_one_answer
     with_server do |server|
       code, output, error = run_cli(["discussion-answers", "get", "401"], api_env(server))
@@ -224,6 +237,13 @@ class CLICommandsDiscussionAnswersTest < Minitest::Test
     assert_usage(
       ["discussion-answers", "create", "--discussion-thread-id=301"],
       "discussion-answers create needs --content",
+    )
+  end
+
+  def test_create_reports_every_missing_required_flag_at_once
+    assert_usage(
+      ["discussion-answers", "create"],
+      "discussion-answers create needs --discussion-thread-id, --content",
     )
   end
 

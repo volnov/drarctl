@@ -26,6 +26,12 @@ module Drar
         Arity::None
       end
 
+      # Whether the command renders a record through `--format`. A command
+      # that answers in plain text does not, so a bad format cannot stop it.
+      def formats_output? : Bool
+        true
+      end
+
       # The arguments the usage line shows after the action, flags aside.
       #
       # Empty when the command takes none. A command that names what it takes
@@ -58,12 +64,29 @@ module Drar
       # number, or not positive.
       def id_argument(options : Options) : String
         value = options.arguments.first?
-        number = value.try(&.to_i32?)
+        number = value.try(&.to_i64?)
         unless value && number && number > 0
           raise UsageError.new("#{resource} #{action} id needs a positive number")
         end
 
         number.to_s
+      end
+
+      # Runs the block, adding *hint* to a 404 the API answered with.
+      #
+      # A bare "Not Found" hides both a record the account cannot see and a
+      # token without the write scope, so the caller says what it can mean.
+      def explain_not_found(hint : String, & : -> JSON::Any) : JSON::Any
+        yield
+      rescue ex : ClientError
+        raise ex unless ex.response.try(&.status.not_found?)
+
+        raise ClientError.new(
+          "#{ex.message}\n#{hint}",
+          cause: ex,
+          response: ex.response,
+          field_errors: ex.field_errors,
+        )
       end
 
       # Example invocations the help shows under EXAMPLES.

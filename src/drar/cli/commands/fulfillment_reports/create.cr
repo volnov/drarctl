@@ -12,6 +12,13 @@ module Drar
       QUANTITY_MAX = 100000
       COMMENT_MAX  =   2000
 
+      # What a 404 from the create endpoint can mean: the API hides a
+      # fulfillment request that is not available to the account and a token
+      # without the write scope.
+      NOT_FOUND_HINT = "hint: the API answers 404 when the fulfillment request is missing or not available to " \
+                       "this account, or when the session lacks the manage:requests scope; " \
+                       "run 'drarctl auth login' to sign in again"
+
       def examples : Array(String)
         [
           "drarctl fulfillment-reports create --fulfillment-request-id=10 --quantity=5",
@@ -35,7 +42,7 @@ module Drar
 
       def run(options : Options, output : IO) : Int32
         fields = create_fields(options)
-        json = options.client.create_fulfillment_report(fields)
+        json = explain_not_found(NOT_FOUND_HINT) { options.client.create_fulfillment_report(fields) }
 
         FulfillmentReportRecords.single(options.formatter, output, json)
 

@@ -22,6 +22,9 @@ module Drar
         {"quality_check_comment", "quality-check-comment"},
       ]
 
+      # The API's limit for one quality check comment.
+      QUALITY_CHECK_COMMENT_MAX = 2000
+
       # Maps a server field error back to the flag that sets it, including the
       # model column names the API may use.
       FIELD_FLAGS = FIELDS.to_h.merge({
@@ -49,7 +52,7 @@ module Drar
         flags.on parser, "--time-to-print=N", "Duration in minutes of printing a single test object (non-negative integer)"
         flags.on parser, "--printer-model-id=ID", "Printer model id used for the test object (positive integer)"
         flags.on parser, "--touch [=BOOL]", "Update the request even when nothing changed (true when passed alone)"
-        flags.on parser, "--quality-check-comment=TEXT", "Pressman comment on the quality check (max 2000 characters)"
+        flags.on parser, "--quality-check-comment=TEXT", "Pressman comment on the quality check (max #{QUALITY_CHECK_COMMENT_MAX} characters)"
       end
 
       # What a 404 from the update endpoint can mean: the API hides a record
@@ -63,25 +66,10 @@ module Drar
         fields = update_fields(options)
         raise UsageError.new("fulfillment-requests update needs at least one field") if fields.empty?
 
-        json = update(options.client, id, fields)
+        json = explain_not_found(NOT_FOUND_HINT) { options.client.update_fulfillment_request(id, fields) }
         options.formatter.single output, FulfillmentRequestRecords.record(json)
 
         EXIT_SUCCESS
-      end
-
-      # Sends the update, explaining a 404: a bare "Not Found" hides both a
-      # record the account cannot see and a token without manage:requests.
-      private def update(client : Client, id : String, fields : Hash(String, String | Int32 | Int64 | Bool)) : JSON::Any
-        client.update_fulfillment_request(id, fields)
-      rescue ex : ClientError
-        raise ex unless ex.response.try(&.status.not_found?)
-
-        raise ClientError.new(
-          "#{ex.message}\n#{NOT_FOUND_HINT}",
-          cause: ex,
-          response: ex.response,
-          field_errors: ex.field_errors,
-        )
       end
 
       # The flags that were passed, keyed by API field, refusing empty and
@@ -105,9 +93,18 @@ module Drar
         touch = boolean(options, "touch")
         fields["touch"] = touch unless touch.nil?
         if options.flags.set?("quality-check-comment")
-          fields["quality_check_comment"] = value(options, "quality-check-comment")
+          fields["quality_check_comment"] = quality_check_comment(options)
         end
         fields
+      end
+
+      private def quality_check_comment(options : Options) : String
+        text = value(options, "quality-check-comment")
+        if text.size > QUALITY_CHECK_COMMENT_MAX
+          raise UsageError.new("--quality-check-comment is too long (maximum #{QUALITY_CHECK_COMMENT_MAX} characters)")
+        end
+
+        text
       end
 
       private def value(options : Options, name : String) : String

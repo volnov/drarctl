@@ -13,6 +13,12 @@ module Drar
       getter arity : Arity = Arity::One
       getter usage_arguments : String = "<id>"
 
+      # What a 404 from the cancel endpoint can mean.
+      NOT_FOUND_HINT = "hint: the API answers 404 when the fulfillment request is missing, belongs to " \
+                       "another account or cannot be cancelled, or when the session lacks the " \
+                       "manage:requests scope; check 'drarctl auth me' and run 'drarctl auth login' " \
+                       "to sign in again"
+
       def examples : Array(String)
         [
           "drarctl fulfillment-requests cancel 10",
@@ -30,7 +36,7 @@ module Drar
         fields = {} of String => String | Bool
         fields["archived"] = archived unless archived.nil?
 
-        json = options.client.cancel_fulfillment_request(id, fields)
+        json = explain_not_found(NOT_FOUND_HINT) { options.client.cancel_fulfillment_request(id, fields) }
         options.formatter.single output, FulfillmentRequestRecords.record(json)
 
         EXIT_SUCCESS

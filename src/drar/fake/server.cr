@@ -528,13 +528,17 @@ module Drar
         true
       end
 
-      # Whether *record* has one of *wanted* type ids, ignoring the case of its
-      # FDM or SLA value.
+      # Whether *record* has one of *wanted* type ids, reading its FDM or SLA
+      # value as a name or as the type id.
       private def printer_model_type_match?(record : JSON::Any, wanted : Array(Int64)) : Bool
-        actual = record["printer_type"]?.try(&.as_s?)
+        actual = record["printer_type"]?
         return false unless actual
 
-        id = PRINTER_TYPE_IDS[actual.upcase]?
+        id = if number = actual.as_i64?
+               number
+             elsif text = actual.as_s?
+               PRINTER_TYPE_IDS[text.upcase]? || text.to_i64?
+             end
         id ? wanted.includes?(id) : false
       end
 
@@ -662,7 +666,7 @@ module Drar
         id = path.lchop("#{Client::REQUESTS_PATH}/").chomp("/print_specs")
         records = request_print_spec_records[id]?
         if records.nil?
-          record = request_records.find { |entry| entry["id"]?.try(&.as_i?).to_s == id }
+          record = request_records.find { |entry| entry["id"]?.try(&.as_i64?).to_s == id }
           return error context, HTTP::Status::NOT_FOUND, "unknown record" unless record
 
           records = record["product_print_specs"]?.try(&.as_a?) || [] of JSON::Any
@@ -682,7 +686,7 @@ module Drar
         records : Array(JSON::Any),
       ) : Nil
         id = path.lchop("#{prefix}/")
-        record = records.find { |entry| entry["id"]?.try(&.as_i?).to_s == id }
+        record = records.find { |entry| entry["id"]?.try(&.as_i64?).to_s == id }
         return error context, HTTP::Status::NOT_FOUND, "unknown record" unless record
 
         context.response.print(record.to_json)
@@ -697,7 +701,7 @@ module Drar
       ) : Nil
         id = path.lchop("#{prefix}/")
         record = records.find do |entry|
-          entry["id"]?.try(&.as_i?).to_s == id || entry["user_notification_id"]?.try(&.as_i?).to_s == id
+          entry["id"]?.try(&.as_i64?).to_s == id || entry["user_notification_id"]?.try(&.as_i64?).to_s == id
         end
         return error context, HTTP::Status::NOT_FOUND, "unknown record" unless record
 
@@ -726,7 +730,7 @@ module Drar
         errors = create_printer_errors(data)
         return invalid(context, errors) unless errors.empty?
 
-        new_id = (printer_records.max_of? { |r| r["id"]?.try(&.as_i?) || 0 } || 0) + 1
+        new_id = (printer_records.max_of? { |r| r["id"]?.try(&.as_i64?) || 0 } || 0) + 1
         record = JSON.parse(%({"id":#{new_id}}))
         hash.each do |key, value|
           record.as_h[key] = value if PRINTER_CREATE_FIELDS.includes?(key)
@@ -750,7 +754,7 @@ module Drar
         end
         return unless model_id
 
-        model = printer_model_records.find { |record| record["id"]?.try(&.as_i?) == model_id }
+        model = printer_model_records.find { |record| record["id"]?.try(&.as_i64?) == model_id }
         return unless model
 
         MODEL_PREFILL_FIELDS.each do |field|
@@ -1019,7 +1023,7 @@ module Drar
       # returns the record, as the API does.
       private def update_fulfillment_report(context : HTTP::Server::Context, path : String, body : String?) : Nil
         id = path.lchop("#{Client::FULFILLMENT_REPORTS_PATH}/")
-        record = fulfillment_report_records.find { |entry| entry["id"]?.try(&.as_i?).to_s == id }
+        record = fulfillment_report_records.find { |entry| entry["id"]?.try(&.as_i64?).to_s == id }
         return error context, HTTP::Status::NOT_FOUND, "unknown record" unless record
 
         data = begin
@@ -1331,7 +1335,7 @@ module Drar
 
       private def update_fulfillment_request(context : HTTP::Server::Context, path : String, body : String?) : Nil
         id = path.lchop("#{Client::FULFILLMENT_REQUESTS_PATH}/")
-        record = fulfillment_request_records.find { |entry| entry["id"]?.try(&.as_i?).to_s == id }
+        record = fulfillment_request_records.find { |entry| entry["id"]?.try(&.as_i64?).to_s == id }
         return error context, HTTP::Status::NOT_FOUND, "unknown record" unless record
 
         data = begin
@@ -1707,7 +1711,7 @@ module Drar
       private def update_printer(context : HTTP::Server::Context, path : String, body : String?) : Nil
         id = path.lchop("#{Client::USER_PRINTERS_PATH}/")
         data = JSON.parse(body || "{}")
-        record = printer_records.find { |entry| entry["id"]?.try(&.as_i?).to_s == id }
+        record = printer_records.find { |entry| entry["id"]?.try(&.as_i64?).to_s == id }
         if record.nil?
           error context, HTTP::Status::NOT_FOUND, "unknown record"
           return
@@ -1721,7 +1725,7 @@ module Drar
       private def printer_status(context : HTTP::Server::Context, path : String, body : String?) : Nil
         id = path.lchop("#{Client::USER_PRINTERS_PATH}/status/")
         data = JSON.parse(body || "{}")
-        record = printer_records.find { |entry| entry["id"]?.try(&.as_i?).to_s == id }
+        record = printer_records.find { |entry| entry["id"]?.try(&.as_i64?).to_s == id }
         if record.nil?
           error context, HTTP::Status::NOT_FOUND, "unknown record"
           return
@@ -1734,14 +1738,14 @@ module Drar
 
       private def delete_printer(context : HTTP::Server::Context, path : String) : Nil
         id = path.lchop("#{Client::USER_PRINTERS_PATH}/")
-        printer_records.reject! { |r| r["id"]?.try(&.as_i?).to_s == id }
+        printer_records.reject! { |r| r["id"]?.try(&.as_i64?).to_s == id }
         context.response.print({"success" => true, "message" => "Success!"}.to_json)
       end
 
       # `PATCH /api/my/user_notifications/:id`: marks read or snoozes one.
       private def update_user_notification(context : HTTP::Server::Context, path : String, body : String?) : Nil
         id = path.lchop("#{Client::MY_USER_NOTIFICATIONS_PATH}/")
-        record = user_notification_records.find { |entry| entry["id"]?.try(&.as_i?).to_s == id }
+        record = user_notification_records.find { |entry| entry["id"]?.try(&.as_i64?).to_s == id }
         return error context, HTTP::Status::NOT_FOUND, "unknown record" unless record
 
         data = begin
@@ -1760,7 +1764,7 @@ module Drar
       # `POST /api/my/user_notifications/:id/respond`: stores a poll answer.
       private def respond_user_notification(context : HTTP::Server::Context, path : String, body : String?) : Nil
         id = path.lchop("#{Client::MY_USER_NOTIFICATIONS_PATH}/").chomp("/respond")
-        record = user_notification_records.find { |entry| entry["id"]?.try(&.as_i?).to_s == id }
+        record = user_notification_records.find { |entry| entry["id"]?.try(&.as_i64?).to_s == id }
         return error context, HTTP::Status::NOT_FOUND, "unknown record" unless record
 
         data = begin

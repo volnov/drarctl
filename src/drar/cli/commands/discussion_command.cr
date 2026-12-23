@@ -49,6 +49,14 @@ module Drar
         text
       end
 
+      # Reports every one of *names* that was not passed, all at once.
+      def require_flags(options : Options, *names : String) : Nil
+        missing = names.select { |name| options.flags[name].nil? }.map { |name| "--#{name}" }
+        return if missing.empty?
+
+        raise UsageError.new("#{resource} #{action} needs #{missing.join(", ")}")
+      end
+
       # The value *name* must be passed as, checked against *allowed*.
       def required_choice(options : Options, name : String, allowed : Array(String)) : String
         text = required(options, name)

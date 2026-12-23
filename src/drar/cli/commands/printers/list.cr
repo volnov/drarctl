@@ -20,9 +20,6 @@ module Drar
         "/profile/equipment/printers"
       end
 
-      # What the API calls each printer type, by its number.
-      TYPES = {"0" => "FDM", "1" => "SLA"}
-
       # A numeric `--manufacturer` value: an id, not a name.
       ID = /\A[+-]?\d+\z/
 
@@ -61,7 +58,7 @@ module Drar
         setup_output parser, flags
         setup_search parser, flags
         flags.on parser, "--status=STATUS", "Filter by status (#{PrinterStatus::STATUSES.join(", ")})"
-        flags.on parser, "--type=TYPE", "Filter by printer type (#{PRINTER_TYPES.join(" or ")}, or the type id 0 or 1)"
+        flags.on parser, "--type=ID|NAME", "Filter by printer type (#{PRINTER_TYPES.join(" or ")}, or the type id 0 or 1)"
         flags.on parser, "--manufacturer=ID|NAME", "Filter by manufacturer id or name"
       end
 
@@ -180,7 +177,7 @@ module Drar
 
       private def printer_type(json : JSON::Any) : String?
         value = Fields.value(json, "printer_type")
-        value.try { |type| TYPES[type]? } || value
+        value.try { |type| Dictionary.printer_type_name(type) || type }
       end
     end
 

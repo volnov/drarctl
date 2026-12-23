@@ -123,7 +123,7 @@ drarctl auth logout
 
 drarctl info
 
-drarctl printers list [--limit=N] [--status=STATUS] [--type=TYPE]
+drarctl printers list [--limit=N] [--status=STATUS] [--type=ID|NAME]
     [--manufacturer=ID|NAME] [--query=TEXT] [-S TEXT] [--search=TEXT]
     [--sort=SORT] [--web]
 drarctl printers create [--model=ID|NAME]
@@ -135,7 +135,7 @@ drarctl printers delete <id>
 drarctl printer-manufacturers list [--limit=N] [--query=TEXT] [-S TEXT]
     [--search=TEXT] [--sort=SORT] [--web]
 drarctl printer-models list [--limit=N] [--since=ID]
-    [--manufacturer=ID|NAME] [--type=TYPE] [--query=TEXT] [-S TEXT]
+    [--manufacturer=ID|NAME] [--type=ID|NAME] [--query=TEXT] [-S TEXT]
     [--search=TEXT] [--sort=SORT] [--web]
 
 drarctl requests list [--limit=N]
@@ -269,7 +269,8 @@ Values the API constrains are checked first: `requests list --type` and `--reque
 `veteran` or `special`, `--state` takes `archived`, `active` or `all` (the
 friendly spelling of the fulfillment-requests `archived` filter),
 `--limit` (on every list, local or API-backed), the id and size filters and
-the `<id>` of `get`, `delete` and `update` need a positive number, and
+the `<id>` of `get`, `delete` and `update` need a positive number (the ids up to
+the API's 64-bit range), and
 `--day-start`/`--day-finish` on `requests`, `fulfillment-requests` and
 `fulfillment-reports` need a `YYYY-MM-DD` date, with `--day-start` not after
 `--day-finish`. The dates are inclusive and sent to the API as `day_start` and
@@ -281,7 +282,8 @@ or `maintenance`), `--type` (`FDM` or `SLA`, case-insensitively, or the type id
 `printer-models list` takes the same `--type` values, a `--manufacturer`
 that is a positive id or a manufacturer name, and a non-negative `--since`.
 A name or id that matches no manufacturer shows an empty list. A bad value stops
-with a usage error (exit `2`) before the API is called or `--web` opens.
+with a usage error (exit `2`) before the API is called or `--web` opens. A
+create reports every missing required flag at once.
 
 `printers create` takes `--model=ID|NAME`, a printer model id or name. It reads
 the model from the printer-model catalog and sends the full printer payload:
@@ -393,19 +395,22 @@ curated format as `fulfillment-requests get`.
 `--quality-check-comment=TEXT`. It sends only the flags given, requires at
 least one field, refuses empty flag values, and validates non-negative
 quantities and durations, positive printer model ids and boolean flags before
-the API call. The API limits the quality check comment to 2000 characters. Any
-`--touch` value refreshes `updated_at`, as the API does. The updated request is
-printed in the same curated format as `fulfillment-requests get`. It needs the
+the API call. It refuses a quality check comment longer than 2000 characters
+before the API call. Any `--touch` value refreshes `updated_at`, as the API
+does. The updated request is printed in the same curated format as
+`fulfillment-requests get`. It needs the
 `manage:requests` scope; a `404` says when the request may be missing or the
 session may lack that scope, and how to sign in again.
 `fulfillment-requests cancel <id>` cancels one of the account's fulfillment
 requests, optionally archiving it with `--archived[=BOOL]`. It needs the
 `manage:requests` scope and prints the cancelled request in the same curated
-format as `fulfillment-requests get`.
+format as `fulfillment-requests get`; a `404` explains the missing record, a
+state that cannot be cancelled, or the missing scope.
 `fulfillment-requests archive <id>` archives one fulfillment request with a
 `PUT` of `{"archived":true}`, prints the updated curated record and needs the
-`manage:requests` scope. Archiving an active request cancels it, resets its
-reserved, printed and shipped quantities to the shipped quantity, and turns it
+`manage:requests` scope; a `404` is explained like `cancel`. Archiving an active
+request cancels it, resets its reserved, printed and shipped quantities to the
+shipped quantity, and turns it
 `fulfilled` instead when the shipped quantity covers a positive reserved
 quantity. Terminal states keep their state. `update --archived=false` only
 clears the flag; it does not restore a cancelled request.
@@ -416,19 +421,23 @@ WEBM audio formats and refuses unreadable, empty, unsupported or 100 MB-or-large
 files before the API call. `fulfillment-requests remove-image <attachment-id>`
 deletes one quality check attachment and prints its id. Both commands need the
 `manage:requests` scope.
+`fulfillment-reports get` prints the scalar fields as a table, with nested
+resources as sections in text; JSON and markdown keep every field.
 `fulfillment-reports create` adds a fulfillment report to a fulfillment request.
 It takes `--fulfillment-request-id=ID` and `--quantity=N` (1 to 100000), plus
 optional `--comment=TEXT` (max 2000 characters). It validates the flags before
 the API call, needs the `manage:requests` scope and prints the created report
-in the same format as `fulfillment-reports get`.
+in the same format as `fulfillment-reports get`; a `404` explains the missing
+request or scope.
 `fulfillment-reports update <id>` edits one fulfillment report with any of
 `--ttn=TEXT`, `--shipping-method=METHOD`, `--quantity=N` (1 to 100000) and
 `--comment=TEXT` (max 2000 characters). It sends only the flags given with a
 `PUT` to `/api/fulfillment_reports/:id`, requires at least one field and
 validates TTN characters, shipping method names, quantities and comments before
 the API call. It needs the `manage:requests` scope and prints the updated report
-returned by the API. The shipping method and TTN can also be added through the
-fulfillment report's tracking entries.
+returned by the API; a `404` explains the missing report or scope. The shipping
+method and TTN can also be added through the fulfillment report's tracking
+entries.
 `fulfillment-reports attach-image <id> --file=PATH` uploads one image as a
 multipart attachment and prints the created attachment record. Run it once per
 file. It accepts the API's image formats (PNG, GIF, HEIC, HEIF, JPG, TIFF, BMP,
@@ -439,8 +448,10 @@ prints its id. Both commands need the `manage:requests` scope.
 `notifications list` shows the account's notifications, and `--unread` (or
 `--unread=true`) asks the active endpoint for the unread ones while
 `--unread=false` reads the inbox; `get` and `read` work on one received
-notification. They need the `notifications` scope, which `auth login --scope`
-can add when the OAuth client allows it.
+notification. `get` prints the same inbox fields as `list` plus the poll
+options as their titles, never the nested notification JSON. They need the
+`notifications` scope, which `auth login --scope` can add when the OAuth client
+allows it.
 Apart from signing in and out, the fulfillment-request create, update, cancel,
 archive and image mutations, the fulfillment-report create, update and image
 mutations, the printer mutations (`printers create`, `update` and `delete`), the

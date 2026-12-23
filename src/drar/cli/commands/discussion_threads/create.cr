@@ -29,6 +29,7 @@ module Drar
       end
 
       def run(options : Options, output : IO) : Int32
+        require_flags(options, "discussable-type", "discussable-id", "title", "content")
         fields = {
           "discussable_type" => required_choice(options, "discussable-type", DISCUSSABLE_TYPES),
           "discussable_id"   => required(options, "discussable-id"),

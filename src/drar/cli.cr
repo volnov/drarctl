@@ -304,6 +304,11 @@ module Drar
     end
 
     private def execute(command : Command, options : Options, output : IO, error : IO) : Int32
+      # Resolve the format first: a bad --format must not let a command read
+      # or change anything it cannot print. A command that answers in plain
+      # text, or a list opening the web app, does not use it.
+      web = options.flags.declared?("web") && options.flags.set?("web")
+      options.formatter if command.formats_output? && !web
       command.run options, output
     rescue ex : Drar::UnauthorizedError
       raise RefusedCredentialError.new(refused_message(options.api_url), cause: ex)
