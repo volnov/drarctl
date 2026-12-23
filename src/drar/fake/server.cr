@@ -1469,36 +1469,60 @@ module Drar
         JSON::Any.new(nil)
       end
 
-      # `POST /api/attachments`: uploads one quality check file to a
-      # fulfillment request.
+      # The attachment name each record type accepts.
+      ATTACHMENT_NAMES = {
+        "FulfillmentRequest" => "quality_checks",
+        "FulfillmentReport"  => "images",
+      }
+
+      # `POST /api/attachments`: uploads one quality check file to a fulfillment
+      # request or one image to a fulfillment report.
       private def create_attachment(context : HTTP::Server::Context, request : HTTP::Request, body : String?) : Nil
         parsed = attachment_upload(request, body)
         return error(context, HTTP::Status::BAD_REQUEST, "invalid payload") unless parsed
 
         fields, filename, content_type, size = parsed
         errors = attachment_upload_errors(fields)
-        record_type = fields["record_type"]?
-        record_id = attachment_record_id(fields)
-
-        if errors.empty?
-          if record_type == "FulfillmentRequest" && record_id
-            request_record = fulfillment_request_records.find { |entry| entry["id"]?.try(&.as_i64?) == record_id }
-            return attachment_not_found(context) unless request_record
-          end
-          add_attachment_file_errors(errors, filename, content_type, size)
-        end
         return invalid(context, errors) unless errors.empty?
 
-        request_record = fulfillment_request_records.find { |entry| entry["id"]?.try(&.as_i64?) == record_id }
-        return attachment_not_found(context) unless request_record
+        record_type = fields["record_type"]?
+        record_id = attachment_record_id(fields)
+        return error(context, HTTP::Status::BAD_REQUEST, "invalid payload") unless record_type && record_id
 
-        if filename && content_type
-          now = Time.utc.to_rfc3339
-          record = build_attachment_record(filename, content_type, size, now)
-          attachment_records << record
-          add_quality_check(request_record, record, now)
-          context.response.status = HTTP::Status::CREATED
-          context.response.print(record.to_json)
+        record = find_attachment_record(record_type, record_id)
+        return attachment_not_found(context) unless record
+
+        errors = attachment_file_errors(fields, filename, content_type, size)
+        return invalid(context, errors) unless errors.empty?
+        return unless filename && content_type
+
+        now = Time.utc.to_rfc3339
+        attachment = build_attachment_record(filename, content_type, size, now)
+        attachment_records << attachment
+        attach_to_record(record, record_type, attachment, now)
+        context.response.status = HTTP::Status::CREATED
+        context.response.print(attachment.to_json)
+      end
+
+      private def find_attachment_record(record_type : String, record_id : Int64) : JSON::Any?
+        records = case record_type
+                  when "FulfillmentRequest" then fulfillment_request_records
+                  when "FulfillmentReport"  then fulfillment_report_records
+                  else                           return
+                  end
+
+        records.find { |entry| entry["id"]?.try(&.as_i64?) == record_id }
+      end
+
+      private def attach_to_record(
+        record : JSON::Any,
+        record_type : String,
+        attachment : JSON::Any,
+        now : String,
+      ) : Nil
+        case record_type
+        when "FulfillmentRequest" then add_quality_check(record, attachment, now)
+        when "FulfillmentReport"  then add_report_image(record, attachment)
         end
       end
 
@@ -1537,7 +1561,7 @@ module Drar
         record_type = fields["record_type"]?
         if record_type.nil? || record_type.empty?
           add_field_error(errors, "record_type", "presence", "is missing")
-        elsif record_type != "FulfillmentRequest"
+        elsif !ATTACHMENT_NAMES.has_key?(record_type)
           add_field_error(errors, "record_type", "values", "does not have a valid value")
         end
 
@@ -1551,7 +1575,7 @@ module Drar
         name = fields["name"]?
         if name.nil? || name.empty?
           add_field_error(errors, "name", "presence", "is missing")
-        elsif name != "quality_checks"
+        elsif record_type && (expected = ATTACHMENT_NAMES[record_type]?) && name != expected
           add_field_error(errors, "name", "values", "does not have a valid value")
         end
 
@@ -1565,24 +1589,33 @@ module Drar
         text.to_i64?
       end
 
-      private def add_attachment_file_errors(
-        errors : Hash(String, Array(Tuple(String, String))),
+      private def attachment_file_errors(
+        fields : Hash(String, String),
         filename : String?,
         content_type : String?,
         size : Int64,
-      ) : Nil
+      ) : Hash(String, Array(Tuple(String, String)))
+        errors = Hash(String, Array(Tuple(String, String))).new
         if filename.nil? || filename.empty?
           add_field_error(errors, "base", "no_file", "No file provided")
-          return
+          return errors
         end
 
+        field = fields["name"]? || "images"
         media_type = content_type || "application/octet-stream"
-        if !Client::ATTACHMENT_CONTENT_TYPES.values.includes?(media_type)
-          add_field_error(errors, "quality_checks", "content_type_invalid", "has an invalid content type")
+        allowed = if fields["record_type"]? == "FulfillmentReport"
+                    Client::ATTACHMENT_IMAGE_CONTENT_TYPES
+                  else
+                    Client::ATTACHMENT_CONTENT_TYPES.values
+                  end
+        if !allowed.includes?(media_type)
+          add_field_error(errors, field, "content_type_invalid", "has an invalid content type")
         end
-        if size >= Client::ATTACHMENT_MAX_BYTES
-          add_field_error(errors, "quality_checks", "file_size_not_less_than", "is too large")
+        if fields["record_type"]? != "FulfillmentReport" && size >= Client::ATTACHMENT_MAX_BYTES
+          add_field_error(errors, field, "file_size_not_less_than", "is too large")
         end
+
+        errors
       end
 
       private def build_attachment_record(
@@ -1628,6 +1661,12 @@ module Drar
         target["quality_checks"] = JSON.parse((checks + [attachment]).to_json)
       end
 
+      private def add_report_image(report : JSON::Any, attachment : JSON::Any) : Nil
+        target = report.as_h
+        images = target["images"]?.try(&.as_a?) || [] of JSON::Any
+        target["images"] = JSON.parse((images + [attachment]).to_json)
+      end
+
       private def attachment_not_found(context : HTTP::Server::Context) : Nil
         context.response.status = HTTP::Status::NOT_FOUND
         context.response.print({
@@ -1636,7 +1675,7 @@ module Drar
         }.to_json)
       end
 
-      # `DELETE /api/attachments/:id`: removes one quality check attachment.
+      # `DELETE /api/attachments/:id`: removes one attachment.
       private def delete_attachment(context : HTTP::Server::Context, path : String) : Nil
         id = path.lchop("#{Client::ATTACHMENTS_PATH}/").to_i64?
         index = id ? attachment_records.index { |entry| entry["id"]?.try(&.as_i64?) == id } : nil
@@ -1644,14 +1683,23 @@ module Drar
 
         attachment = attachment_records.delete_at(index)
         attachment_id = attachment["id"]?.try(&.as_i64?)
-        fulfillment_request_records.each do |entry|
-          checks = entry["quality_checks"]?.try(&.as_a?)
-          next unless checks
-
-          kept = checks.reject { |check| check["id"]?.try(&.as_i64?) == attachment_id }
-          entry.as_h["quality_checks"] = JSON.parse(kept.to_json)
-        end
+        remove_attachment_from_records(fulfillment_request_records, "quality_checks", attachment_id)
+        remove_attachment_from_records(fulfillment_report_records, "images", attachment_id)
         context.response.print({"success" => true, "message" => "Success"}.to_json)
+      end
+
+      private def remove_attachment_from_records(
+        records : Array(JSON::Any),
+        field : String,
+        attachment_id : Int64?,
+      ) : Nil
+        records.each do |entry|
+          items = entry[field]?.try(&.as_a?)
+          next unless items
+
+          kept = items.reject { |item| item["id"]?.try(&.as_i64?) == attachment_id }
+          entry.as_h[field] = JSON.parse(kept.to_json)
+        end
       end
 
       private def update_printer(context : HTTP::Server::Context, path : String, body : String?) : Nil

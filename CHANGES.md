@@ -28,6 +28,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `fulfillment-reports update <id>` edits a fulfillment report's TTN, shipping
   method, quantity sent and comment (scope `manage:requests`), validates its
   flags before the API call and prints the updated report.
+- `fulfillment-reports attach-image <id> --file=PATH` uploads one image to a
+  fulfillment report and `remove-image <attachment-id>` deletes one (both scope
+  `manage:requests`). Attach validates image type and size before the API call
+  and prints the attachment.
 - `fulfillment-requests update <id>` edits reserved and printed quantities,
   archive state, print time, printer model, touch and quality check comment
   (scope `manage:requests`) and prints the updated curated record. It needs at
@@ -78,7 +82,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Drar::Fake::Server`, an in-process stand-in for the API used by the tests.
   It answers `POST /api/fulfillment_requests`, `PUT /api/fulfillment_requests/:id`,
   `POST /api/fulfillment_reports`, `PUT /api/fulfillment_reports/:id` and
-  `POST`/`DELETE /api/attachments`, validating fields like the API.
+  `POST`/`DELETE /api/attachments` (including fulfillment-report images),
+  validating fields like the API.
 - Public test entrypoints `require "drarctl/fake"` and
   `require "drarctl/cli/test_helper"`, plus `examples/fake_server.cr` and a
   README testing guide.

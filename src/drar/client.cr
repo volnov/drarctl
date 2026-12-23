@@ -221,11 +221,12 @@ module Drar
     CONNECT_TIMEOUT = 10.seconds
     READ_TIMEOUT    = 60.seconds
 
-    # Quality check attachments must be smaller than 100 MB, like the API.
+    # Local uploads are capped at the API's 100 MB bound. Report images have no
+    # API size rule, but the CLI refuses 100 MB-or-larger files to bound uploads.
     ATTACHMENT_MAX_BYTES = 100_i64 * 1024 * 1024
 
-    # The media types the API accepts for fulfillment request quality checks,
-    # keyed by lowercase extension.
+    # The media types the API accepts for fulfillment request quality checks
+    # and fulfillment report images, keyed by lowercase extension.
     ATTACHMENT_CONTENT_TYPES = {
       ".avif" => "image/avif",
       ".bmp"  => "image/bmp",
@@ -253,16 +254,27 @@ module Drar
       ".weba" => "audio/webm",
     }
 
+    # The image content types fulfillment report images accept.
+    ATTACHMENT_IMAGE_CONTENT_TYPES = ATTACHMENT_CONTENT_TYPES.values.select(&.starts_with?("image/")).uniq!
+
     # The content type for a local attachment filename, or `nil` when its
     # extension is not one the API accepts.
     def self.attachment_content_type(filename : String) : String?
       ATTACHMENT_CONTENT_TYPES[File.extname(filename).downcase]?
     end
 
+    # The content type for a local image filename, or `nil` when its extension
+    # is not one the API accepts for images.
+    def self.image_attachment_content_type(filename : String) : String?
+      content_type = attachment_content_type(filename)
+      content_type if content_type && ATTACHMENT_IMAGE_CONTENT_TYPES.includes?(content_type)
+    end
+
     # Checks a local upload before any request: supported extension, readable
     # file, non-empty and under the API's size limit. Returns its content type.
-    def self.validate_attachment_file(path : String) : String
-      content_type = attachment_content_type(path)
+    # With *images_only*, video and audio extensions are refused too.
+    def self.validate_attachment_file(path : String, *, images_only : Bool = false) : String
+      content_type = images_only ? image_attachment_content_type(path) : attachment_content_type(path)
       raise Error.new("the file #{path} has an unsupported file type") unless content_type
 
       info = begin
@@ -702,11 +714,33 @@ module Drar
     # fulfillment request's quality check.
     def attach_fulfillment_request_image(id : String | Int32, path : String) : JSON::Any
       content_type = self.class.validate_attachment_file(path)
+      attachment = upload_attachment("FulfillmentRequest", id, "quality_checks", path, content_type)
+      invalidate_cache(FULFILLMENT_REQUESTS_PATH)
+      attachment
+    end
+
+    # `POST /api/attachments`: uploads a local image as one of the fulfillment
+    # report's images.
+    def attach_fulfillment_report_image(id : String | Int32, path : String) : JSON::Any
+      content_type = self.class.validate_attachment_file(path, images_only: true)
+      attachment = upload_attachment("FulfillmentReport", id, "images", path, content_type)
+      invalidate_cache(FULFILLMENT_REPORTS_PATH)
+      invalidate_cache(FULFILLMENT_REQUESTS_PATH)
+      attachment
+    end
+
+    private def upload_attachment(
+      record_type : String,
+      id : String | Int32,
+      name : String,
+      path : String,
+      content_type : String,
+    ) : JSON::Any
       io = IO::Memory.new
       builder = HTTP::FormData::Builder.new(io)
-      builder.field("record_type", "FulfillmentRequest")
+      builder.field("record_type", record_type)
       builder.field("record_id", id.to_s)
-      builder.field("name", "quality_checks")
+      builder.field("name", name)
 
       begin
         File.open(path, "rb") do |file|
@@ -725,7 +759,6 @@ module Drar
         raw_body: io.to_s,
         content_type: builder.content_type,
       )
-      invalidate_cache(FULFILLMENT_REQUESTS_PATH)
       JSON.parse(response.body)
     end
 
@@ -733,6 +766,7 @@ module Drar
     def delete_attachment(id : String | Int32) : JSON::Any
       response = auth_request("DELETE", "#{ATTACHMENTS_PATH}/#{URI.encode_path_segment(id.to_s)}")
       invalidate_cache(FULFILLMENT_REQUESTS_PATH)
+      invalidate_cache(FULFILLMENT_REPORTS_PATH)
       JSON.parse(response.body)
     rescue JSON::ParseException
       JSON.parse(%({"success":true}))

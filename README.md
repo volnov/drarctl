@@ -135,6 +135,8 @@ drarctl fulfillment-reports create --fulfillment-request-id=ID --quantity=N
     [--comment=TEXT]
 drarctl fulfillment-reports update <id> [--ttn=TEXT]
     [--shipping-method=METHOD] [--quantity=N] [--comment=TEXT]
+drarctl fulfillment-reports attach-image <id> --file=PATH
+drarctl fulfillment-reports remove-image <attachment-id>
 
 drarctl discussion-threads list --discussable-type=TYPE --discussable-id=ID
     [--page=N] [--limit=N] [--sort=SORT] [--web]
@@ -369,16 +371,23 @@ validates TTN characters, shipping method names, quantities and comments before
 the API call. It needs the `manage:requests` scope and prints the updated report
 returned by the API. The shipping method and TTN can also be added through the
 fulfillment report's tracking entries.
+`fulfillment-reports attach-image <id> --file=PATH` uploads one image as a
+multipart attachment and prints the created attachment record. Run it once per
+file. It accepts the API's image formats (PNG, GIF, HEIC, HEIF, JPG, TIFF, BMP,
+WEBP, ICO, SVG, AVIF). To bound local uploads, the CLI refuses unreadable,
+empty, unsupported or 100 MB-or-larger files before the API call.
+`fulfillment-reports remove-image <attachment-id>` deletes one report image and
+prints its id. Both commands need the `manage:requests` scope.
 `notifications list` shows the account's notifications, and `--unread` (or
 `--unread=true`) asks the active endpoint for the unread ones while
 `--unread=false` reads the inbox; `get` and `read` work on one received
 notification. They need the `notifications` scope, which `auth login --scope`
 can add when the OAuth client allows it.
 Apart from signing in and out, the fulfillment-request create, update, cancel,
-archive and image mutations, the fulfillment-report create and update, the
-printer mutations (`printers create`, `update` and `delete`), the discussion
-mutations, the notification `read` update, and the session file a refresh writes
-back, the tool only reads.
+archive and image mutations, the fulfillment-report create, update and image
+mutations, the printer mutations (`printers create`, `update` and `delete`), the
+discussion mutations, the notification `read` update, and the session file a
+refresh writes back, the tool only reads.
 
 An access token is refreshed with `grant_type=refresh_token` when it has
 expired, or when a `401` arrives for a token whose expiry was never learned; a
