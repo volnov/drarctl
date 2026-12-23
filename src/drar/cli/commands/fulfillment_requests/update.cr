@@ -52,15 +52,36 @@ module Drar
         flags.on parser, "--quality-check-comment=TEXT", "Pressman comment on the quality check (max 2000 characters)"
       end
 
+      # What a 404 from the update endpoint can mean: the API hides a record
+      # that is not the account's and a token without the write scope.
+      NOT_FOUND_HINT = "hint: the API answers 404 when the fulfillment request is missing or belongs to " \
+                       "another account, or when the session lacks the manage:requests scope; " \
+                       "check 'drarctl auth me' and run 'drarctl auth login' to sign in again"
+
       def run(options : Options, output : IO) : Int32
         id = id_argument(options)
         fields = update_fields(options)
         raise UsageError.new("fulfillment-requests update needs at least one field") if fields.empty?
 
-        json = options.client.update_fulfillment_request(id, fields)
+        json = update(options.client, id, fields)
         options.formatter.single output, FulfillmentRequestRecords.record(json)
 
         EXIT_SUCCESS
+      end
+
+      # Sends the update, explaining a 404: a bare "Not Found" hides both a
+      # record the account cannot see and a token without manage:requests.
+      private def update(client : Client, id : String, fields : Hash(String, String | Int32 | Int64 | Bool)) : JSON::Any
+        client.update_fulfillment_request(id, fields)
+      rescue ex : ClientError
+        raise ex unless ex.response.try(&.status.not_found?)
+
+        raise ClientError.new(
+          "#{ex.message}\n#{NOT_FOUND_HINT}",
+          cause: ex,
+          response: ex.response,
+          field_errors: ex.field_errors,
+        )
       end
 
       # The flags that were passed, keyed by API field, refusing empty and

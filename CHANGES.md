@@ -373,6 +373,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `fulfillment_request`, `printer`, `manufacturer`, `model`, `product`, `ttn`,
   `sku`, `slug`, `branch`, `branches`, `*_id`, `*_ids`) like `id` in lists and
   details; plain output is unchanged.
+- `fulfillment-requests update` explains a `404` from the API: the request may
+  be missing or another account's, or the session may lack `manage:requests`;
+  it names the scope and how to sign in again.
+- The fake server applies only `archived` when updating a cancelled fulfillment
+  request, matching the API.
 - `printer-models list` reads the filament size from the API's `size` field, so
   the `FILAMENT_SIZE` column is not blank for real responses.
 - The session no longer needs a daily sign-in: the 90-day refresh token is kept

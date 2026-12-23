@@ -768,6 +768,7 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
       assert_equal 1, code
       assert_empty output
       assert_match "unknown record", error
+      refute_includes error, "manage:requests"
     end
   end
 
@@ -1330,7 +1331,51 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
       assert_equal 1, code
       assert_empty output
       assert_match "unknown record", error
+      assert_includes error, "manage:requests"
       assert_equal "/api/fulfillment_requests/999", server.calls.last.path
+    end
+  end
+
+  def test_update_404_explains_the_missing_record_and_the_write_scope
+    with_server do |server|
+      server.path_failures["/api/fulfillment_requests/10"] = {HTTP::Status::NOT_FOUND, %({"success":false,"error":{"code":"not_found","message":"Not Found"}})}
+
+      code, output, error = run_cli(
+        ["fulfillment-requests", "update", "10", "--reserved=10"],
+        api_env(server),
+      )
+
+      assert_equal 1, code
+      assert_empty output
+      assert_includes error, "Not Found"
+      assert_includes error, "manage:requests"
+      assert_includes error, "drarctl auth login"
+      refute_includes error, server.access_token
+    end
+  end
+
+  def test_update_of_a_cancelled_fulfillment_request_applies_only_archived
+    with_server do |server|
+      server.fulfillment_request_records.clear
+      server.fulfillment_request_records << JSON.parse(%({"id": 10, "state": "cancelled", "request": {"id": 1}, "archived": false, "reserved": 4, "printed": 2, "shipped": 1, "created_at": "2026-11-30T10:00:00Z", "updated_at": "2026-11-30T10:00:00Z"}))
+
+      code, _output, error = run_cli(
+        ["fulfillment-requests", "update", "10", "--reserved=9", "--archived"],
+        api_env(server),
+      )
+
+      assert_equal 0, code
+      assert_empty error
+      call = server.calls.last
+      assert_equal "PUT", call.method
+      assert_equal "/api/fulfillment_requests/10", call.path
+      body = JSON.parse(call.body.not_nil!)
+      assert_equal %w[archived reserved], body.as_h.keys.sort!
+      assert_equal 9, body["reserved"].as_i
+      assert_equal true, body["archived"].as_bool
+      stored = server.fulfillment_request_records.first
+      assert_equal 4, stored["reserved"].as_i
+      assert_equal true, stored["archived"].as_bool
     end
   end
 

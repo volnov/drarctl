@@ -1418,7 +1418,9 @@ module Drar
 
       private def apply_fulfillment_request_update(record : JSON::Any, hash : Hash(String, JSON::Any)) : Nil
         target = record.as_h
-        FULFILLMENT_REQUEST_UPDATE_FIELDS.each do |field, key|
+        # A cancelled request keeps only the archive flag, as the API does.
+        fields = target["state"]?.try(&.as_s?) == "cancelled" ? {"archived" => "archived"} : FULFILLMENT_REQUEST_UPDATE_FIELDS
+        fields.each do |field, key|
           value = hash[field]?
           next unless value
           target[key] = fulfillment_request_update_value(field, value)

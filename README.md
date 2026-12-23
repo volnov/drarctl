@@ -390,7 +390,8 @@ quantities and durations, positive printer model ids and boolean flags before
 the API call. The API limits the quality check comment to 2000 characters. Any
 `--touch` value refreshes `updated_at`, as the API does. The updated request is
 printed in the same curated format as `fulfillment-requests get`. It needs the
-`manage:requests` scope.
+`manage:requests` scope; a `404` says when the request may be missing or the
+session may lack that scope, and how to sign in again.
 `fulfillment-requests cancel <id>` cancels one of the account's fulfillment
 requests, optionally archiving it with `--archived[=BOOL]`. It needs the
 `manage:requests` scope and prints the cancelled request in the same curated
@@ -791,7 +792,6 @@ way, including the raw validation body that normal errors summarize as field
 bullets. The User-Agent (`drarctl/v<version> (<os>/<arch>)`, for example
 `drarctl/v0.1.0 (linux/amd64)`) is visible in the request headers. The payload
 stays on stdout, so a verbose run still composes with `jq` or a file redirect.
-
 ```shell
 drarctl requests list --verbose
 ```
