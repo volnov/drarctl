@@ -1289,4 +1289,236 @@ class ClientTest < Minitest::Test
       assert_equal "cancelled", cancelled["state"].as_s
     end
   end
+
+  private def with_fulfillment_request_state(
+    server : Drar::Fake::Server,
+    state : String,
+    archived : Bool,
+    reserved : Int32 = 4,
+    printed : Int32 = 2,
+    shipped : Int32 = 1,
+  ) : Nil
+    server.fulfillment_request_records.clear
+    server.fulfillment_request_records << JSON.parse(
+      %({"id": 10, "state": "#{state}", "request": {"id": 1}, "archived": #{archived}, "reserved": #{reserved}, "printed": #{printed}, "shipped": #{shipped}, "created_at": "2026-11-30T10:00:00Z", "updated_at": "2026-11-30T10:00:00Z"}),
+    )
+  end
+
+  def test_archive_fulfillment_request_puts_archived_true_and_returns_the_record
+    Drar::Fake::Server.run do |server|
+      with_fulfillment_request_state(server, "accepted", false)
+
+      updated = server.client.archive_fulfillment_request(10)
+
+      assert_equal 1, server.calls.size
+      call = server.calls.last
+      assert_equal "PUT", call.method
+      assert_equal "/api/fulfillment_requests/10", call.path
+      assert_equal "Bearer fake-access-token", call.headers["Authorization"]?
+      assert_equal %({"archived":true}), call.body
+      assert_equal 10, updated["id"].as_i
+      assert_equal true, updated["archived"].as_bool
+      assert_equal "cancelled", updated["state"].as_s
+      assert_equal 1, updated["reserved"].as_i
+      assert_equal 1, updated["printed"].as_i
+      assert_equal 1, updated["shipped"].as_i
+      stored = server.fulfillment_request_records.first
+      assert_equal true, stored["archived"].as_bool
+      assert_equal "cancelled", stored["state"].as_s
+      assert_equal 1, stored["reserved"].as_i
+      assert_equal 1, stored["printed"].as_i
+      assert_equal 1, stored["shipped"].as_i
+    end
+  end
+
+  def test_archive_fulfillment_request_accepts_a_string_id
+    Drar::Fake::Server.run do |server|
+      with_fulfillment_request_state(server, "application", false)
+
+      updated = server.client.archive_fulfillment_request("10")
+
+      assert_equal 1, server.calls.size
+      call = server.calls.last
+      assert_equal "PUT", call.method
+      assert_equal "/api/fulfillment_requests/10", call.path
+      assert_equal %({"archived":true}), call.body
+      assert_equal 10, updated["id"].as_i
+      assert_equal true, updated["archived"].as_bool
+      assert_equal "cancelled", updated["state"].as_s
+      assert_equal 1, updated["reserved"].as_i
+      assert_equal 1, updated["printed"].as_i
+      assert_equal 1, updated["shipped"].as_i
+      stored = server.fulfillment_request_records.first
+      assert_equal true, stored["archived"].as_bool
+      assert_equal "cancelled", stored["state"].as_s
+      assert_equal 1, stored["reserved"].as_i
+      assert_equal 1, stored["printed"].as_i
+      assert_equal 1, stored["shipped"].as_i
+    end
+  end
+
+  def test_archive_fulfillment_request_of_an_unknown_id_raises_client_error
+    Drar::Fake::Server.run do |server|
+      error = assert_raises(Drar::ClientError) do
+        server.client.archive_fulfillment_request(999)
+      end
+
+      assert_instance_of Drar::ClientError, error
+      assert_equal 404, error.response.try(&.status_code)
+      assert_match "unknown record", error.message.to_s
+      assert_equal 1, server.calls.size
+      call = server.calls.last
+      assert_equal "PUT", call.method
+      assert_equal "/api/fulfillment_requests/999", call.path
+      assert_equal %({"archived":true}), call.body
+    end
+  end
+
+  def test_fake_server_archiving_an_active_fulfillment_request_cancels_it
+    ["application", "accepted"].each do |state|
+      Drar::Fake::Server.run do |server|
+        with_fulfillment_request_state(server, state, false)
+
+        updated = server.client.update_fulfillment_request(10, archived: true)
+
+        assert_equal true, updated["archived"].as_bool, state
+        assert_equal "cancelled", updated["state"].as_s, state
+        assert_equal 1, updated["reserved"].as_i, state
+        assert_equal 1, updated["printed"].as_i, state
+        assert_equal 1, updated["shipped"].as_i, state
+        stored = server.fulfillment_request_records.first
+        assert_equal true, stored["archived"].as_bool, state
+        assert_equal "cancelled", stored["state"].as_s, state
+        assert_equal 1, stored["reserved"].as_i, state
+        assert_equal 1, stored["printed"].as_i, state
+        assert_equal 1, stored["shipped"].as_i, state
+      end
+    end
+  end
+
+  def test_fake_server_archiving_a_fully_shipped_accepted_request_fulfills_it
+    Drar::Fake::Server.run do |server|
+      with_fulfillment_request_state(server, "accepted", false, reserved: 1, printed: 0, shipped: 200)
+
+      updated = server.client.update_fulfillment_request(10, archived: true)
+
+      assert_equal true, updated["archived"].as_bool
+      assert_equal "fulfilled", updated["state"].as_s
+      assert_equal 200, updated["reserved"].as_i
+      assert_equal 200, updated["printed"].as_i
+      assert_equal 200, updated["shipped"].as_i
+      stored = server.fulfillment_request_records.first
+      assert_equal true, stored["archived"].as_bool
+      assert_equal "fulfilled", stored["state"].as_s
+      assert_equal 200, stored["reserved"].as_i
+      assert_equal 200, stored["printed"].as_i
+      assert_equal 200, stored["shipped"].as_i
+    end
+  end
+
+  def test_fake_server_archiving_a_fully_shipped_application_request_at_the_reserved_boundary_fulfills_it
+    Drar::Fake::Server.run do |server|
+      with_fulfillment_request_state(server, "application", false, reserved: 4, printed: 2, shipped: 4)
+
+      updated = server.client.update_fulfillment_request(10, archived: true)
+
+      assert_equal true, updated["archived"].as_bool
+      assert_equal "fulfilled", updated["state"].as_s
+      assert_equal 4, updated["reserved"].as_i
+      assert_equal 4, updated["printed"].as_i
+      assert_equal 4, updated["shipped"].as_i
+      stored = server.fulfillment_request_records.first
+      assert_equal true, stored["archived"].as_bool
+      assert_equal "fulfilled", stored["state"].as_s
+      assert_equal 4, stored["reserved"].as_i
+      assert_equal 4, stored["printed"].as_i
+      assert_equal 4, stored["shipped"].as_i
+    end
+  end
+
+  def test_fake_server_archiving_an_active_request_with_zero_reserved_cancels_it
+    Drar::Fake::Server.run do |server|
+      with_fulfillment_request_state(server, "accepted", false, reserved: 0, printed: 0, shipped: 3)
+
+      updated = server.client.update_fulfillment_request(10, archived: true)
+
+      assert_equal true, updated["archived"].as_bool
+      assert_equal "cancelled", updated["state"].as_s
+      assert_equal 3, updated["reserved"].as_i
+      assert_equal 3, updated["printed"].as_i
+      assert_equal 3, updated["shipped"].as_i
+      stored = server.fulfillment_request_records.first
+      assert_equal true, stored["archived"].as_bool
+      assert_equal "cancelled", stored["state"].as_s
+      assert_equal 3, stored["reserved"].as_i
+      assert_equal 3, stored["printed"].as_i
+      assert_equal 3, stored["shipped"].as_i
+    end
+  end
+
+  def test_fake_server_archiving_a_terminal_fulfillment_request_keeps_its_state_and_counters
+    ["fulfilled", "cancelled", "rejected"].each do |state|
+      Drar::Fake::Server.run do |server|
+        with_fulfillment_request_state(server, state, false)
+
+        updated = server.client.update_fulfillment_request(10, archived: true)
+
+        assert_equal true, updated["archived"].as_bool, state
+        assert_equal state, updated["state"].as_s, state
+        assert_equal 4, updated["reserved"].as_i, state
+        assert_equal 2, updated["printed"].as_i, state
+        assert_equal 1, updated["shipped"].as_i, state
+        stored = server.fulfillment_request_records.first
+        assert_equal true, stored["archived"].as_bool, state
+        assert_equal state, stored["state"].as_s, state
+        assert_equal 4, stored["reserved"].as_i, state
+        assert_equal 2, stored["printed"].as_i, state
+        assert_equal 1, stored["shipped"].as_i, state
+      end
+    end
+  end
+
+  def test_fake_server_archiving_a_non_real_state_keeps_its_state_and_counters
+    Drar::Fake::Server.run do |server|
+      with_fulfillment_request_state(server, "approved", false)
+
+      updated = server.client.update_fulfillment_request(10, archived: true)
+
+      assert_equal true, updated["archived"].as_bool
+      assert_equal "approved", updated["state"].as_s
+      assert_equal 4, updated["reserved"].as_i
+      assert_equal 2, updated["printed"].as_i
+      assert_equal 1, updated["shipped"].as_i
+      stored = server.fulfillment_request_records.first
+      assert_equal true, stored["archived"].as_bool
+      assert_equal "approved", stored["state"].as_s
+      assert_equal 4, stored["reserved"].as_i
+      assert_equal 2, stored["printed"].as_i
+      assert_equal 1, stored["shipped"].as_i
+    end
+  end
+
+  def test_fake_server_unarchiving_a_fulfillment_request_keeps_its_state_and_counters
+    Drar::Fake::Server.run do |server|
+      with_fulfillment_request_state(server, "accepted", true)
+
+      updated = server.client.update_fulfillment_request(10, archived: false)
+
+      call = server.calls.last
+      assert_equal "PUT", call.method
+      assert_equal "/api/fulfillment_requests/10", call.path
+      assert_equal %({"archived":false}), call.body
+      assert_equal false, updated["archived"].as_bool
+      assert_equal "accepted", updated["state"].as_s
+      assert_equal 4, updated["reserved"].as_i
+      assert_equal 2, updated["printed"].as_i
+      assert_equal 1, updated["shipped"].as_i
+      stored = server.fulfillment_request_records.first
+      assert_equal false, stored["archived"].as_bool
+      assert_equal "accepted", stored["state"].as_s
+      assert_equal 4, stored["reserved"].as_i
+      assert_equal 2, stored["printed"].as_i
+      assert_equal 1, stored["shipped"].as_i
+    end
+  end
 end

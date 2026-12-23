@@ -123,6 +123,7 @@ drarctl fulfillment-requests update <id> [--reserved=N] [--printed=N]
     [--archived[=BOOL]] [--time-to-print=N] [--printer-model-id=ID]
     [--touch[=BOOL]] [--quality-check-comment=TEXT]
 drarctl fulfillment-requests cancel <id> [--archived[=BOOL]]
+drarctl fulfillment-requests archive <id>
 
 drarctl fulfillment-reports list [--limit=N]
     [--query=TEXT] [-S TEXT] [--search=TEXT] [--sort=SORT]
@@ -322,6 +323,13 @@ printed in the same curated format as `fulfillment-requests get`. It needs the
 requests, optionally archiving it with `--archived[=BOOL]`. It needs the
 `manage:requests` scope and prints the cancelled request in the same curated
 format as `fulfillment-requests get`.
+`fulfillment-requests archive <id>` archives one fulfillment request with a
+`PUT` of `{"archived":true}`, prints the updated curated record and needs the
+`manage:requests` scope. Archiving an active request cancels it, resets its
+reserved, printed and shipped quantities to the shipped quantity, and turns it
+`fulfilled` instead when the shipped quantity covers a positive reserved
+quantity. Terminal states keep their state. `update --archived=false` only
+clears the flag; it does not restore a cancelled request.
 `fulfillment-reports create` adds a fulfillment report to a fulfillment request.
 It takes `--fulfillment-request-id=ID` and `--quantity=N` (1 to 100000), plus
 optional `--comment=TEXT` (max 2000 characters). It validates the flags before
@@ -333,8 +341,8 @@ are added later through the fulfillment report's tracking entries.
 `--unread=false` reads the inbox; `get` and `read` work on one received
 notification. They need the `notifications` scope, which `auth login --scope`
 can add when the OAuth client allows it.
-Apart from signing in and out, the fulfillment-request create, update and
-cancel, the fulfillment-report create, the printer mutations (`printers create`,
+Apart from signing in and out, the fulfillment-request create, update, cancel
+and archive, the fulfillment-report create, the printer mutations (`printers create`,
 `update` and `delete`), the discussion mutations, the notification `read`
 update, and the session file a refresh writes back, the tool only reads.
 

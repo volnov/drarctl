@@ -626,6 +626,12 @@ module Drar
       cancel_fulfillment_request(id, hash)
     end
 
+    # `PUT /api/fulfillment_requests/:id` with `archived: true`: archives one
+    # of the account's fulfillment requests.
+    def archive_fulfillment_request(id : String | Int32) : JSON::Any
+      update_fulfillment_request(id, {"archived" => true})
+    end
+
     # `GET /api/fulfillment_reports`: one page of the account's fulfillment
     # reports, with the API's filters beside the page.
     def fulfillment_reports(

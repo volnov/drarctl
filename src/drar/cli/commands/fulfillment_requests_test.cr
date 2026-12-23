@@ -1859,4 +1859,290 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
       end
     end
   end
+
+  private def with_active_fulfillment_request(&)
+    with_server do |server|
+      server.fulfillment_request_records.clear
+      server.fulfillment_request_records << JSON.parse(
+        %({"id": 10, "state": "accepted", "request": {"id": 1, "internal": "nested-secret", "product": {"name_uk": "Tourniquet"}, "product_variant": {"sku": "MEGA", "slug": "Standard", "options": [{"variant": "Type", "variant_uk": "Тип", "variant_en": "Type", "value": "Standard", "value_uk": "Стандарт", "value_en": "Standard"}]}}, "archived": false, "unrelated": "top-level-secret", "reserved": 4, "printed": 2, "shipped": 1, "created_at": "2026-11-30T10:00:00Z", "updated_at": "2026-11-30T10:00:00Z"}),
+      )
+
+      yield server
+    end
+  end
+
+  def test_archive_is_registered_with_one_argument_and_usage
+    command = Drar::CLI::COMMANDS.find do |candidate|
+      candidate.resource == "fulfillment-requests" && candidate.action == "archive"
+    end
+
+    refute_nil command
+    assert command.not_nil!.arity.one?
+    assert_equal "<id>", command.not_nil!.usage_arguments
+  end
+
+  def test_archive_sends_one_put_with_archived_true_and_prints_the_curated_record
+    with_active_fulfillment_request do |server|
+      code, output, error = run_cli(
+        ["fulfillment-requests", "archive", "10"],
+        api_env(server),
+      )
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal 1, server.calls.size
+      call = server.calls.last
+      assert_equal "PUT", call.method
+      assert_equal "/api/fulfillment_requests/10", call.path
+      assert_equal "Bearer fake-access-token", call.headers["Authorization"]?
+      assert_equal %({"archived":true}), call.body
+
+      lines = output.lines
+      assert_equal(
+        %w[id state request product variant reserved printed shipped created_at updated_at],
+        lines.map(&.split(/\s+/, 2).first),
+      )
+      assert_equal "id          10", lines[0]
+      assert_equal "state       cancelled", lines[1]
+      assert_equal "request     1", lines[2]
+      assert_equal "product     Tourniquet", lines[3]
+      assert_equal "variant     MEGA (Тип: Стандарт)", lines[4]
+      assert_equal "reserved    1", lines[5]
+      assert_equal "printed     1", lines[6]
+      assert_equal "shipped     1", lines[7]
+      assert_equal "created_at  2026-11-30T10:00:00Z", lines[8]
+      assert lines[9].starts_with?("updated_at  ")
+      refute_includes output, "nested-secret"
+      refute_includes output, "top-level-secret"
+      refute_includes output, "archived"
+
+      get_code, get_output, get_error = run_cli(
+        ["fulfillment-requests", "get", "10"],
+        api_env(server),
+      )
+      assert_equal 0, get_code
+      assert_empty get_error
+      assert_equal get_output, output
+    end
+  end
+
+  def test_archive_in_json_is_one_curated_object
+    with_active_fulfillment_request do |server|
+      code, output, error = run_cli(
+        ["fulfillment-requests", "archive", "10", "--format=json"],
+        api_env(server),
+      )
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal 1, server.calls.size
+      parsed = JSON.parse(output)
+      assert_equal(
+        %w[id state request product variant reserved printed shipped created_at updated_at],
+        parsed.as_h.keys,
+      )
+      assert_equal "10", parsed["id"].as_s
+      assert_equal "cancelled", parsed["state"].as_s
+      assert_equal "1", parsed["request"].as_s
+      assert_equal "Tourniquet", parsed["product"].as_s
+      assert_equal "MEGA (Тип: Стандарт)", parsed["variant"].as_s
+      assert_equal "1", parsed["reserved"].as_s
+      assert_equal "1", parsed["printed"].as_s
+      assert_equal "1", parsed["shipped"].as_s
+      assert_equal "2026-11-30T10:00:00Z", parsed["created_at"].as_s
+      Time.parse_rfc3339(parsed["updated_at"].as_s)
+      refute_includes output, "nested-secret"
+      refute_includes output, "top-level-secret"
+      refute_includes output, "product_variant"
+
+      get_code, get_output, get_error = run_cli(
+        ["fulfillment-requests", "get", "10", "--format=json"],
+        api_env(server),
+      )
+      assert_equal 0, get_code
+      assert_empty get_error
+      assert_equal get_output, output
+    end
+  end
+
+  def test_archive_in_markdown_is_a_curated_table
+    with_active_fulfillment_request do |server|
+      code, output, error = run_cli(
+        ["fulfillment-requests", "archive", "10", "--format=markdown"],
+        api_env(server),
+      )
+      lines = output.chomp.split("\n")
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal 1, server.calls.size
+      assert_equal 3, lines.size
+      assert_includes lines[0], "| id "
+      assert_includes lines[0], "| state "
+      assert_includes lines[0], "| variant "
+      refute_includes lines[0], "archived"
+      assert_includes lines[2], "| 10  | cancelled |"
+      assert_includes lines[2], "| Tourniquet | MEGA (Тип: Стандарт) |"
+      assert_includes lines[2], "|        1 |       1 |       1 |"
+      refute_includes output, "nested-secret"
+
+      get_code, get_output, get_error = run_cli(
+        ["fulfillment-requests", "get", "10", "--format=markdown"],
+        api_env(server),
+      )
+      assert_equal 0, get_code
+      assert_empty get_error
+      assert_equal get_output, output
+    end
+  end
+
+  def test_archive_needs_one_argument_before_the_api_call
+    with_server do |server|
+      code, output, error = run_cli(
+        ["fulfillment-requests", "archive"],
+        api_env(server),
+      )
+
+      assert_equal 2, code
+      assert_empty output
+      assert_includes error, "fulfillment-requests archive needs one argument"
+      assert_empty server.calls
+    end
+  end
+
+  def test_archive_takes_one_argument
+    with_server do |server|
+      code, output, error = run_cli(
+        ["fulfillment-requests", "archive", "10", "11"],
+        api_env(server),
+      )
+
+      assert_equal 2, code
+      assert_empty output
+      assert_includes error, "fulfillment-requests archive takes one argument"
+      assert_empty server.calls
+    end
+  end
+
+  def test_archive_refuses_an_id_that_is_not_a_positive_number_before_the_api_call
+    ["0", "-1", "abc", "1.5", "2147483648"].each do |id|
+      with_server do |server|
+        code, output, error = run_cli(
+          ["fulfillment-requests", "archive", "--", id],
+          api_env(server),
+        )
+
+        assert_equal 2, code
+        assert_empty output
+        assert_equal "drarctl: fulfillment-requests archive id needs a positive number\n", error
+        assert_empty server.calls
+      end
+    end
+  end
+
+  def test_archive_without_credentials_exits_four_without_an_api_call
+    with_server do |server|
+      code, output, error = run_cli(
+        ["fulfillment-requests", "archive", "10"],
+        signed_out_env(server),
+      )
+
+      assert_equal 4, code
+      assert_empty output
+      assert_match "not signed in", error
+      assert_empty server.calls
+    end
+  end
+
+  def test_archive_with_a_refused_token_exits_four
+    with_active_fulfillment_request do |server|
+      code, output, error = run_cli(
+        ["fulfillment-requests", "archive", "10"],
+        api_env(server, "not-the-token"),
+      )
+
+      assert_equal 4, code
+      assert_empty output
+      assert_match "refused the credentials", error
+      assert_includes error, server.api_url
+    end
+  end
+
+  def test_archive_of_an_unknown_fulfillment_request_is_a_failure
+    with_server do |server|
+      code, output, error = run_cli(
+        ["fulfillment-requests", "archive", "999"],
+        api_env(server),
+      )
+
+      assert_equal 1, code
+      assert_empty output
+      assert_match "unknown record", error
+      assert_equal 1, server.calls.size
+      assert_equal "PUT", server.calls.last.method
+      assert_equal "/api/fulfillment_requests/999", server.calls.last.path
+    end
+  end
+
+  def test_archive_help_names_the_summary_and_the_global_flags_without_own_flags
+    code, output, error = run_cli(["fulfillment-requests", "archive", "--help"], no_env)
+
+    assert_equal 0, code
+    assert_empty error
+    assert_includes output, "Usage: drarctl fulfillment-requests archive <id> [flags]"
+    assert_includes output, "Archive a fulfillment request"
+    assert_includes output, "GLOBAL OPTIONS"
+    assert_includes output, "--format=FORMAT"
+    assert_includes output, "--verbose"
+    refute_includes output, "FULFILLMENT-REQUESTS ARCHIVE OPTIONS"
+    refute_includes output, "--archived"
+  end
+
+  def test_the_resource_help_lists_archive
+    code, output, error = run_cli(["fulfillment-requests", "--help"], no_env)
+
+    assert_equal 0, code
+    assert_empty error
+    assert_includes output, "archive:"
+    assert_includes output, "Archive a fulfillment request"
+  end
+
+  def test_the_program_help_and_resource_summary_mention_archive
+    code, output, error = run_cli(["--help"], no_env)
+
+    assert_equal 0, code
+    assert_empty error
+    summary_line = output.lines.find(&.includes?("fulfillment-requests:"))
+    assert summary_line, "the program help does not list fulfillment-requests"
+    assert_match /archive/i, summary_line.not_nil!
+
+    code, output, error = run_cli(["fulfillment-requests", "--help"], no_env)
+
+    assert_equal 0, code
+    assert_empty error
+    first_line = output.lines.find { |line| !line.strip.empty? }
+    assert first_line, "the resource help has no summary line"
+    assert_match /archive/i, first_line.not_nil!
+  end
+
+  def test_archive_rejects_command_specific_flags_before_the_api_call
+    command = Drar::CLI::COMMANDS.find do |candidate|
+      candidate.resource == "fulfillment-requests" && candidate.action == "archive"
+    end
+    refute_nil command, "fulfillment-requests archive should be registered"
+
+    [["--archived=false"], ["--reserved=6"]].each do |flags|
+      with_server do |server|
+        code, output, error = run_cli(
+          ["fulfillment-requests", "archive", "10"] + flags,
+          api_env(server),
+        )
+
+        assert_equal 2, code, flags.join(" ")
+        assert_empty output, flags.join(" ")
+        assert_equal "drarctl: unknown flag #{flags.first}\n", error, flags.join(" ")
+        assert_empty server.calls, flags.join(" ")
+      end
+    end
+  end
 end

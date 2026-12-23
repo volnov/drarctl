@@ -1272,7 +1272,35 @@ module Drar
           next unless value
           target[key] = fulfillment_request_update_value(field, value)
         end
+        sync_fulfillment_request_state(target)
         target["updated_at"] = JSON::Any.new(Time.utc.to_rfc3339)
+      end
+
+      # Mirrors the model callback after a save: an active request with enough
+      # shipped becomes fulfilled, and an archived active request becomes
+      # cancelled. Both reset the counters to the shipped quantity.
+      private def sync_fulfillment_request_state(target : Hash(String, JSON::Any)) : Nil
+        state = target["state"]?.try(&.as_s?)
+        return unless state == "application" || state == "accepted"
+
+        shipped = target["shipped"]?.try(&.as_i64?) || 0_i64
+        reserved = target["reserved"]?.try(&.as_i64?) || 0_i64
+        if reserved > 0 && shipped >= reserved
+          set_fulfillment_request_state(target, "fulfilled", shipped)
+        elsif target["archived"]?.try(&.as_bool?)
+          set_fulfillment_request_state(target, "cancelled", shipped)
+        end
+      end
+
+      private def set_fulfillment_request_state(
+        target : Hash(String, JSON::Any),
+        state : String,
+        shipped : Int64,
+      ) : Nil
+        target["state"] = JSON::Any.new(state)
+        target["reserved"] = JSON::Any.new(shipped)
+        target["printed"] = JSON::Any.new(shipped)
+        target["shipped"] = JSON::Any.new(shipped)
       end
 
       private def fulfillment_request_update_value(field : String, value : JSON::Any) : JSON::Any

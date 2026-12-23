@@ -32,6 +32,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `fulfillment-requests cancel <id>` cancels a fulfillment request, optionally
   archiving it (scope `manage:requests`), and prints the cancelled curated
   record.
+- `fulfillment-requests archive <id>` archives a fulfillment request
+  (scope `manage:requests`) and prints the updated curated record. Archiving an
+  active request cancels it and resets its quantities to the shipped quantity,
+  or fulfills it when the shipped quantity covers the positive reserved quantity.
 - `printers list` reads the printers registered on the account from
   `GET /api/user_printers` one page at a time.
 - `printers create` and `printers update <id>` add and edit printers,
@@ -75,8 +79,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Actions workflow.
 - Action help shows an `EXAMPLES` section with copy-pasteable invocations for
   the commands that declare them (the list commands, `auth login`,
-  `fulfillment-requests create` and `fulfillment-reports create`); a command
-  without examples omits the section.
+  `fulfillment-requests create`, `update` and `archive`, and
+  `fulfillment-reports create`); a command without examples omits the section.
 - List commands print a gh-style `Showing X of Y <resource>` summary before
   the text table, dimmed when color is on. Paginated endpoints use the
   page's total count; local catalog lists use the filtered match count before
