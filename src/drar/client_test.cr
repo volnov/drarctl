@@ -1,6 +1,9 @@
+require "file_utils"
+require "http/client"
 require "json"
 require "log"
 require "minitest/autorun"
+require "random/secure"
 
 require "../drar"
 require "./fake"
@@ -1259,6 +1262,169 @@ class ClientTest < Minitest::Test
     end
   end
 
+  alias MultipartPart = NamedTuple(headers: Hash(String, String), body: String)
+
+  private def with_temp_file(name : String, content : String = "image-bytes", &)
+    directory = File.join(Dir.tempdir, "drarctl-client-attach-test-#{Process.pid}-#{Random::Secure.hex(8)}")
+    Dir.mkdir_p(directory)
+    path = File.join(directory, name)
+    File.write(path, content)
+
+    begin
+      yield path
+    ensure
+      FileUtils.rm_rf(directory)
+    end
+  end
+
+  private def with_sparse_file(name : String, size : UInt64, &)
+    directory = File.join(Dir.tempdir, "drarctl-client-attach-test-#{Process.pid}-#{Random::Secure.hex(8)}")
+    Dir.mkdir_p(directory)
+    path = File.join(directory, name)
+    File.open(path, "w", &.truncate(size))
+
+    begin
+      yield path
+    ensure
+      FileUtils.rm_rf(directory)
+    end
+  end
+
+  private def multipart_parts(body : String, content_type : String) : Array(MultipartPart)
+    match = content_type.match(/boundary=([^;]+)/)
+    raise "no multipart boundary in #{content_type.inspect}" unless match
+
+    boundary = match[1].strip('"')
+    delimiter = "--#{boundary}"
+    parts = [] of MultipartPart
+
+    body.split(delimiter).each do |chunk|
+      next if chunk.empty?
+      next if chunk.starts_with?("--")
+
+      chunk = chunk.sub(/\A\r\n/, "")
+      split_at = chunk.index("\r\n\r\n")
+      next unless split_at
+
+      headers_text = chunk[0, split_at]
+      content = chunk[(split_at + 4)..].chomp("\r\n")
+      headers = {} of String => String
+      headers_text.split("\r\n").each do |line|
+        name, colon, value = line.partition(':')
+        next unless colon == ":"
+        headers[name.strip.downcase] = value.strip
+      end
+      parts << {headers: headers, body: content}
+    end
+
+    parts
+  end
+
+  private def multipart_field(parts : Array(MultipartPart), field_name : String) : MultipartPart
+    part = parts.find do |candidate|
+      disposition = candidate[:headers]["content-disposition"]?
+      disposition && disposition.includes?(%(name="#{field_name}"))
+    end
+    assert part, "missing multipart field #{field_name}"
+    part.not_nil!
+  end
+
+  private def multipart_file_part(parts : Array(MultipartPart)) : MultipartPart
+    part = parts.find do |candidate|
+      disposition = candidate[:headers]["content-disposition"]?
+      disposition && disposition.includes?(%(name="file"))
+    end
+    assert part, "missing multipart file part"
+    part.not_nil!
+  end
+
+  private def multipart_bytes(
+    fields : Hash(String, String),
+    file : NamedTuple(filename: String, content_type: String, body: String)? = nil,
+    boundary : String = "drar-test-boundary",
+  ) : String
+    String.build do |io|
+      fields.each do |name, value|
+        io << "--" << boundary << "\r\n"
+        io << %(Content-Disposition: form-data; name="#{name}") << "\r\n\r\n"
+        io << value << "\r\n"
+      end
+      if file
+        io << "--" << boundary << "\r\n"
+        io << %(Content-Disposition: form-data; name="file"; filename="#{file[:filename]}") << "\r\n"
+        io << "Content-Type: " << file[:content_type] << "\r\n\r\n"
+        io << file[:body] << "\r\n"
+      end
+      io << "--" << boundary << "--\r\n"
+    end
+  end
+
+  private def post_multipart(server : Drar::Fake::Server, body : String, boundary : String = "drar-test-boundary") : HTTP::Client::Response
+    headers = HTTP::Headers.new
+    headers["Accept"] = "application/json"
+    headers["Authorization"] = "Bearer #{server.access_token}"
+    headers["Content-Type"] = "multipart/form-data; boundary=#{boundary}"
+
+    HTTP::Client.post("#{server.api_url}/api/attachments", headers: headers, body: body)
+  end
+
+  private def assert_attachment_field_error(
+    response : HTTP::Client::Response,
+    field : String,
+    code : String,
+    message : String? = nil,
+  ) : Nil
+    assert_equal 422, response.status_code
+    body = JSON.parse(response.body)
+    entries = body["error"]["fields"][field]?.try(&.as_a?)
+    refute_nil entries, "missing field error for #{field}"
+    entry = entries.not_nil!.first
+    assert_equal code, entry["code"].as_s
+    assert_equal message, entry["message"].as_s if message
+  end
+
+  private def has_quality_check?(record : JSON::Any, attachment_id : Int32) : Bool
+    checks = record["quality_checks"]?.try(&.as_a?) || [] of JSON::Any
+    checks.any? { |entry| entry["id"]?.try(&.as_i?) == attachment_id }
+  end
+
+  def test_attach_fulfillment_request_image_posts_multipart_fields_and_file
+    Drar::Fake::Server.run do |server|
+      with_temp_file("photo.jpg", "image-bytes") do |path|
+        attachment = server.client.attach_fulfillment_request_image(10, path)
+
+        assert_equal 1, attachment["id"].as_i
+        assert_equal "photo.jpg", attachment["filename"].as_s
+        assert_equal "image/jpeg", attachment["content_type"].as_s
+        assert_equal 11, attachment["byte_size"].as_i
+        ["url", "thumb_url", "medium_url", "landing_url", "big_landing_url"].each do |key|
+          refute_empty attachment[key].as_s, key
+        end
+        Time.parse_rfc3339(attachment["created_at"].as_s)
+
+        assert_equal 1, server.calls.size
+        call = server.calls.last
+        assert_equal "POST", call.method
+        assert_equal "/api/attachments", call.path
+        assert_equal "Bearer #{server.access_token}", call.headers["Authorization"]?
+        assert_equal "application/json", call.headers["Accept"]?
+        content_type = call.headers["Content-Type"]?
+        refute_nil content_type
+        assert content_type.not_nil!.starts_with?("multipart/form-data; boundary=")
+
+        parts = multipart_parts(call.body.not_nil!, content_type.not_nil!)
+        assert_equal "FulfillmentRequest", multipart_field(parts, "record_type")[:body]
+        assert_equal "10", multipart_field(parts, "record_id")[:body]
+        assert_equal "quality_checks", multipart_field(parts, "name")[:body]
+
+        file = multipart_file_part(parts)
+        assert_includes file[:headers]["content-disposition"].not_nil!, %(filename="photo.jpg")
+        assert_equal "image/jpeg", file[:headers]["content-type"]
+        assert_equal "image-bytes", file[:body]
+      end
+    end
+  end
+
   def test_cancel_fulfillment_request_of_an_unknown_id_raises_client_error
     Drar::Fake::Server.run do |server|
       error = assert_raises(Drar::ClientError) do
@@ -1519,6 +1685,323 @@ class ClientTest < Minitest::Test
       assert_equal 4, stored["reserved"].as_i
       assert_equal 2, stored["printed"].as_i
       assert_equal 1, stored["shipped"].as_i
+    end
+  end
+
+  def test_attach_fulfillment_request_image_accepts_a_string_id
+    Drar::Fake::Server.run do |server|
+      with_temp_file("photo.png", "png-bytes") do |path|
+        server.client.attach_fulfillment_request_image("10", path)
+
+        call = server.calls.last
+        parts = multipart_parts(call.body.not_nil!, call.headers["Content-Type"].not_nil!)
+        assert_equal "10", multipart_field(parts, "record_id")[:body]
+      end
+    end
+  end
+
+  def test_attach_fulfillment_request_image_maps_file_extensions_to_content_types
+    {
+      "photo.jpg" => "image/jpeg",
+      "photo.png" => "image/png",
+      "clip.mp4"  => "video/mp4",
+    }.each do |filename, expected|
+      Drar::Fake::Server.run do |server|
+        with_temp_file(filename, "file-bytes") do |path|
+          attachment = server.client.attach_fulfillment_request_image(10, path)
+
+          call = server.calls.last
+          parts = multipart_parts(call.body.not_nil!, call.headers["Content-Type"].not_nil!)
+          file = multipart_file_part(parts)
+          assert_equal expected, file[:headers]["content-type"], filename
+          assert_includes file[:headers]["content-disposition"].not_nil!, %(filename="#{filename}"), filename
+          assert_equal expected, attachment["content_type"].as_s, filename
+          if expected == "video/mp4"
+            refute_empty attachment["download_url"].as_s, filename
+          else
+            refute_empty attachment["url"].as_s, filename
+          end
+        end
+      end
+    end
+  end
+
+  def test_attach_fulfillment_request_image_refuses_missing_or_unreadable_files_without_a_request
+    Drar::Fake::Server.run do |server|
+      missing = File.join(Dir.tempdir, "drarctl-missing-#{Process.pid}-#{Random::Secure.hex(8)}.jpg")
+      assert_raises(Drar::Error) { server.client.attach_fulfillment_request_image(10, missing) }
+      assert_empty server.calls
+
+      directory = File.join(Dir.tempdir, "drarctl-directory-#{Process.pid}-#{Random::Secure.hex(8)}.jpg")
+      Dir.mkdir_p(directory)
+      begin
+        assert_raises(Drar::Error) { server.client.attach_fulfillment_request_image(10, directory) }
+      ensure
+        FileUtils.rm_rf(directory)
+      end
+      assert_empty server.calls
+    end
+  end
+
+  def test_attach_fulfillment_request_image_refuses_an_empty_file_without_a_request
+    Drar::Fake::Server.run do |server|
+      with_temp_file("empty.jpg", "") do |path|
+        assert_raises(Drar::Error) do
+          server.client.attach_fulfillment_request_image(10, path)
+        end
+      end
+      assert_empty server.calls
+    end
+  end
+
+  def test_attach_fulfillment_request_image_refuses_unsupported_file_types_without_a_request
+    Drar::Fake::Server.run do |server|
+      {"photo.txt", "document.pdf", "README"}.each do |filename|
+        with_temp_file(filename, "not an image") do |path|
+          assert_raises(Drar::Error) do
+            server.client.attach_fulfillment_request_image(10, path)
+          end
+        end
+      end
+      assert_empty server.calls
+    end
+  end
+
+  def test_attach_fulfillment_request_image_refuses_a_100_mb_file_without_a_request
+    Drar::Fake::Server.run do |server|
+      with_sparse_file("huge.jpg", 100_u64 * 1024_u64 * 1024_u64) do |path|
+        assert_raises(Drar::Error) do
+          server.client.attach_fulfillment_request_image(10, path)
+        end
+      end
+      assert_empty server.calls
+    end
+  end
+
+  def test_attach_fulfillment_request_image_invalidates_cached_fulfillment_requests
+    cache_directory = File.join(Dir.tempdir, "drarctl-client-cache-#{Process.pid}-#{Random::Secure.hex(8)}")
+    begin
+      Drar::Fake::Server.run do |server|
+        with_temp_file("photo.jpg", "image-bytes") do |path|
+          headers = HTTP::Headers.new
+          headers["Cache-Control"] = "max-age=60"
+          server.path_headers["/api/fulfillment_requests"] = headers
+          api = Drar::Client.new(
+            server.api_url,
+            Drar::Session.new(access_token: server.access_token),
+            cache: Drar::Cache.new(cache_directory, 60.seconds),
+          )
+
+          before = api.fulfillment_requests
+          before_checks = before.records.first["quality_checks"]?.try(&.as_a?) || [] of JSON::Any
+          assert_empty before_checks
+
+          api.attach_fulfillment_request_image(10, path)
+          after = api.fulfillment_requests
+
+          assert_equal 2, server.calls.count { |call| call.path == "/api/fulfillment_requests" && call.method == "GET" }
+          assert_equal 1, after.records.first["quality_checks"].as_a.size
+        end
+      end
+    ensure
+      FileUtils.rm_rf(cache_directory)
+    end
+  end
+
+  def test_fake_server_attachment_records_start_empty
+    Drar::Fake::Server.run do |server|
+      assert_empty server.attachment_records
+    end
+  end
+
+  def test_fake_server_attachment_upload_answers_201_and_creates_an_image_record
+    Drar::Fake::Server.run do |server|
+      body = multipart_bytes(
+        {"record_type" => "FulfillmentRequest", "record_id" => "10", "name" => "quality_checks"},
+        {filename: "photo.jpg", content_type: "image/jpeg", body: "image-bytes"},
+      )
+
+      response = post_multipart(server, body)
+
+      assert_equal 201, response.status_code
+      record = JSON.parse(response.body)
+      assert_equal 1, record["id"].as_i
+      assert_equal "photo.jpg", record["filename"].as_s
+      assert_equal "image/jpeg", record["content_type"].as_s
+      assert_equal 11, record["byte_size"].as_i
+      ["url", "thumb_url", "medium_url", "landing_url", "big_landing_url"].each do |key|
+        refute_empty record[key].as_s, key
+      end
+      Time.parse_rfc3339(record["created_at"].as_s)
+
+      assert_equal 1, server.attachment_records.size
+      assert_equal record.to_json, server.attachment_records.first.to_json
+      request = server.fulfillment_request_records.first
+      assert_equal "approved", request["state"].as_s
+      assert has_quality_check?(request, 1)
+    end
+  end
+
+  def test_fake_server_attachment_upload_with_a_video_creates_a_download_url
+    Drar::Fake::Server.run do |server|
+      with_temp_file("clip.mp4", "video-bytes") do |path|
+        record = server.client.attach_fulfillment_request_image(10, path)
+
+        assert_equal "video/mp4", record["content_type"].as_s
+        refute_empty record["download_url"].as_s
+        assert_equal 11, record["byte_size"].as_i
+        assert_equal "clip.mp4", record["filename"].as_s
+      end
+    end
+  end
+
+  def test_fake_server_attachment_upload_returns_accepted_or_rejected_request_to_application
+    ["accepted", "rejected"].each do |state|
+      Drar::Fake::Server.run do |server|
+        request = server.fulfillment_request_records.first
+        request.as_h["state"] = JSON::Any.new(state)
+        request.as_h["updated_at"] = JSON::Any.new("2026-01-01T00:00:00Z")
+
+        with_temp_file("photo.jpg") do |path|
+          server.client.attach_fulfillment_request_image(10, path)
+        end
+
+        assert_equal "application", request["state"].as_s, state
+        refute_equal "2026-01-01T00:00:00Z", request["updated_at"].as_s, state
+        Time.parse_rfc3339(request["updated_at"].as_s)
+      end
+    end
+  end
+
+  def test_fake_server_attachment_upload_for_an_unknown_request_is_404
+    Drar::Fake::Server.run do |server|
+      with_temp_file("photo.jpg") do |path|
+        error = assert_raises(Drar::ClientError) do
+          server.client.attach_fulfillment_request_image(999, path)
+        end
+
+        assert_equal 404, error.response.try(&.status_code)
+        assert_match "Not Found", error.message.to_s
+      end
+      assert_empty server.attachment_records
+    end
+  end
+
+  def test_fake_server_attachment_upload_without_a_file_is_422
+    Drar::Fake::Server.run do |server|
+      body = multipart_bytes(
+        {"record_type" => "FulfillmentRequest", "record_id" => "10", "name" => "quality_checks"},
+      )
+
+      response = post_multipart(server, body)
+
+      assert_attachment_field_error(response, "base", "no_file", "No file provided")
+      assert_empty server.attachment_records
+    end
+  end
+
+  def test_fake_server_attachment_upload_with_an_unsupported_content_type_is_422
+    Drar::Fake::Server.run do |server|
+      body = multipart_bytes(
+        {"record_type" => "FulfillmentRequest", "record_id" => "10", "name" => "quality_checks"},
+        {filename: "document.pdf", content_type: "application/pdf", body: "%PDF"},
+      )
+
+      response = post_multipart(server, body)
+
+      assert_attachment_field_error(response, "quality_checks", "content_type_invalid")
+      assert_empty server.attachment_records
+    end
+  end
+
+  def test_fake_server_attachment_upload_rejects_an_unknown_record_type_or_name
+    Drar::Fake::Server.run do |server|
+      file = {filename: "photo.jpg", content_type: "image/jpeg", body: "image-bytes"}
+
+      response = post_multipart(server, multipart_bytes({
+        "record_type" => "UnknownRecord",
+        "record_id"   => "10",
+        "name"        => "quality_checks",
+      }, file))
+      assert_equal 422, response.status_code
+      fields = JSON.parse(response.body)["error"]["fields"].as_h
+      assert fields.has_key?("record_type"), "expected a record_type field error"
+
+      response = post_multipart(server, multipart_bytes({
+        "record_type" => "FulfillmentRequest",
+        "record_id"   => "10",
+        "name"        => "unknown_name",
+      }, file))
+      assert_equal 422, response.status_code
+      fields = JSON.parse(response.body)["error"]["fields"].as_h
+      assert fields.has_key?("name"), "expected a name field error"
+      assert_empty server.attachment_records
+    end
+  end
+
+  def test_fake_server_delete_attachment_removes_it_from_records_and_quality_checks
+    Drar::Fake::Server.run do |server|
+      with_temp_file("photo.jpg") do |path|
+        attachment = server.client.attach_fulfillment_request_image(10, path)
+        id = attachment["id"].as_i
+        request = server.fulfillment_request_records.first
+        assert has_quality_check?(request, id)
+
+        deleted = server.client.delete_attachment(id)
+
+        assert_equal true, deleted["success"].as_bool
+        assert_equal "Success", deleted["message"].as_s
+        assert_empty server.attachment_records
+        refute has_quality_check?(request, id)
+      end
+    end
+  end
+
+  def test_delete_attachment_sends_delete_and_returns_the_json
+    [31, "31"].each do |id|
+      Drar::Fake::Server.run do |server|
+        record = JSON.parse(%({"id": 31, "filename": "photo.jpg", "content_type": "image/jpeg", "byte_size": 3, "url": "https://files.example.test/31/photo.jpg", "created_at": "2026-12-01T10:00:00Z"}))
+        server.attachment_records << record
+        request = server.fulfillment_request_records.first
+        request.as_h["quality_checks"] = JSON.parse("[#{record.to_json}]")
+
+        deleted = server.client.delete_attachment(id)
+
+        assert_equal true, deleted["success"].as_bool
+        assert_equal "Success", deleted["message"].as_s
+        assert_equal 1, server.calls.size
+        call = server.calls.last
+        assert_equal "DELETE", call.method
+        assert_equal "/api/attachments/31", call.path
+        assert_equal "Bearer #{server.access_token}", call.headers["Authorization"]?
+        assert_equal "application/json", call.headers["Accept"]?
+        assert_empty server.attachment_records
+        assert_empty request["quality_checks"].as_a
+      end
+    end
+  end
+
+  def test_delete_attachment_of_an_unknown_id_raises_client_error
+    Drar::Fake::Server.run do |server|
+      error = assert_raises(Drar::ClientError) { server.client.delete_attachment(999) }
+
+      assert_equal 404, error.response.try(&.status_code)
+      assert_match "Not Found", error.message.to_s
+      assert_equal "/api/attachments/999", server.calls.last.path
+    end
+  end
+
+  def test_delete_attachment_falls_back_to_success_on_an_empty_or_non_json_body
+    ["", "not json"].each do |body|
+      Drar::Fake::Server.run do |server|
+        server.path_failures["/api/attachments/31"] = {HTTP::Status::OK, body}
+
+        deleted = server.client.delete_attachment(31)
+
+        assert_equal true, deleted["success"].as_bool
+        assert_equal "DELETE", server.calls.last.method
+        assert_equal "/api/attachments/31", server.calls.last.path
+      end
     end
   end
 end

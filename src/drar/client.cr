@@ -1,5 +1,6 @@
 require "digest/sha256"
 require "http/client"
+require "http/formdata"
 require "json"
 require "log"
 require "openssl"
@@ -207,6 +208,7 @@ module Drar
     PRINTER_MODELS_PATH           = "/api/printers/models"
     FULFILLMENT_REQUESTS_PATH     = "/api/fulfillment_requests"
     FULFILLMENT_REPORTS_PATH      = "/api/fulfillment_reports"
+    ATTACHMENTS_PATH              = "/api/attachments"
     DISCUSSION_THREADS_PATH       = "/api/discussion_threads"
     DISCUSSION_ANSWERS_PATH       = "/api/discussion_answers"
     DISCUSSION_COMMENTS_PATH      = "/api/discussion_comments"
@@ -218,6 +220,70 @@ module Drar
 
     CONNECT_TIMEOUT = 10.seconds
     READ_TIMEOUT    = 60.seconds
+
+    # Quality check attachments must be smaller than 100 MB, like the API.
+    ATTACHMENT_MAX_BYTES = 100_i64 * 1024 * 1024
+
+    # The media types the API accepts for fulfillment request quality checks,
+    # keyed by lowercase extension.
+    ATTACHMENT_CONTENT_TYPES = {
+      ".avif" => "image/avif",
+      ".bmp"  => "image/bmp",
+      ".gif"  => "image/gif",
+      ".heic" => "image/heic",
+      ".heif" => "image/heif",
+      ".ico"  => "image/vnd.microsoft.icon",
+      ".jpeg" => "image/jpeg",
+      ".jpg"  => "image/jpeg",
+      ".png"  => "image/png",
+      ".svg"  => "image/svg+xml",
+      ".tif"  => "image/tiff",
+      ".tiff" => "image/tiff",
+      ".webp" => "image/webp",
+      ".avi"  => "video/x-msvideo",
+      ".flv"  => "video/x-flv",
+      ".m2ts" => "video/mp2t",
+      ".mkv"  => "video/x-matroska",
+      ".mov"  => "video/quicktime",
+      ".mp4"  => "video/mp4",
+      ".mts"  => "video/mp2t",
+      ".qt"   => "video/quicktime",
+      ".ts"   => "video/mp2t",
+      ".webm" => "video/webm",
+      ".weba" => "audio/webm",
+    }
+
+    # The content type for a local attachment filename, or `nil` when its
+    # extension is not one the API accepts.
+    def self.attachment_content_type(filename : String) : String?
+      ATTACHMENT_CONTENT_TYPES[File.extname(filename).downcase]?
+    end
+
+    # Checks a local upload before any request: supported extension, readable
+    # file, non-empty and under the API's size limit. Returns its content type.
+    def self.validate_attachment_file(path : String) : String
+      content_type = attachment_content_type(path)
+      raise Error.new("the file #{path} has an unsupported file type") unless content_type
+
+      info = begin
+        File.info?(path)
+      rescue File::Error
+        nil
+      end
+      raise Error.new("the file #{path} needs a readable file") unless info && info.file?
+
+      size = begin
+        File.open(path, "rb", &.size)
+      rescue File::Error
+        raise Error.new("the file #{path} needs a readable file")
+      end
+      raise Error.new("the file #{path} is empty") if size == 0
+      if size >= ATTACHMENT_MAX_BYTES
+        raise Error.new("the file #{path} must be smaller than 100 MB")
+      end
+
+      content_type
+    end
 
     getter api_url : String
     getter session : Session
@@ -632,6 +698,46 @@ module Drar
       update_fulfillment_request(id, {"archived" => true})
     end
 
+    # `POST /api/attachments`: uploads a local image or video as the
+    # fulfillment request's quality check.
+    def attach_fulfillment_request_image(id : String | Int32, path : String) : JSON::Any
+      content_type = self.class.validate_attachment_file(path)
+      io = IO::Memory.new
+      builder = HTTP::FormData::Builder.new(io)
+      builder.field("record_type", "FulfillmentRequest")
+      builder.field("record_id", id.to_s)
+      builder.field("name", "quality_checks")
+
+      begin
+        File.open(path, "rb") do |file|
+          metadata = HTTP::FormData::FileMetadata.new(filename: File.basename(path))
+          headers = HTTP::Headers{"Content-Type" => content_type}
+          builder.file("file", file, metadata, headers)
+        end
+      rescue ex : File::Error
+        raise Error.new("the file #{path} cannot be read: #{ex.message}")
+      end
+      builder.finish
+
+      response = auth_request(
+        "POST",
+        ATTACHMENTS_PATH,
+        raw_body: io.to_s,
+        content_type: builder.content_type,
+      )
+      invalidate_cache(FULFILLMENT_REQUESTS_PATH)
+      JSON.parse(response.body)
+    end
+
+    # `DELETE /api/attachments/:id`: removes one attachment.
+    def delete_attachment(id : String | Int32) : JSON::Any
+      response = auth_request("DELETE", "#{ATTACHMENTS_PATH}/#{URI.encode_path_segment(id.to_s)}")
+      invalidate_cache(FULFILLMENT_REQUESTS_PATH)
+      JSON.parse(response.body)
+    rescue JSON::ParseException
+      JSON.parse(%({"success":true}))
+    end
+
     # `GET /api/fulfillment_reports`: one page of the account's fulfillment
     # reports, with the API's filters beside the page.
     def fulfillment_reports(
@@ -871,6 +977,8 @@ module Drar
       json : String? = nil,
       cacheable : Bool = false,
       refresh : Bool = false,
+      raw_body : String? = nil,
+      content_type : String? = nil,
     ) : HTTP::Client::Response
       refresh_if_expired
       token = @session.access_token!
@@ -885,6 +993,8 @@ module Drar
           authorization: "Bearer #{token}",
           cacheable: cacheable,
           refresh: refresh,
+          raw_body: raw_body,
+          content_type: content_type,
         )
       rescue ex : UnauthorizedError
         raise ex unless refresh_on_unauthorized?
@@ -899,6 +1009,8 @@ module Drar
           authorization: "Bearer #{@session.access_token!}",
           cacheable: cacheable,
           refresh: refresh,
+          raw_body: raw_body,
+          content_type: content_type,
         )
       end
     end
@@ -972,12 +1084,23 @@ module Drar
       authorization : String? = nil,
       cacheable : Bool = false,
       refresh : Bool = false,
+      raw_body : String? = nil,
+      content_type : String? = nil,
     ) : HTTP::Client::Response
       if method.upcase == "GET" && (cache = @cache)
         return cached_exec(cache, method, endpoint, params, form, json, authorization, cacheable, refresh)
       end
 
-      response = raw_exec(method, endpoint, params: params, form: form, json: json, authorization: authorization)
+      response = raw_exec(
+        method,
+        endpoint,
+        params: params,
+        form: form,
+        json: json,
+        authorization: authorization,
+        raw_body: raw_body,
+        content_type: content_type,
+      )
       error = Error.from_response(response)
       raise error if error
 
@@ -1102,6 +1225,8 @@ module Drar
       authorization : String? = nil,
       if_none_match : String? = nil,
       if_modified_since : String? = nil,
+      raw_body : String? = nil,
+      content_type : String? = nil,
     ) : HTTP::Client::Response
       headers = HTTP::Headers.new
       headers["Accept"] = "application/json"
@@ -1112,7 +1237,10 @@ module Drar
       headers["If-Modified-Since"] = if_modified_since if if_modified_since
 
       body = nil
-      if form
+      if raw_body
+        headers["Content-Type"] = content_type if content_type
+        body = raw_body
+      elsif form
         headers["Content-Type"] = "application/x-www-form-urlencoded"
         body = URI::Params.encode(form)
       elsif json
@@ -1126,7 +1254,11 @@ module Drar
       rescue ex : IO::Error | OpenSSL::SSL::Error
         raise NetworkError.new("could not reach #{@host}: #{ex.message}", cause: ex)
       end
-      trace method, path, headers, body, response
+      trace_body = body
+      if raw_body && content_type.try(&.starts_with?("multipart/")) && body
+        trace_body = "[multipart body: #{body.bytesize} bytes]"
+      end
+      trace method, path, headers, trace_body, response
 
       response
     end

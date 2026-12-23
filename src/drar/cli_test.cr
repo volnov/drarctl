@@ -24,6 +24,8 @@ class CLITest < Minitest::Test
       {"fulfillment-requests", "list"},
       {"fulfillment-requests", "get"},
       {"fulfillment-requests", "update"},
+      {"fulfillment-requests", "attach-image"},
+      {"fulfillment-requests", "remove-image"},
       {"fulfillment-reports", "list"},
       {"fulfillment-reports", "get"},
       {"fulfillment-reports", "create"},

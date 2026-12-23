@@ -1,6 +1,8 @@
 require "big"
+require "http/formdata"
 require "http/server"
 require "json"
+require "mime/multipart"
 require "socket"
 require "time"
 require "uri"
@@ -98,6 +100,7 @@ module Drar
       getter printer_manufacturer_records : Array(JSON::Any)
       getter fulfillment_request_records : Array(JSON::Any)
       getter fulfillment_report_records : Array(JSON::Any)
+      getter attachment_records : Array(JSON::Any)
       getter discussion_thread_records : Array(JSON::Any)
       getter discussion_answer_records : Array(JSON::Any)
       getter discussion_comment_records : Array(JSON::Any)
@@ -133,6 +136,7 @@ module Drar
         @fulfillment_report_records = [
           JSON.parse(%({"id": 20, "request": {"id": 1}, "quantity_sent": 2, "ttn": "20450000000000", "shipping_method": "np", "created_at": "2026-11-30T12:00:00Z"})),
         ]
+        @attachment_records = [] of JSON::Any
         @discussion_thread_records = [
           JSON.parse(%({"id": 301, "title": "Layer shifting", "content": "The layers shift on tall prints.", "discussable_type": "Product", "discussable_id": 1, "answers_count": 1, "comments_count": 2, "likes_count": 3, "dislikes_count": 0, "created_at": "2026-01-10T10:00:00Z", "updated_at": "2026-01-10T10:00:00Z", "author": {"nickname": "maker-one", "rating": 4.5}})),
           JSON.parse(%({"id": 302, "title": "Nozzle clog", "content": "The nozzle clogs after an hour.", "discussable_type": "Printer", "discussable_id": 7, "answers_count": 0, "comments_count": 1, "likes_count": 1, "dislikes_count": 2, "created_at": "2026-01-11T11:00:00Z", "updated_at": "2026-01-11T11:00:00Z", "author": {"nickname": "maker-two", "rating": 3.0}})),
@@ -277,7 +281,7 @@ module Drar
         when "GET"
           read context, request
         when "POST"
-          post_route context, path, body
+          post_route context, request, body
         when "PATCH"
           patch_route context, path, body
         when "PUT"
@@ -289,7 +293,9 @@ module Drar
         end
       end
 
-      private def post_route(context : HTTP::Server::Context, path : String, body : String?) : Nil
+      private def post_route(context : HTTP::Server::Context, request : HTTP::Request, body : String?) : Nil
+        path = request.path
+
         if path == Client::USER_PRINTERS_PATH
           create_printer context, body
         elsif path == Client::FULFILLMENT_REQUESTS_PATH
@@ -298,6 +304,8 @@ module Drar
           cancel_fulfillment_request context, path, body
         elsif path == Client::FULFILLMENT_REPORTS_PATH
           create_fulfillment_report context, body
+        elsif path == Client::ATTACHMENTS_PATH
+          create_attachment context, request, body
         elsif path.starts_with?("#{Client::MY_USER_NOTIFICATIONS_PATH}/") && path.ends_with?("/respond")
           respond_user_notification context, path, body
         elsif discussion_base(path)
@@ -336,6 +344,8 @@ module Drar
       private def delete_route(context : HTTP::Server::Context, path : String) : Nil
         if discussion_base(path)
           discussion_delete context, path
+        elsif path.starts_with?("#{Client::ATTACHMENTS_PATH}/")
+          delete_attachment context, path
         elsif path.starts_with?("#{Client::USER_PRINTERS_PATH}/")
           delete_printer context, path
         else
@@ -1316,6 +1326,191 @@ module Drar
           return JSON::Any.new(text) unless text.nil?
         end
         JSON::Any.new(nil)
+      end
+
+      # `POST /api/attachments`: uploads one quality check file to a
+      # fulfillment request.
+      private def create_attachment(context : HTTP::Server::Context, request : HTTP::Request, body : String?) : Nil
+        parsed = attachment_upload(request, body)
+        return error(context, HTTP::Status::BAD_REQUEST, "invalid payload") unless parsed
+
+        fields, filename, content_type, size = parsed
+        errors = attachment_upload_errors(fields)
+        record_type = fields["record_type"]?
+        record_id = attachment_record_id(fields)
+
+        if errors.empty?
+          if record_type == "FulfillmentRequest" && record_id
+            request_record = fulfillment_request_records.find { |entry| entry["id"]?.try(&.as_i64?) == record_id }
+            return attachment_not_found(context) unless request_record
+          end
+          add_attachment_file_errors(errors, filename, content_type, size)
+        end
+        return invalid(context, errors) unless errors.empty?
+
+        request_record = fulfillment_request_records.find { |entry| entry["id"]?.try(&.as_i64?) == record_id }
+        return attachment_not_found(context) unless request_record
+
+        if filename && content_type
+          now = Time.utc.to_rfc3339
+          record = build_attachment_record(filename, content_type, size, now)
+          attachment_records << record
+          add_quality_check(request_record, record, now)
+          context.response.status = HTTP::Status::CREATED
+          context.response.print(record.to_json)
+        end
+      end
+
+      private def attachment_upload(
+        request : HTTP::Request,
+        body : String?,
+      ) : {Hash(String, String), String?, String?, Int64}?
+        content_header = request.headers["Content-Type"]?
+        boundary = content_header.try { |header| MIME::Multipart.parse_boundary(header) }
+        return unless boundary && body
+
+        fields = {} of String => String
+        filename : String? = nil
+        content_type : String? = nil
+        size = 0_i64
+        HTTP::FormData.parse(IO::Memory.new(body), boundary) do |part|
+          content = part.body.gets_to_end
+          if part.name == "file"
+            filename = part.filename
+            content_type = part.headers["Content-Type"]? || "application/octet-stream"
+            size = content.bytesize.to_i64
+          else
+            fields[part.name] = content
+          end
+        end
+        {fields, filename, content_type, size}
+      rescue HTTP::FormData::Error | MIME::Multipart::Error
+        nil
+      end
+
+      private def attachment_upload_errors(
+        fields : Hash(String, String),
+      ) : Hash(String, Array(Tuple(String, String)))
+        errors = Hash(String, Array(Tuple(String, String))).new
+
+        record_type = fields["record_type"]?
+        if record_type.nil? || record_type.empty?
+          add_field_error(errors, "record_type", "presence", "is missing")
+        elsif record_type != "FulfillmentRequest"
+          add_field_error(errors, "record_type", "values", "does not have a valid value")
+        end
+
+        record_id = fields["record_id"]?
+        if record_id.nil? || record_id.empty?
+          add_field_error(errors, "record_id", "presence", "is missing")
+        elsif attachment_record_id(fields).nil?
+          add_field_error(errors, "record_id", "invalid", "is not a number")
+        end
+
+        name = fields["name"]?
+        if name.nil? || name.empty?
+          add_field_error(errors, "name", "presence", "is missing")
+        elsif name != "quality_checks"
+          add_field_error(errors, "name", "values", "does not have a valid value")
+        end
+
+        errors
+      end
+
+      private def attachment_record_id(fields : Hash(String, String)) : Int64?
+        text = fields["record_id"]?
+        return unless text && text.matches?(/\A[+-]?\d+\z/)
+
+        text.to_i64?
+      end
+
+      private def add_attachment_file_errors(
+        errors : Hash(String, Array(Tuple(String, String))),
+        filename : String?,
+        content_type : String?,
+        size : Int64,
+      ) : Nil
+        if filename.nil? || filename.empty?
+          add_field_error(errors, "base", "no_file", "No file provided")
+          return
+        end
+
+        media_type = content_type || "application/octet-stream"
+        if !Client::ATTACHMENT_CONTENT_TYPES.values.includes?(media_type)
+          add_field_error(errors, "quality_checks", "content_type_invalid", "has an invalid content type")
+        end
+        if size >= Client::ATTACHMENT_MAX_BYTES
+          add_field_error(errors, "quality_checks", "file_size_not_less_than", "is too large")
+        end
+      end
+
+      private def build_attachment_record(
+        filename : String,
+        content_type : String,
+        size : Int64,
+        now : String,
+      ) : JSON::Any
+        new_id = (attachment_records.max_of? { |record| record["id"]?.try(&.as_i64?) || 0_i64 } || 0_i64) + 1
+        name = File.basename(filename)
+        record = JSON.parse(%({"id":#{new_id}}))
+        target = record.as_h
+        target["filename"] = JSON::Any.new(name)
+        target["content_type"] = JSON::Any.new(content_type)
+        target["byte_size"] = JSON::Any.new(size)
+        url = "https://files.example.test/attachments/#{new_id}/#{URI.encode_path_segment(name)}"
+        if content_type.starts_with?("image/")
+          target["url"] = JSON::Any.new(url)
+          target["created_at"] = JSON::Any.new(now)
+          target["thumb_url"] = JSON::Any.new("#{url}?variant=thumb")
+          target["medium_url"] = JSON::Any.new("#{url}?variant=medium")
+          target["landing_url"] = JSON::Any.new("#{url}?variant=landing")
+          target["big_landing_url"] = JSON::Any.new("#{url}?variant=big_landing")
+        else
+          target["download_url"] = JSON::Any.new(url)
+          target["created_at"] = JSON::Any.new(now)
+        end
+        record
+      end
+
+      private def add_quality_check(
+        request : JSON::Any,
+        attachment : JSON::Any,
+        now : String,
+      ) : Nil
+        target = request.as_h
+        state = target["state"]?.try(&.as_s?)
+        if state == "accepted" || state == "rejected"
+          target["state"] = JSON::Any.new("application")
+          target["updated_at"] = JSON::Any.new(now)
+        end
+        checks = target["quality_checks"]?.try(&.as_a?) || [] of JSON::Any
+        target["quality_checks"] = JSON.parse((checks + [attachment]).to_json)
+      end
+
+      private def attachment_not_found(context : HTTP::Server::Context) : Nil
+        context.response.status = HTTP::Status::NOT_FOUND
+        context.response.print({
+          "success" => false,
+          "error"   => {"code" => "not_found", "message" => "Not Found"},
+        }.to_json)
+      end
+
+      # `DELETE /api/attachments/:id`: removes one quality check attachment.
+      private def delete_attachment(context : HTTP::Server::Context, path : String) : Nil
+        id = path.lchop("#{Client::ATTACHMENTS_PATH}/").to_i64?
+        index = id ? attachment_records.index { |entry| entry["id"]?.try(&.as_i64?) == id } : nil
+        return attachment_not_found(context) unless index
+
+        attachment = attachment_records.delete_at(index)
+        attachment_id = attachment["id"]?.try(&.as_i64?)
+        fulfillment_request_records.each do |entry|
+          checks = entry["quality_checks"]?.try(&.as_a?)
+          next unless checks
+
+          kept = checks.reject { |check| check["id"]?.try(&.as_i64?) == attachment_id }
+          entry.as_h["quality_checks"] = JSON.parse(kept.to_json)
+        end
+        context.response.print({"success" => true, "message" => "Success"}.to_json)
       end
 
       private def update_printer(context : HTTP::Server::Context, path : String, body : String?) : Nil

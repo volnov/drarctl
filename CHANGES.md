@@ -36,6 +36,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (scope `manage:requests`) and prints the updated curated record. Archiving an
   active request cancels it and resets its quantities to the shipped quantity,
   or fulfills it when the shipped quantity covers the positive reserved quantity.
+- `fulfillment-requests attach-image <id> --file=PATH` uploads one quality
+  check image, video or audio file and `remove-image <attachment-id>` deletes
+  one (both scope `manage:requests`). Attach validates file type and size before
+  the API call and prints the attachment.
 - `printers list` reads the printers registered on the account from
   `GET /api/user_printers` one page at a time.
 - `printers create` and `printers update <id>` add and edit printers,
@@ -69,9 +73,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   refresh token, expiry and expiry state without making a request. It works in
   one-shot mode and in the shell (`drarctl> info`).
 - `Drar::Fake::Server`, an in-process stand-in for the API used by the tests.
-- `Drar::Fake::Server`, an in-process stand-in for the API used by the tests.
-  It answers `POST /api/fulfillment_requests`, `PUT /api/fulfillment_requests/:id`
-  and `POST /api/fulfillment_reports`, validating fields like the API.
+  It answers `POST /api/fulfillment_requests`, `PUT /api/fulfillment_requests/:id`,
+  `POST /api/fulfillment_reports` and `POST`/`DELETE /api/attachments`,
+  validating fields like the API.
 - Public test entrypoints `require "drarctl/fake"` and
   `require "drarctl/cli/test_helper"`, plus `examples/fake_server.cr` and a
   README testing guide.

@@ -124,6 +124,8 @@ drarctl fulfillment-requests update <id> [--reserved=N] [--printed=N]
     [--touch[=BOOL]] [--quality-check-comment=TEXT]
 drarctl fulfillment-requests cancel <id> [--archived[=BOOL]]
 drarctl fulfillment-requests archive <id>
+drarctl fulfillment-requests attach-image <id> --file=PATH
+drarctl fulfillment-requests remove-image <attachment-id>
 
 drarctl fulfillment-reports list [--limit=N]
     [--query=TEXT] [-S TEXT] [--search=TEXT] [--sort=SORT]
@@ -345,6 +347,13 @@ reserved, printed and shipped quantities to the shipped quantity, and turns it
 `fulfilled` instead when the shipped quantity covers a positive reserved
 quantity. Terminal states keep their state. `update --archived=false` only
 clears the flag; it does not restore a cancelled request.
+`fulfillment-requests attach-image <id> --file=PATH` uploads one quality check
+image, video or audio file as a multipart attachment and prints the created
+attachment record. Run it once per file. It accepts the API's image, video and
+WEBM audio formats and refuses unreadable, empty, unsupported or 100 MB-or-larger
+files before the API call. `fulfillment-requests remove-image <attachment-id>`
+deletes one quality check attachment and prints its id. Both commands need the
+`manage:requests` scope.
 `fulfillment-reports create` adds a fulfillment report to a fulfillment request.
 It takes `--fulfillment-request-id=ID` and `--quantity=N` (1 to 100000), plus
 optional `--comment=TEXT` (max 2000 characters). It validates the flags before
@@ -356,10 +365,11 @@ are added later through the fulfillment report's tracking entries.
 `--unread=false` reads the inbox; `get` and `read` work on one received
 notification. They need the `notifications` scope, which `auth login --scope`
 can add when the OAuth client allows it.
-Apart from signing in and out, the fulfillment-request create, update, cancel
-and archive, the fulfillment-report create, the printer mutations (`printers create`,
-`update` and `delete`), the discussion mutations, the notification `read`
-update, and the session file a refresh writes back, the tool only reads.
+Apart from signing in and out, the fulfillment-request create, update, cancel,
+archive and image mutations, the fulfillment-report create, the printer
+mutations (`printers create`, `update` and `delete`), the discussion mutations,
+the notification `read` update, and the session file a refresh writes back,
+the tool only reads.
 
 An access token is refreshed with `grant_type=refresh_token` when it has
 expired, or when a `401` arrives for a token whose expiry was never learned; a

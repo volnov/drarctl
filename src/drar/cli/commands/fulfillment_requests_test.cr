@@ -1,6 +1,8 @@
+require "file_utils"
 require "http/server"
 require "json"
 require "minitest/autorun"
+require "random/secure"
 require "socket"
 
 require "../../cli"
@@ -2149,6 +2151,665 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
         assert_equal "drarctl: unknown flag #{flags.first}\n", error, flags.join(" ")
         assert_empty server.calls, flags.join(" ")
       end
+    end
+  end
+
+  alias MultipartPart = NamedTuple(headers: Hash(String, String), body: String)
+
+  private def with_temp_file(name : String, content : String = "image-bytes", &)
+    directory = File.join(Dir.tempdir, "drarctl-cli-attach-test-#{Process.pid}-#{Random::Secure.hex(8)}")
+    Dir.mkdir_p(directory)
+    path = File.join(directory, name)
+    File.write(path, content)
+
+    begin
+      yield path
+    ensure
+      FileUtils.rm_rf(directory)
+    end
+  end
+
+  private def with_sparse_file(name : String, size : UInt64, &)
+    directory = File.join(Dir.tempdir, "drarctl-cli-attach-test-#{Process.pid}-#{Random::Secure.hex(8)}")
+    Dir.mkdir_p(directory)
+    path = File.join(directory, name)
+    File.open(path, "w", &.truncate(size))
+
+    begin
+      yield path
+    ensure
+      FileUtils.rm_rf(directory)
+    end
+  end
+
+  private def with_temp_directory(&)
+    directory = File.join(Dir.tempdir, "drarctl-cli-attach-dir-#{Process.pid}-#{Random::Secure.hex(8)}")
+    Dir.mkdir_p(directory)
+
+    begin
+      yield directory
+    ensure
+      FileUtils.rm_rf(directory)
+    end
+  end
+
+  private def multipart_parts(body : String, content_type : String) : Array(MultipartPart)
+    match = content_type.match(/boundary=([^;]+)/)
+    raise "no multipart boundary in #{content_type.inspect}" unless match
+
+    boundary = match[1].strip('"')
+    delimiter = "--#{boundary}"
+    parts = [] of MultipartPart
+
+    body.split(delimiter).each do |chunk|
+      next if chunk.empty?
+      next if chunk.starts_with?("--")
+
+      chunk = chunk.sub(/\A\r\n/, "")
+      split_at = chunk.index("\r\n\r\n")
+      next unless split_at
+
+      headers_text = chunk[0, split_at]
+      content = chunk[(split_at + 4)..].chomp("\r\n")
+      headers = {} of String => String
+      headers_text.split("\r\n").each do |line|
+        name, colon, value = line.partition(':')
+        next unless colon == ":"
+        headers[name.strip.downcase] = value.strip
+      end
+      parts << {headers: headers, body: content}
+    end
+
+    parts
+  end
+
+  private def multipart_fields(parts : Array(MultipartPart)) : Hash(String, String)
+    fields = {} of String => String
+    parts.each do |part|
+      disposition = part[:headers]["content-disposition"]?
+      next unless disposition
+      next if disposition.includes?(%(name="file"))
+
+      if match = disposition.match(/name="([^"]+)"/)
+        fields[match[1]] = part[:body]
+      end
+    end
+
+    fields
+  end
+
+  private def multipart_file_part(parts : Array(MultipartPart)) : MultipartPart
+    part = parts.find do |candidate|
+      disposition = candidate[:headers]["content-disposition"]?
+      disposition && disposition.includes?(%(name="file"))
+    end
+    assert part, "missing multipart file part"
+    part.not_nil!
+  end
+
+  private def markdown_cells(line : String) : Array(String)
+    line[1, line.size - 2].split('|').map(&.strip)
+  end
+
+  private def seed_attachment(server : Drar::Fake::Server, id : Int32) : Nil
+    record = JSON.parse({
+      "id"           => id,
+      "filename"     => "photo.jpg",
+      "content_type" => "image/jpeg",
+      "byte_size"    => 11,
+      "url"          => "https://files.example.test/attachments/#{id}/photo.jpg",
+      "created_at"   => "2026-12-01T10:00:00Z",
+    }.to_json)
+    server.attachment_records << record
+    server.fulfillment_request_records.first.as_h["quality_checks"] = JSON.parse("[#{record.to_json}]")
+  end
+
+  def test_attach_image_and_remove_image_are_registered_under_fulfillment_requests
+    commands = Drar::CLI::COMMANDS.select { |command| command.resource == "fulfillment-requests" }
+    attach = commands.find { |command| command.action == "attach-image" }
+    remove = commands.find { |command| command.action == "remove-image" }
+
+    refute_nil attach
+    assert_equal "Attach a quality check image to a fulfillment request", attach.not_nil!.summary
+    refute_nil remove
+    assert_match /remove a quality check image/i, remove.not_nil!.summary
+  end
+
+  def test_attach_image_help_names_the_argument_summary_file_flag_and_example
+    code, output, error = run_cli(["fulfillment-requests", "attach-image", "--help"], no_env)
+
+    assert_equal 0, code
+    assert_empty error
+    assert_includes output, "Usage: drarctl fulfillment-requests attach-image <id> [flags]"
+    assert_includes output, "Attach a quality check image to a fulfillment request"
+    assert_includes output, "--file"
+    assert_includes output, "drarctl fulfillment-requests attach-image 10 --file=photo.jpg"
+  end
+
+  def test_remove_image_help_names_the_argument_summary_and_has_no_file_flag
+    code, output, error = run_cli(["fulfillment-requests", "remove-image", "--help"], no_env)
+
+    assert_equal 0, code
+    assert_empty error
+    assert_includes output, "Usage: drarctl fulfillment-requests remove-image <attachment-id> [flags]"
+    assert_includes output, "Remove a quality check image from a fulfillment request"
+    refute_includes output, "--file"
+  end
+
+  def test_the_resource_help_lists_attach_image_and_remove_image
+    code, output, error = run_cli(["fulfillment-requests", "--help"], no_env)
+
+    assert_equal 0, code
+    assert_empty error
+    assert_includes output, "attach-image:"
+    assert_includes output, "Attach a quality check image to a fulfillment request"
+    assert_includes output, "remove-image:"
+    assert_includes output, "Remove a quality check image from a fulfillment request"
+  end
+
+  def test_attach_image_needs_one_argument_and_takes_one_argument
+    code, output, error = run_cli(["fulfillment-requests", "attach-image"], no_env)
+
+    assert_equal 2, code
+    assert_empty output
+    assert_match "fulfillment-requests attach-image needs one argument", error
+
+    code, output, error = run_cli(
+      ["fulfillment-requests", "attach-image", "10", "11", "--file=photo.jpg"],
+      no_env,
+    )
+
+    assert_equal 2, code
+    assert_empty output
+    assert_match "fulfillment-requests attach-image takes one argument", error
+  end
+
+  def test_attach_image_refuses_an_id_that_is_not_a_positive_number_before_the_api_call
+    with_server do |server|
+      with_temp_file("photo.jpg") do |path|
+        ["0", "-1", "abc", "1.5", "2147483648"].each do |id|
+          code, output, error = run_cli(
+            ["fulfillment-requests", "attach-image", "--file=#{path}", "--", id],
+            signed_out_env(server),
+          )
+
+          assert_equal 2, code, id
+          assert_empty output, id
+          assert_equal "drarctl: fulfillment-requests attach-image id needs a positive number\n", error, id
+          assert_empty server.calls, id
+        end
+      end
+    end
+  end
+
+  def test_attach_image_needs_file_before_the_api_call
+    with_server do |server|
+      code, output, error = run_cli(
+        ["fulfillment-requests", "attach-image", "10"],
+        signed_out_env(server),
+      )
+
+      assert_equal 2, code
+      assert_empty output
+      assert_equal "drarctl: fulfillment-requests attach-image needs --file\n", error
+      assert_empty server.calls
+
+      code, output, error = run_cli(
+        ["fulfillment-requests", "attach-image", "10", "--file="],
+        signed_out_env(server),
+      )
+
+      assert_equal 2, code
+      assert_empty output
+      assert_equal "drarctl: --file needs a value\n", error
+      assert_empty server.calls
+    end
+  end
+
+  def test_attach_image_refuses_a_missing_or_unreadable_file_before_the_api_call
+    with_server do |server|
+      missing = File.join(Dir.tempdir, "drarctl-missing-#{Process.pid}-#{Random::Secure.hex(8)}.jpg")
+      code, output, error = run_cli(
+        ["fulfillment-requests", "attach-image", "10", "--file=#{missing}"],
+        signed_out_env(server),
+      )
+
+      assert_equal 2, code
+      assert_empty output
+      assert_match /readable file/i, error
+      assert_empty server.calls
+
+      with_temp_directory do |directory|
+        path = File.join(directory, "folder.jpg")
+        Dir.mkdir_p(path)
+        code, output, error = run_cli(
+          ["fulfillment-requests", "attach-image", "10", "--file=#{path}"],
+          signed_out_env(server),
+        )
+
+        assert_equal 2, code
+        assert_empty output
+        assert_match /readable file/i, error
+        assert_empty server.calls
+      end
+    end
+  end
+
+  def test_attach_image_refuses_an_empty_file_before_the_api_call
+    with_server do |server|
+      with_temp_file("empty.jpg", "") do |path|
+        code, output, error = run_cli(
+          ["fulfillment-requests", "attach-image", "10", "--file=#{path}"],
+          signed_out_env(server),
+        )
+
+        assert_equal 2, code
+        assert_empty output
+        assert_match /empty/i, error
+        assert_empty server.calls
+      end
+    end
+  end
+
+  def test_attach_image_refuses_an_unsupported_file_type_before_the_api_call
+    with_server do |server|
+      {"photo.txt", "document.pdf"}.each do |filename|
+        with_temp_file(filename, "image-bytes") do |path|
+          code, output, error = run_cli(
+            ["fulfillment-requests", "attach-image", "10", "--file=#{path}"],
+            signed_out_env(server),
+          )
+
+          assert_equal 2, code, filename
+          assert_empty output, filename
+          assert_match /unsupported file type/i, error, filename
+          assert_empty server.calls, filename
+        end
+      end
+    end
+  end
+
+  def test_attach_image_refuses_a_file_of_100_mb_before_the_api_call
+    with_server do |server|
+      [100_u64 * 1024_u64 * 1024_u64, 100_u64 * 1024_u64 * 1024_u64 + 1_u64].each do |size|
+        with_sparse_file("huge.jpg", size) do |path|
+          code, output, error = run_cli(
+            ["fulfillment-requests", "attach-image", "10", "--file=#{path}"],
+            signed_out_env(server),
+          )
+
+          assert_equal 2, code, size.to_s
+          assert_empty output, size.to_s
+          assert_includes error, "100 MB", size.to_s
+          assert_empty server.calls, size.to_s
+        end
+      end
+    end
+  end
+
+  def test_attach_image_uploads_a_quality_check_image_and_writes_the_record_in_text
+    with_server do |server|
+      with_temp_file("photo.jpg", "image-bytes") do |path|
+        code, output, error = run_cli(
+          ["fulfillment-requests", "attach-image", "10", "--file=#{path}"],
+          api_env(server),
+        )
+
+        assert_equal 0, code
+        assert_empty error
+        assert_equal 1, server.calls.size
+        call = server.calls.last
+        assert_equal "POST", call.method
+        assert_equal "/api/attachments", call.path
+        assert_equal "Bearer #{server.access_token}", call.headers["Authorization"]?
+        content_type = call.headers["Content-Type"]?
+        refute_nil content_type
+        assert content_type.not_nil!.starts_with?("multipart/form-data; boundary=")
+
+        parts = multipart_parts(call.body.not_nil!, content_type.not_nil!)
+        fields = multipart_fields(parts)
+        assert_equal "FulfillmentRequest", fields["record_type"]
+        assert_equal "10", fields["record_id"]
+        assert_equal "quality_checks", fields["name"]
+        file = multipart_file_part(parts)
+        assert_includes file[:headers]["content-disposition"].not_nil!, %(filename="photo.jpg")
+        assert_equal "image/jpeg", file[:headers]["content-type"]
+        assert_equal "image-bytes", file[:body]
+
+        stored = server.attachment_records.last
+        assert_equal 1, stored["id"].as_i
+        assert_equal "photo.jpg", stored["filename"].as_s
+        assert_equal "image/jpeg", stored["content_type"].as_s
+        assert_equal 11, stored["byte_size"].as_i
+        checks = server.fulfillment_request_records.first["quality_checks"].as_a
+        assert_equal 1, checks.size
+        assert_equal 1, checks.first["id"].as_i
+
+        lines = output.chomp.split("\n")
+        keys = stored.as_h.keys
+        assert_equal keys, lines.map(&.split(/\s+/, 2).first)
+        width = keys.max_of(&.size)
+        values = {} of String => String
+        lines.each do |line|
+          pair = line.split(/\s+/, 2)
+          key = pair[0]
+          value = pair[1]? || ""
+          assert_equal "#{key.ljust(width)}  #{value}", line
+          values[key] = value
+        end
+        ["id", "filename", "content_type", "byte_size", "url", "created_at"].each do |key|
+          assert_includes keys, key
+        end
+        assert_equal "1", values["id"]
+        assert_equal "photo.jpg", values["filename"]
+        assert_equal "image/jpeg", values["content_type"]
+        assert_equal "11", values["byte_size"]
+        assert_equal stored["url"].as_s, values["url"]
+        assert_equal stored["created_at"].as_s, values["created_at"]
+      end
+    end
+  end
+
+  def test_attach_image_in_json_is_one_object_with_the_attachment_fields
+    with_server do |server|
+      with_temp_file("photo.jpg", "image-bytes") do |path|
+        code, output, error = run_cli(
+          ["fulfillment-requests", "attach-image", "10", "--file=#{path}", "--format=json"],
+          api_env(server),
+        )
+
+        assert_equal 0, code
+        assert_empty error
+        stored = server.attachment_records.last
+        parsed = JSON.parse(output)
+        assert_equal stored.as_h.keys, parsed.as_h.keys
+        assert_equal "1", parsed["id"].as_s
+        assert_equal "photo.jpg", parsed["filename"].as_s
+        assert_equal "image/jpeg", parsed["content_type"].as_s
+        assert_equal "11", parsed["byte_size"].as_s
+        assert_equal stored["url"].as_s, parsed["url"].as_s
+        assert_equal stored["created_at"].as_s, parsed["created_at"].as_s
+      end
+    end
+  end
+
+  def test_attach_image_in_markdown_is_a_table_of_the_attachment_fields
+    with_server do |server|
+      with_temp_file("photo.jpg", "image-bytes") do |path|
+        code, output, error = run_cli(
+          ["fulfillment-requests", "attach-image", "10", "--file=#{path}", "--format=markdown"],
+          api_env(server),
+        )
+
+        assert_equal 0, code
+        assert_empty error
+        stored = server.attachment_records.last
+        keys = stored.as_h.keys
+        lines = output.chomp.split("\n")
+        assert_equal 3, lines.size
+        assert_equal keys, markdown_cells(lines[0])
+        markdown_cells(lines[1]).each { |cell| assert_match /^-+$/, cell }
+        row = markdown_cells(lines[2])
+        {
+          "id"           => "1",
+          "filename"     => "photo.jpg",
+          "content_type" => "image/jpeg",
+          "byte_size"    => "11",
+          "url"          => stored["url"].as_s,
+          "created_at"   => stored["created_at"].as_s,
+        }.each do |key, value|
+          assert_equal value, row[keys.index(key).not_nil!], key
+        end
+      end
+    end
+  end
+
+  def test_attach_image_of_a_video_prints_the_download_url_and_not_an_image_url
+    with_server do |server|
+      with_temp_file("clip.mp4", "video-bytes") do |path|
+        code, output, error = run_cli(
+          ["fulfillment-requests", "attach-image", "10", "--file=#{path}"],
+          api_env(server),
+        )
+
+        assert_equal 0, code
+        assert_empty error
+        stored = server.attachment_records.last
+        assert_equal "video/mp4", stored["content_type"].as_s
+        refute_empty stored["download_url"].as_s
+        refute stored.as_h.has_key?("url")
+        lines = output.chomp.split("\n")
+        labels = lines.map(&.split(/\s+/, 2).first)
+        assert_includes labels, "download_url"
+        refute_includes labels, "url"
+        values = {} of String => String
+        lines.each do |line|
+          pair = line.split(/\s+/, 2)
+          values[pair[0]] = pair[1]? || ""
+        end
+        assert_equal stored["download_url"].as_s, values["download_url"]
+        assert_equal "clip.mp4", values["filename"]
+        assert_equal "video/mp4", values["content_type"]
+      end
+    end
+  end
+
+  def test_attach_image_of_an_unknown_fulfillment_request_is_a_failure
+    with_server do |server|
+      with_temp_file("photo.jpg") do |path|
+        code, output, error = run_cli(
+          ["fulfillment-requests", "attach-image", "999", "--file=#{path}"],
+          api_env(server),
+        )
+
+        assert_equal 1, code
+        assert_empty output
+        assert_match "Not Found", error
+        assert_equal 1, server.calls.size
+        assert_equal "POST", server.calls.last.method
+        assert_equal "/api/attachments", server.calls.last.path
+        assert_empty server.attachment_records
+      end
+    end
+  end
+
+  def test_attach_image_maps_a_quality_checks_server_error_to_the_file_flag
+    with_temp_file("photo.jpg", "image-bytes") do |path|
+      body = <<-JSON
+        {"success":false,"error":{"fields":{"quality_checks":[{"code":"content_type_invalid","message":"is not an accepted file type"}]}}}
+        JSON
+      with_json_stub(body, HTTP::Status::UNPROCESSABLE_ENTITY) do |url|
+        env = {"DRAR_API_URL" => url, "DRAR_ACCESS_TOKEN" => "some-token"}
+        code, output, error = run_cli(
+          ["fulfillment-requests", "attach-image", "10", "--file=#{path}"],
+          env,
+        )
+
+        assert_equal 1, code
+        assert_empty output
+        assert_equal(
+          "drarctl: fulfillment-requests attach-image: the server rejected these values\n" \
+          "* --file=#{path} (quality_checks): is not an accepted file type\n",
+          error,
+        )
+      end
+    end
+  end
+
+  def test_attach_image_maps_a_base_server_error_to_the_file_flag
+    with_temp_file("photo.jpg", "image-bytes") do |path|
+      body = <<-JSON
+        {"success":false,"error":{"fields":{"base":[{"code":"no_file","message":"No file provided"}]}}}
+        JSON
+      with_json_stub(body, HTTP::Status::UNPROCESSABLE_ENTITY) do |url|
+        env = {"DRAR_API_URL" => url, "DRAR_ACCESS_TOKEN" => "some-token"}
+        code, output, error = run_cli(
+          ["fulfillment-requests", "attach-image", "10", "--file=#{path}"],
+          env,
+        )
+
+        assert_equal 1, code
+        assert_empty output
+        assert_equal(
+          "drarctl: fulfillment-requests attach-image: the server rejected these values\n" \
+          "* --file=#{path} (base): No file provided\n",
+          error,
+        )
+      end
+    end
+  end
+
+  def test_attach_image_without_credentials_exits_four
+    with_server do |server|
+      with_temp_file("photo.jpg") do |path|
+        code, output, error = run_cli(
+          ["fulfillment-requests", "attach-image", "10", "--file=#{path}"],
+          signed_out_env(server),
+        )
+
+        assert_equal 4, code
+        assert_empty output
+        assert_match "not signed in", error
+        assert_empty server.calls
+      end
+    end
+  end
+
+  def test_attach_image_with_a_refused_token_exits_four
+    with_server do |server|
+      with_temp_file("photo.jpg") do |path|
+        code, output, error = run_cli(
+          ["fulfillment-requests", "attach-image", "10", "--file=#{path}"],
+          api_env(server, "not-the-token"),
+        )
+
+        assert_equal 4, code
+        assert_empty output
+        assert_match "refused the credentials", error
+        assert_includes error, server.api_url
+      end
+    end
+  end
+
+  def test_remove_image_needs_one_argument_and_takes_one_argument
+    code, output, error = run_cli(["fulfillment-requests", "remove-image"], no_env)
+
+    assert_equal 2, code
+    assert_empty output
+    assert_match "fulfillment-requests remove-image needs one argument", error
+
+    code, output, error = run_cli(["fulfillment-requests", "remove-image", "31", "32"], no_env)
+
+    assert_equal 2, code
+    assert_empty output
+    assert_match "fulfillment-requests remove-image takes one argument", error
+  end
+
+  def test_remove_image_refuses_an_id_that_is_not_a_positive_number_before_the_api_call
+    with_server do |server|
+      ["0", "-1", "abc", "1.5", "2147483648"].each do |id|
+        code, output, error = run_cli(
+          ["fulfillment-requests", "remove-image", "--", id],
+          api_env(server),
+        )
+
+        assert_equal 2, code, id
+        assert_empty output, id
+        assert_equal "drarctl: fulfillment-requests remove-image id needs a positive number\n", error, id
+        assert_empty server.calls, id
+      end
+    end
+  end
+
+  def test_remove_image_deletes_the_attachment_and_writes_the_id_in_text
+    with_server do |server|
+      seed_attachment(server, 31)
+
+      code, output, error = run_cli(["fulfillment-requests", "remove-image", "31"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "id  31\n", output
+      assert_equal 1, server.calls.size
+      call = server.calls.last
+      assert_equal "DELETE", call.method
+      assert_equal "/api/attachments/31", call.path
+      assert_equal "Bearer #{server.access_token}", call.headers["Authorization"]?
+      assert_empty server.attachment_records
+      assert_empty server.fulfillment_request_records.first["quality_checks"].as_a
+    end
+  end
+
+  def test_remove_image_in_json_is_one_object_with_the_id
+    with_server do |server|
+      seed_attachment(server, 31)
+
+      code, output, error = run_cli(
+        ["fulfillment-requests", "remove-image", "31", "--format=json"],
+        api_env(server),
+      )
+
+      assert_equal 0, code
+      assert_empty error
+      parsed = JSON.parse(output)
+      assert_equal ["id"], parsed.as_h.keys
+      assert_equal "31", parsed["id"].as_s
+    end
+  end
+
+  def test_remove_image_in_markdown_is_a_table_with_the_id
+    with_server do |server|
+      seed_attachment(server, 31)
+
+      code, output, error = run_cli(
+        ["fulfillment-requests", "remove-image", "31", "--format=markdown"],
+        api_env(server),
+      )
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "| id  |\n| --- |\n| 31  |\n", output
+    end
+  end
+
+  def test_remove_image_of_an_unknown_attachment_is_a_failure
+    with_server do |server|
+      code, output, error = run_cli(["fulfillment-requests", "remove-image", "999"], api_env(server))
+
+      assert_equal 1, code
+      assert_empty output
+      assert_match "Not Found", error
+      assert_equal 1, server.calls.size
+      assert_equal "DELETE", server.calls.last.method
+      assert_equal "/api/attachments/999", server.calls.last.path
+    end
+  end
+
+  def test_remove_image_without_credentials_exits_four
+    with_server do |server|
+      code, output, error = run_cli(
+        ["fulfillment-requests", "remove-image", "31"],
+        signed_out_env(server),
+      )
+
+      assert_equal 4, code
+      assert_empty output
+      assert_match "not signed in", error
+      assert_empty server.calls
+    end
+  end
+
+  def test_remove_image_with_a_refused_token_exits_four
+    with_server do |server|
+      code, output, error = run_cli(
+        ["fulfillment-requests", "remove-image", "31"],
+        api_env(server, "not-the-token"),
+      )
+
+      assert_equal 4, code
+      assert_empty output
+      assert_match "refused the credentials", error
+      assert_includes error, server.api_url
     end
   end
 end
