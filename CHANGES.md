@@ -112,6 +112,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The date-filtered lists share one validator: an inverted
   `--day-start`/`--day-finish` range is a usage error on `fulfillment-reports`
   too.
+- `drarctl completion zsh|bash|fish` writes a shell completion script that
+  covers every command, action and flag, and names positional arguments.
 
 ### Changed
 

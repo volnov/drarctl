@@ -6,6 +6,7 @@ require "./cli/command"
 require "./cli/resource"
 require "./cli/options"
 require "./cli/help"
+require "./cli/completion"
 require "./cli/commands"
 
 module Drar
@@ -22,9 +23,10 @@ module Drar
     # The first line of `drarctl help`.
     DESCRIPTION = "Work with DrukArmy from the command line."
 
-    HELP_WORD    = "help"
-    INFO_WORD    = "info"
-    VERSION_WORD = "version"
+    HELP_WORD       = "help"
+    INFO_WORD       = "info"
+    VERSION_WORD    = "version"
+    COMPLETION_WORD = "completion"
 
     # The registry: nothing else knows what the binary ships with.
     COMMANDS = [] of Command
@@ -268,6 +270,10 @@ module Drar
 
       return help_page(help, output, commands, words[1..]) if resource == HELP_WORD
 
+      if resource == COMPLETION_WORD
+        return completion(options, output, commands, action, words[2..]?)
+      end
+
       if code = handle_info(options, output, resource, action)
         return code
       end
@@ -310,6 +316,36 @@ module Drar
 
     private def version(output : IO) : Nil
       output.puts "drarctl #{VERSION_WORD} #{Drar.version_string}"
+    end
+
+    # Writes the completion script for *shell*, or says how to ask for one.
+    private def completion(
+      options : Options,
+      output : IO,
+      commands : Array(Command),
+      shell : String?,
+      extra : Array(String)?,
+    ) : Int32
+      if options.help?
+        completion_help output
+        return EXIT_SUCCESS
+      end
+
+      raise UsageError.new("completion needs a shell: #{Completion::SHELLS.join(", ")}") unless shell
+      raise UsageError.new("completion takes one shell") if extra && !extra.empty?
+
+      output.puts Completion.new(commands, RESOURCES).script(shell)
+      EXIT_SUCCESS
+    end
+
+    private def completion_help(output : IO) : Nil
+      output.puts "Usage: drarctl completion <shell>"
+      output.puts
+      output.puts "Write a shell completion script to stdout."
+      output.puts
+      output.puts "Shells: #{Completion::SHELLS.join(", ")}"
+      output.puts
+      output.puts "Run 'drarctl help completion' for installation instructions."
     end
 
     # Runs the `info` word, or answers `nil` when another word was named.

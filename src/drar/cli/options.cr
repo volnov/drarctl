@@ -162,30 +162,43 @@ module Drar
 
       # Declares the flags every command shares.
       private def setup_global(parser : OptionParser) : Nil
-        parser.on("--api-url=URL", "API base URL (#{ENV_API_URL})") do |value|
+        global(parser, "--api-url=URL", "API base URL (#{ENV_API_URL})") do |value|
           @api_url = value.presence || DEFAULT_API_URL
         end
-        parser.on("--format=FORMAT", "Render the records as #{Formatter.names.join(", ")} (#{ENV_FORMAT})") do |value|
+        global(parser, "--format=FORMAT", "Render the records as #{Formatter.names.join(", ")} (#{ENV_FORMAT})") do |value|
           @format = value
         end
-        parser.on("--color", "Colorize text output (default on a terminal)") do
+        global(parser, "--color", "Colorize text output (default on a terminal)") do
           @color = true
         end
-        parser.on("--no-color", "Do not colorize text output") do
+        global(parser, "--no-color", "Do not colorize text output") do
           @color = false
         end
-        parser.on("--verbose", "Trace requests and responses, including raw error bodies and credentials, to stderr") do
+        global(parser, "--verbose", "Trace requests and responses, including raw error bodies and credentials, to stderr") do
           @verbose = true
         end
-        parser.on("--insecure", "Skip TLS certificate verification (local development only)") do
+        global(parser, "--insecure", "Skip TLS certificate verification (local development only)") do
           @insecure = true
         end
-        parser.on("-h", "--help", "Show help for the program, a resource, or one action") do
+        global(parser, "-h", "--help", "Show help for the program, a resource, or one action") do
           @help = true
         end
-        parser.on("--version", "Print the version, and what it was built from") do
+        global(parser, "--version", "Print the version, and what it was built from") do
           @version = true
         end
+      end
+
+      # Declares one global flag and remembers its spelling for completion.
+      private def global(parser : OptionParser, spelling : String, description : String, &block : String ->) : Nil
+        @flags.remember spelling, description
+        parser.on(spelling, description, &block)
+      end
+
+      # Declares one global flag written two ways, remembering both.
+      private def global(parser : OptionParser, short : String, long : String, description : String, &block : String ->) : Nil
+        @flags.remember short, description
+        @flags.remember long, description
+        parser.on(short, long, description, &block)
       end
 
       # The formatter `#format` names.

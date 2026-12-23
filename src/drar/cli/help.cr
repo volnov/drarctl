@@ -40,6 +40,24 @@ module Drar
             Delete the directory to force a fresh read at any time.
             TEXT
         },
+        {
+          name:    "completion",
+          summary: "How to install shell completion",
+          body:    <<-TEXT,
+            drarctl writes completion scripts for zsh, bash and fish:
+
+              drarctl completion zsh  > ~/.zsh/completions/_drarctl
+              drarctl completion bash > ~/.local/share/bash-completion/completions/drarctl
+              drarctl completion fish > ~/.config/fish/completions/drarctl.fish
+
+            Or source one for the current shell only:
+
+              source <(drarctl completion zsh)
+
+            The scripts complete every command, action and flag, and name each
+            command's positional arguments.
+            TEXT
+        },
       ]
 
       def initialize(
@@ -68,6 +86,7 @@ module Drar
         lines io, [
           {"#{INFO_WORD}:", "Show the current session's API URL, tokens and expiry"},
           {"#{VERSION_WORD}:", "Print the version, and what it was built from"},
+          {"#{COMPLETION_WORD}:", "Generate shell completion scripts"},
         ]
 
         io.puts

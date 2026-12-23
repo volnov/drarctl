@@ -13,12 +13,20 @@ module Drar
       @declared : Set(String) = Set(String).new
       @values : Hash(String, String) = Hash(String, String).new
       @variables : Hash(String, String) = Hash(String, String).new
+      @spellings : Array(Tuple(String, String)) = [] of Tuple(String, String)
 
       def initialize(@env : Hash(String, String) = ENV.to_h)
       end
 
+      # Every flag declared so far, as its `OptionParser` spelling and the
+      # text the help shows for it. Shell completion reads this.
+      def spellings : Array(Tuple(String, String))
+        @spellings.dup
+      end
+
       # Declares *flag* on *parser*.
       def on(parser : OptionParser, flag : Flag) : Nil
+        remember flag.spelling, flag.description
         @declared << flag.name
         flag.env.try { |variable| @variables[flag.name] = variable }
 
@@ -42,7 +50,14 @@ module Drar
       ) : Nil
         flag_name = name || long.lchop("--").split(/[= ]/).first
         @declared << flag_name
+        remember short, description
+        remember long, description
         parser.on(short, long, description) { |value| self[flag_name] = value }
+      end
+
+      # Remembers one flag spelling for shell completion.
+      def remember(spelling : String, description : String) : Nil
+        @spellings << {spelling, description}
       end
 
       # Records what *name* was passed as.

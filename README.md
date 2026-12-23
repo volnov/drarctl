@@ -491,6 +491,31 @@ stays on stdout, so a verbose run still composes with `jq` or a file redirect.
 drarctl requests list --verbose
 ```
 
+## Shell completion
+
+`drarctl completion <shell>` writes a completion script for `zsh`, `bash` or
+`fish` to stdout. It completes every command, action and flag, and names each
+command's positional arguments.
+
+```shell
+# zsh: keep the file on $fpath, named _drarctl
+drarctl completion zsh > ~/.zsh/completions/_drarctl
+
+# bash
+drarctl completion bash > ~/.local/share/bash-completion/completions/drarctl
+
+# fish
+drarctl completion fish > ~/.config/fish/completions/drarctl.fish
+```
+
+Or source one for the current shell only:
+
+```shell
+source <(drarctl completion zsh)
+```
+
+`drarctl help completion` prints the same instructions.
+
 ## Exit codes
 
 `drarctl` follows the usual shell convention:
