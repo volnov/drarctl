@@ -10,6 +10,10 @@ require "../test_helper"
 class CLICommandsFulfillmentReportsTest < Minitest::Test
   include Drar::CLI::TestHelper
 
+  RESET  = "\e[0m"
+  KEY    = "\e[1;34m"
+  ACCENT = "\e[1;36m"
+
   def no_env : Hash(String, String)
     Hash(String, String).new
   end
@@ -40,6 +44,66 @@ class CLICommandsFulfillmentReportsTest < Minitest::Test
       refute_includes output, "page "
       refute_match /^page \d+ of \d+/, output
       assert_empty error
+    end
+  end
+
+  def test_list_in_color_styles_reference_cells
+    with_server do |server|
+      code, output, error = run_cli(
+        ["fulfillment-reports", "list", "--color"],
+        api_env(server),
+      )
+
+      assert_equal 0, code
+      assert_empty error
+      assert_includes output, "#{ACCENT}20#{RESET}"
+      assert_includes output, "#{ACCENT}1#{RESET}"
+      assert_includes output, "#{ACCENT}20450000000000#{RESET}"
+      refute_includes output, "#{ACCENT}np#{RESET}"
+    end
+  end
+
+  def test_list_plain_output_has_no_ansi_escapes
+    with_server do |server|
+      code, output, error = run_cli(
+        ["fulfillment-reports", "list", "--no-color"],
+        api_env(server),
+      )
+
+      assert_equal 0, code
+      assert_empty error
+      refute_includes output, "\e["
+      assert_includes output, "REQUEST  QUANTITY_SENT  TTN"
+    end
+  end
+
+  def test_get_in_color_styles_reference_fields
+    with_server do |server|
+      code, output, error = run_cli(
+        ["fulfillment-reports", "get", "20", "--color"],
+        api_env(server),
+      )
+
+      assert_equal 0, code
+      assert_empty error
+      assert_includes output, "#{KEY}id#{RESET}               #{ACCENT}20#{RESET}"
+      assert_includes output, "#{KEY}request#{RESET}          #{ACCENT}{\"id\":1}#{RESET}"
+      assert_includes output, "#{KEY}ttn#{RESET}              #{ACCENT}20450000000000#{RESET}"
+    end
+  end
+
+  def test_get_plain_output_has_no_ansi_escapes
+    with_server do |server|
+      code, output, error = run_cli(
+        ["fulfillment-reports", "get", "20", "--no-color"],
+        api_env(server),
+      )
+
+      assert_equal 0, code
+      assert_empty error
+      refute_includes output, "\e["
+      assert_includes output, "request          {\"id\":1}"
+      assert_includes output, "ttn              20450000000000"
     end
   end
 

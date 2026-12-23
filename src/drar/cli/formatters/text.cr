@@ -132,8 +132,8 @@ module Drar
         end
       end
 
-      # Styles *value* for a field named *name*: identifiers accent,
-      # timestamps dim, booleans yellow and strings plain.
+      # Styles *value* for a field named *name*: identifiers and resource
+      # references accent, timestamps dim, booleans yellow and strings plain.
       def style_cell(name : String, value : String) : String
         return value if value.empty?
 
@@ -165,22 +165,12 @@ module Drar
         code.empty? ? value : "#{code}#{value}#{RESET}"
       end
 
-      private def identifier?(name : String) : Bool
-        tokens = name_tokens(name)
-        tokens.includes?("id") || tokens.includes?("branch") ||
-          tokens.includes?("branches") || tokens.includes?("number")
-      end
-
       private def timestamp?(name : String) : Bool
         lower = name.downcase
         lower.ends_with?("_at") || lower == "date" || lower == "time" ||
           lower.ends_with?("_date") || lower.ends_with?("_time") ||
           lower == "updated" || lower == "created" ||
           lower.ends_with?("_updated") || lower.ends_with?("_created")
-      end
-
-      private def name_tokens(name : String) : Array(String)
-        name.downcase.split(/[^a-z0-9]+/).reject(&.empty?)
       end
 
       private def timestamp_value?(value : String) : Bool

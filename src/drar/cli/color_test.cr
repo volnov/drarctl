@@ -234,8 +234,8 @@ class CLIColorTest < Minitest::Test
         "#{DIM}Showing 2 of 2 requests#{RESET}",
         "#{BOLD}#{UNDER}ID#{RESET}  #{BOLD}#{UNDER}TYPE#{RESET}   #{BOLD}#{UNDER}QUANTITY#{RESET}  #{BOLD}#{UNDER}PRODUCT#{RESET}     #{BOLD}#{UNDER}PROGRESS#{RESET}  #{BOLD}#{UNDER}DEADLINE_DATE#{RESET}  #{BOLD}#{UNDER}REGION#{RESET}  #{BOLD}#{UNDER}COUNTRY#{RESET}  #{BOLD}#{UNDER}CREATED_AT#{RESET}",
         "--  -----  --------  ----------  --------  -------------  ------  -------  --------------------",
-        "#{ACCENT}1#{RESET}   print        10  Tourniquet                                            #{TIME}2026-11-30T10:00:00Z#{RESET}",
-        "#{ACCENT}2#{RESET}   print         5  Patch                                                 #{TIME}2026-11-30T11:00:00Z#{RESET}",
+        "#{ACCENT}1#{RESET}   print        10  #{ACCENT}Tourniquet#{RESET}                                            #{TIME}2026-11-30T10:00:00Z#{RESET}",
+        "#{ACCENT}2#{RESET}   print         5  #{ACCENT}Patch#{RESET}                                                 #{TIME}2026-11-30T11:00:00Z#{RESET}",
       ].join("\n") + "\n"
 
       assert_equal 0, code

@@ -12,6 +12,10 @@ require "../test_helper"
 class CLICommandsFulfillmentRequestsTest < Minitest::Test
   include Drar::CLI::TestHelper
 
+  RESET  = "\e[0m"
+  KEY    = "\e[1;34m"
+  ACCENT = "\e[1;36m"
+
   def no_env : Hash(String, String)
     Hash(String, String).new
   end
@@ -69,6 +73,34 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
       refute_includes output, "page "
       refute_match /^page \d+ of \d+/, output
       assert_empty error
+    end
+  end
+
+  def test_list_in_color_styles_reference_cells
+    with_server do |server|
+      code, output, error = run_cli(
+        ["fulfillment-requests", "list", "--color"],
+        api_env(server),
+      )
+
+      assert_equal 0, code
+      assert_empty error
+      assert_includes output, "#{ACCENT}10#{RESET}  approved"
+      assert_includes output, "#{ACCENT}1#{RESET}        #{ACCENT}Tourniquet#{RESET}"
+    end
+  end
+
+  def test_list_plain_output_has_no_ansi_escapes
+    with_server do |server|
+      code, output, error = run_cli(
+        ["fulfillment-requests", "list", "--no-color"],
+        api_env(server),
+      )
+
+      assert_equal 0, code
+      assert_empty error
+      refute_includes output, "\e["
+      assert_includes output, "REQUEST  PRODUCT"
     end
   end
 
@@ -214,6 +246,36 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
       assert_equal "#{expected}\n", output
       assert_empty error
       assert_equal "/api/fulfillment_requests/10", server.calls.last.path
+    end
+  end
+
+  def test_get_in_color_styles_reference_fields
+    with_server do |server|
+      code, output, error = run_cli(
+        ["fulfillment-requests", "get", "10", "--color"],
+        api_env(server),
+      )
+
+      assert_equal 0, code
+      assert_empty error
+      assert_includes output, "#{KEY}id#{RESET}          #{ACCENT}10#{RESET}"
+      assert_includes output, "#{KEY}request#{RESET}     #{ACCENT}1#{RESET}"
+      assert_includes output, "#{KEY}product#{RESET}     #{ACCENT}Tourniquet#{RESET}"
+    end
+  end
+
+  def test_get_plain_output_has_no_ansi_escapes
+    with_server do |server|
+      code, output, error = run_cli(
+        ["fulfillment-requests", "get", "10", "--no-color"],
+        api_env(server),
+      )
+
+      assert_equal 0, code
+      assert_empty error
+      refute_includes output, "\e["
+      assert_includes output, "request     1"
+      assert_includes output, "product     Tourniquet"
     end
   end
 

@@ -117,8 +117,8 @@ class CLITextFormatterColorTest < Minitest::Test
     expected = [
       "#{BOLD}#{UNDER}ID#{RESET}  #{BOLD}#{UNDER}TYPE#{RESET}   #{BOLD}#{UNDER}STATE#{RESET}      #{BOLD}#{UNDER}QUANTITY#{RESET}  #{BOLD}#{UNDER}PRODUCT#{RESET}     #{BOLD}#{UNDER}CREATED_AT#{RESET}",
       "--  -----  ---------  --------  ----------  --------------------",
-      "#{ACCENT}1#{RESET}   print  confirmed        10  Tourniquet  #{TIME}2026-11-30T10:00:00Z#{RESET}",
-      "#{ACCENT}2#{RESET}   print  reserved          5  Patch       #{TIME}2026-11-30T11:00:00Z#{RESET}",
+      "#{ACCENT}1#{RESET}   print  confirmed        10  #{ACCENT}Tourniquet#{RESET}  #{TIME}2026-11-30T10:00:00Z#{RESET}",
+      "#{ACCENT}2#{RESET}   print  reserved          5  #{ACCENT}Patch#{RESET}       #{TIME}2026-11-30T11:00:00Z#{RESET}",
     ].join("\n") + "\n"
 
     assert_equal expected, list_output
@@ -200,6 +200,143 @@ class CLITextFormatterColorTest < Minitest::Test
       single_line("updated_by", "alice", 10),
       single_line("grid", "A1", 10),
       single_line("id", "#{ACCENT}1#{RESET}", 10),
+    ].join("\n") + "\n"
+
+    assert_equal expected, io.to_s
+  end
+
+  def test_a_styled_single_record_styles_reference_identifier_fields
+    record = Drar::CLI::Record{
+      "request"                => "1",
+      "fulfillment_request"    => "2",
+      "fulfillment_request_id" => "3",
+      "printer"                => "4",
+      "printer_model"          => "5",
+      "printer_manufacturer"   => "6",
+      "manufacturer"           => "7",
+      "model"                  => "8",
+      "product"                => "9",
+      "request_product"        => "10",
+      "ttn"                    => "20450000000000",
+      "sku"                    => "SKU-1",
+      "slug"                   => "standard",
+      "branch"                 => "main",
+      "branches"               => "main,dev",
+      "connection_id"          => "11",
+      "user_id"                => "12",
+      "product_print_weight"   => "13",
+      "model_height"           => "14",
+      "printer_type"           => "FDM",
+      "product_name"           => "Tourniquet",
+    }
+    io = IO::Memory.new
+    formatter("always").single io, record
+
+    expected = [
+      single_line("request", "#{ACCENT}1#{RESET}", 22),
+      single_line("fulfillment_request", "#{ACCENT}2#{RESET}", 22),
+      single_line("fulfillment_request_id", "#{ACCENT}3#{RESET}", 22),
+      single_line("printer", "#{ACCENT}4#{RESET}", 22),
+      single_line("printer_model", "#{ACCENT}5#{RESET}", 22),
+      single_line("printer_manufacturer", "#{ACCENT}6#{RESET}", 22),
+      single_line("manufacturer", "#{ACCENT}7#{RESET}", 22),
+      single_line("model", "#{ACCENT}8#{RESET}", 22),
+      single_line("product", "#{ACCENT}9#{RESET}", 22),
+      single_line("request_product", "#{ACCENT}10#{RESET}", 22),
+      single_line("ttn", "#{ACCENT}20450000000000#{RESET}", 22),
+      single_line("sku", "#{ACCENT}SKU-1#{RESET}", 22),
+      single_line("slug", "#{ACCENT}standard#{RESET}", 22),
+      single_line("branch", "#{ACCENT}main#{RESET}", 22),
+      single_line("branches", "#{ACCENT}main,dev#{RESET}", 22),
+      single_line("connection_id", "#{ACCENT}11#{RESET}", 22),
+      single_line("user_id", "#{ACCENT}12#{RESET}", 22),
+      single_line("product_print_weight", "13", 22),
+      single_line("model_height", "14", 22),
+      single_line("printer_type", "FDM", 22),
+      single_line("product_name", "Tourniquet", 22),
+    ].join("\n") + "\n"
+
+    assert_equal expected, io.to_s
+  end
+
+  def test_a_styled_list_styles_reference_identifier_columns
+    reference_fields = {
+      "request"                => "request-value",
+      "fulfillment_request"    => "fulfillment-request-value",
+      "fulfillment_request_id" => "fulfillment-request-id-value",
+      "printer"                => "printer-value",
+      "printer_model"          => "printer-model-value",
+      "printer_manufacturer"   => "printer-manufacturer-value",
+      "manufacturer"           => "manufacturer-value",
+      "model"                  => "model-value",
+      "product"                => "product-value",
+      "request_product"        => "request-product-value",
+      "ttn"                    => "ttn-value",
+      "sku"                    => "sku-value",
+      "slug"                   => "slug-value",
+      "branch"                 => "branch-value",
+      "branches"               => "branches-value",
+      "connection_id"          => "connection-id-value",
+      "user_id"                => "user-id-value",
+    }
+    plain_fields = {
+      "product_print_weight" => "plain-product-weight",
+      "model_height"         => "plain-model-height",
+      "printer_type"         => "plain-printer-type",
+      "product_name"         => "plain-product-name",
+    }
+    record = Drar::CLI::Record.new
+    reference_fields.each { |name, value| record[name] = value }
+    plain_fields.each { |name, value| record[name] = value }
+
+    output = list_output([record])
+
+    reference_fields.each do |name, value|
+      assert_includes output, "#{ACCENT}#{value}#{RESET}", name
+    end
+    plain_fields.each do |name, value|
+      assert_includes output, value, name
+      refute_includes output, "#{ACCENT}#{value}#{RESET}", name
+    end
+  end
+
+  def test_a_styled_single_record_leaves_non_terminal_identifier_tokens_plain
+    record = Drar::CLI::Record{
+      "fulfillment_request_comment" => "Looks good",
+      "ttn_status"                  => "untracked",
+      "product_name"                => "Tourniquet",
+      "request"                     => "1",
+    }
+    io = IO::Memory.new
+    formatter("always").single io, record
+
+    expected = [
+      single_line("fulfillment_request_comment", "Looks good", 27),
+      single_line("ttn_status", "untracked", 27),
+      single_line("product_name", "Tourniquet", 27),
+      single_line("request", "#{ACCENT}1#{RESET}", 27),
+    ].join("\n") + "\n"
+
+    assert_equal expected, io.to_s
+  end
+
+  def test_a_styled_single_record_styles_a_plural_ids_identifier
+    record = Drar::CLI::Record{
+      "filament_type_ids" => "1,2",
+      "request"           => "3",
+      "printer_model"     => "4",
+      "product"           => "Tourniquet",
+      "branch"            => "main",
+    }
+    io = IO::Memory.new
+    formatter("always").single io, record
+
+    expected = [
+      single_line("filament_type_ids", "#{ACCENT}1,2#{RESET}", 17),
+      single_line("request", "#{ACCENT}3#{RESET}", 17),
+      single_line("printer_model", "#{ACCENT}4#{RESET}", 17),
+      single_line("product", "#{ACCENT}Tourniquet#{RESET}", 17),
+      single_line("branch", "#{ACCENT}main#{RESET}", 17),
     ].join("\n") + "\n"
 
     assert_equal expected, io.to_s

@@ -108,17 +108,35 @@ module Drar
         cost weight
       ]
 
-      # The field-name tokens that keep a column an identifier, even when it
-      # also reads as a number (`request_id`, `id`, `ttn`).
-      IDENTIFIER_TOKENS = %w[id request number ttn sku slug]
+      # The final field-name tokens that make a field an identifier
+      # (`id`, `product_id`, `request`, `ttn`, `filament_type_ids`).
+      IDENTIFIER_TOKENS = %w[id ids request number ttn sku slug branch branches]
+
+      # Resource names that end a field name when it references that resource
+      # (`printer`, `printer_model`, `manufacturer`, `product`).
+      REFERENCE_TOKENS = %w[printer manufacturer model product]
+
+      # Whether *name* is an identifier or a reference to another resource.
+      def identifier?(name : String) : Bool
+        tokens = field_tokens(name)
+        return false if tokens.empty?
+
+        token = tokens.last
+        IDENTIFIER_TOKENS.includes?(token) || REFERENCE_TOKENS.includes?(token)
+      end
 
       # Whether *name* is a numeric field, so its column is right-aligned: a
       # quantity or an amount, and not an identifier.
       def numeric?(name : String) : Bool
-        tokens = name.downcase.split(/[^a-z0-9]+/).reject(&.empty?)
+        tokens = field_tokens(name)
         return false if tokens.any? { |token| IDENTIFIER_TOKENS.includes?(token) }
+        return false if identifier?(name)
 
         tokens.any? { |token| NUMERIC_TOKENS.includes?(token) }
+      end
+
+      private def field_tokens(name : String) : Array(String)
+        name.downcase.split(/[^a-z0-9]+/).reject(&.empty?)
       end
     end
   end

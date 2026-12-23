@@ -450,8 +450,11 @@ a tty a missing one is a usage error. `--scope` is optional.
 `--verbose` writes to stderr, so a pipe on stdout carries only the payload.
 
 `text` output may be colorized: list headers are styled and underlined, and
-values are colored by kind — identifiers are accent-colored, timestamps are
-dimmed, booleans are yellow, and strings stay plain. Single-record (`get`)
+values are colored by kind — identifiers (`id`, `*_id`, `*_ids`, `request`,
+`ttn`, `sku`, `slug`, `branch`, `branches`, `number`) and resource references
+(`printer`, `manufacturer`, `model`, `product`) are accent-colored, timestamps
+are dimmed, booleans are yellow, and
+strings stay plain. Single-record (`get`)
 output uses blue keys with the same value colors. Color is
 automatic on an interactive stdout TTY and disabled when piped or redirected;
 use `--color` to force it on or `--no-color` to force it off. These flags win

@@ -339,6 +339,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `--color` styles identifier and cross-resource reference fields (`request`,
+  `fulfillment_request`, `printer`, `manufacturer`, `model`, `product`, `ttn`,
+  `sku`, `slug`, `branch`, `branches`, `*_id`, `*_ids`) like `id` in lists and
+  details; plain output is unchanged.
 - `printer-models list` reads the filament size from the API's `size` field, so
   the `FILAMENT_SIZE` column is not blank for real responses.
 

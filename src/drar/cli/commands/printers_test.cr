@@ -11,6 +11,9 @@ require "../test_helper"
 class CLICommandsPrintersTest < Minitest::Test
   include Drar::CLI::TestHelper
 
+  RESET  = "\e[0m"
+  ACCENT = "\e[1;36m"
+
   def no_env : Hash(String, String)
     Hash(String, String).new
   end
@@ -52,6 +55,30 @@ class CLICommandsPrintersTest < Minitest::Test
       assert_equal 0, code
       assert_equal "#{expected}\n", output
       assert_empty error
+    end
+  end
+
+  def test_list_in_color_styles_reference_columns
+    with_server do |server|
+      code, output, error = run_cli(["printers", "list", "--color"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_includes output, "#{ACCENT}7#{RESET}   Workshop     #{ACCENT}MK4#{RESET}    #{ACCENT}Prusa#{RESET}"
+      assert_includes output, "#{ACCENT}9#{RESET}   Elegoo Mars  #{ACCENT}Other#{RESET}"
+      refute_includes output, "#{ACCENT}Workshop#{RESET}"
+      refute_includes output, "#{ACCENT}FDM#{RESET}"
+    end
+  end
+
+  def test_list_plain_output_has_no_ansi_escapes
+    with_server do |server|
+      code, output, error = run_cli(["printers", "list", "--no-color"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      refute_includes output, "\e["
+      assert_includes output, "MODEL  MANUFACTURER"
     end
   end
 
@@ -2398,6 +2425,35 @@ class CLICommandsPrintersTest < Minitest::Test
       assert_equal "Elegoo", parsed.last["manufacturer"].as_s
       assert_equal "1.75", parsed.first["filament_size"].as_s
       assert_equal "2.85", parsed.last["filament_size"].as_s
+    end
+  end
+
+  def test_models_list_in_color_styles_id_and_manufacturer
+    with_server do |server|
+      server.printer_model_records.clear
+      add_model(server, 10, "MK4", "FDM", 1, "Prusa", 1, "1.75")
+
+      code, output, error = run_cli(["printer-models", "list", "--color"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_includes output, "#{ACCENT}10#{RESET}"
+      assert_includes output, "#{ACCENT}Prusa#{RESET}"
+      assert_includes output, "MK4"
+      refute_includes output, "#{ACCENT}MK4#{RESET}"
+      refute_includes output, "#{ACCENT}1.75#{RESET}"
+    end
+  end
+
+  def test_models_and_manufacturers_plain_output_has_no_ansi_escapes
+    with_server do |server|
+      ["printer-models", "printer-manufacturers"].each do |resource|
+        code, output, error = run_cli([resource, "list", "--no-color"], api_env(server))
+
+        assert_equal 0, code, resource
+        assert_empty error, resource
+        refute_includes output, "\e[", resource
+      end
     end
   end
 
