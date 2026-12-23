@@ -341,6 +341,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The README no longer calls the CLI read-only, documents `--scope` next to
   `--client-id` as an `auth login` flag, and states the shared `--limit`
   default and positive-number validation for local catalog lists too.
+- The README walks through adding a printer, starting work and delivering a
+  fulfillment with real command output.
 
 ### Fixed
 

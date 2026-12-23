@@ -406,6 +406,259 @@ only a failure that may have spent the refresh token (a network failure or a
 server error) clears it, because replaying a spent refresh token is theft and
 revokes the connection.
 
+## Example flows
+
+These walk through the main workflows: register a printer, take work, then
+deliver it. Output is trimmed where a record is long.
+
+### Add a printer
+
+Start from the model catalog: a model already knows the build volume, type,
+manufacturer, filament size and image.
+
+```shell
+drarctl printer-models list --query=MK4
+```
+
+```text
+Showing 1 of 1 printer-models
+ID  NAME  MANUFACTURER  TYPE  SIZE         FILAMENT_SIZE
+--  ----  ------------  ----  -----------  -------------
+10  MK4   Prusa         FDM   250x210x220  1.75
+```
+
+The account's printers can be listed first, and a filter narrows it:
+
+```shell
+drarctl printers list --status=working
+```
+
+```text
+Showing 1 of 1 printers
+ID  NAME      MODEL  MANUFACTURER  TYPE  SIZE         STATUS
+--  --------  -----  ------------  ----  -----------  -------
+7   Workshop  MK4    Prusa         FDM   250x210x220  working
+```
+
+Add the printer from the model; `--name` sets its custom name. Without
+`--model`, pass `--name`, `--x-size`, `--y-size`, `--z-size`, `--type` and
+`--manufacturer` yourself. `--filament-size` and `--image-url` override the
+model's values.
+
+```shell
+drarctl printers create --model=MK4 --name="Workshop MK4"
+```
+
+```text
+id  10
+```
+
+Put it into maintenance:
+
+```shell
+drarctl printers update 10 --status=maintenance
+```
+
+```text
+id  10
+```
+
+`--status` takes `working`, `updating`, `broken` or `maintenance`. A printer's
+model and other fields are not editable, matching the web app; `printers
+delete <id>` removes one.
+
+### Start work
+
+Find a request in the queue and read it before taking it:
+
+```shell
+drarctl requests list
+```
+
+```text
+Showing 2 of 2 requests
+ID  TYPE   QUANTITY  PRODUCT     PROGRESS  DEADLINE_DATE  REGION  COUNTRY  CREATED_AT
+--  -----  --------  ----------  --------  -------------  ------  -------  --------------------
+1   print        10  Tourniquet                                            2026-11-30T10:00:00Z
+2   print         5  Patch                                                 2026-11-30T11:00:00Z
+```
+
+```shell
+drarctl requests get 1
+```
+
+```text
+id          1
+type        print
+state       confirmed
+quantity    10
+created_at  2026-11-30T10:00:00Z
+product
+  name  Tourniquet
+print_specs
+  - name: Tourniquet
+    quantity: 4
+    print_details:
+  - name: Patch
+    quantity: 6
+    print_details:
+```
+
+Taking the job means creating a fulfillment request from the request, with the
+quantity you reserve. `--time-to-print` (minutes per test object) and
+`--printer-id` are optional:
+
+```shell
+drarctl fulfillment-requests create --request-id=1 --reserved=5 --time-to-print=90 --printer-id=7
+```
+
+```text
+id          11
+state       application
+request     1
+product     Tourniquet
+reserved    5
+printed     0
+shipped     0
+created_at  2026-12-23T11:27:34Z
+updated_at  2026-12-23T11:27:34Z
+```
+
+As printing progresses, report the printed quantity and attach the quality
+check images to the fulfillment request:
+
+```shell
+drarctl fulfillment-requests update 11 --reserved=5 --printed=2
+```
+
+```text
+id          11
+state       application
+request     1
+product     Tourniquet
+reserved    5
+printed     2
+shipped     0
+created_at  2026-12-23T11:27:34Z
+updated_at  2026-12-23T11:27:34Z
+```
+
+```shell
+drarctl fulfillment-requests attach-image 11 --file=photo.jpg
+```
+
+```text
+id               1
+filename         photo.jpg
+content_type     image/jpeg
+byte_size        19
+url              https://files.example.test/attachments/1/photo.jpg
+created_at       2026-12-23T11:27:34Z
+...
+```
+
+Run `attach-image` once per file; `remove-image <attachment-id>` deletes one.
+`update` also takes `--quality-check-comment="..."`, `--printer-model-id`,
+`--time-to-print` and `--touch`.
+
+### Deliver
+
+A fulfillment report records what was sent for a fulfillment request:
+
+```shell
+drarctl fulfillment-reports create --fulfillment-request-id=11 --quantity=5 --comment="Looks good"
+```
+
+```text
+id                           21
+code                         DA00000000000021
+quality                      unknown
+...
+quantity_sent                5
+...
+ttn                          
+ttn_status                   untracked
+shipping_method              np
+fulfillment_request_comment  Looks good
+fulfillment_request          {"id":11}
+request                      {"id":1}
+request_product              {"name_uk":"Tourniquet"}
+...
+```
+
+Add the TTN and carrier, then attach the delivery photos:
+
+```shell
+drarctl fulfillment-reports update 21 --ttn=20450000000001 --shipping-method=np
+```
+
+```text
+id                           21
+code                         DA00000000000021
+...
+ttn                          20450000000001
+ttn_status                   untracked
+shipping_method              np
+fulfillment_request          {"id":11}
+...
+```
+
+```shell
+drarctl fulfillment-reports attach-image 21 --file=photo.jpg
+```
+
+```text
+id               2
+filename         photo.jpg
+content_type     image/jpeg
+byte_size        19
+url              https://files.example.test/attachments/2/photo.jpg
+created_at       2026-12-23T11:27:34Z
+...
+```
+
+`--shipping-method` takes `unknown`, `np`, `datn`, `personal`, `meest`,
+`ukrposhta`, `globalpost`, `dhl`, `dpd`, `fedex`, `ups` or `in_post`.
+
+A job that cannot be finished is cancelled instead (optionally archiving it at
+the same time); request 2 is taken, then cancelled:
+
+```shell
+drarctl fulfillment-requests create --request-id=2 --reserved=1
+```
+
+```text
+id          12
+state       application
+request     2
+product     Patch
+reserved    1
+printed     0
+shipped     0
+created_at  2026-12-23T11:27:34Z
+updated_at  2026-12-23T11:27:34Z
+```
+
+```shell
+drarctl fulfillment-requests cancel 12 --archived
+```
+
+```text
+id          12
+state       cancelled
+request     2
+product     Patch
+reserved    0
+printed     0
+shipped     0
+created_at  2026-12-23T11:27:34Z
+updated_at  2026-12-23T11:27:34Z
+```
+
+A finished one is archived with `drarctl fulfillment-requests archive <id>`.
+`update --archived` sets the flag (cancelling an active request), and
+`update --archived=false` only clears it; neither restores a cancelled request.
+
 ## Flags and environment
 
 | Flag               | Environment      | Default                            | Meaning                                       |
