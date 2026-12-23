@@ -117,8 +117,8 @@ drarctl fulfillment-requests list [--limit=N]
     [--archived[=BOOL]] [--state=STATE] [--request-id=ID]
     [--product-code=CODE] [--request-type=TYPE] [--web]
 drarctl fulfillment-requests get <id>
-drarctl fulfillment-requests create --request=ID --reserved=N
-    [--time-to-print=N] [--printer=ID]
+drarctl fulfillment-requests create --request-id=ID --reserved=N
+    [--time-to-print=N] [--printer-id=ID]
 drarctl fulfillment-requests update <id> [--reserved=N] [--printed=N]
     [--archived[=BOOL]] [--time-to-print=N] [--printer-model-id=ID]
     [--touch[=BOOL]] [--quality-check-comment=TEXT]
@@ -166,6 +166,21 @@ drarctl notifications list [--limit=N] [--unread[=BOOL]] [--web]
 drarctl notifications get <id>
 drarctl notifications read <id>
 ```
+
+Commands that act on one record take its id as a positional `<id>`: `get`,
+`update`, `delete`, `cancel`, `archive`, `like`, `dislike` and `read`. Flags
+that name a resource by id end in `-id` and accept only an id: `--client-id`,
+`--request-id`, `--printer-id`, `--printer-model-id`,
+`--fulfillment-request-id`, `--discussion-thread-id` and
+`--parent-comment-id`. `--discussable-id` and `--commentable-id` keep the
+suffix and accept an id or a product code (`ID|CODE`), because a product code
+is an identifier rather than a name lookup. Flags that resolve a catalog entry
+by id or name omit `-id`: `--manufacturer=ID|NAME`, `--model=ID|NAME` and
+`--filament-size=ID|NAME`; `--type` takes `FDM`/`SLA` or the type id `0`/`1`.
+`printer-models list --since=ID` keeps no `-id` suffix because it is an API
+cursor boundary, not a reference to one resource. Plural list filters such as
+`--category`, `--filament-type` and `--printer-type` take comma-separated
+values and keep the API's filter names.
 
 Every list command shows at most the first 30 records by default. The
 API-backed lists (`requests`, `fulfillment-requests`, `fulfillment-reports`,
@@ -304,9 +319,9 @@ such as `highlighted`, `request_key`, `plastic_return`, `address_id`,
 `fulfillment-requests get` prints a concise summary of the fulfillment request,
 product, product variant (localized options, variant name, or SKU/slug),
 quantities and timestamps, without dumping the nested request JSON.
-`fulfillment-requests create` takes an existing request with `--request=ID` and
-a `--reserved=N` from 1 to 100000, plus optional `--time-to-print=N` and
-`--printer=ID`. It refuses missing or invalid values before the API call; an
+`fulfillment-requests create` takes an existing request with `--request-id=ID`
+and a `--reserved=N` from 1 to 100000, plus optional `--time-to-print=N` and
+`--printer-id=ID`. It refuses missing or invalid values before the API call; an
 unknown request is an API error. It needs the `manage:requests` scope and
 prints the created request in the same curated format as `fulfillment-requests get`.
 `fulfillment-requests update <id>` changes one fulfillment request with any of

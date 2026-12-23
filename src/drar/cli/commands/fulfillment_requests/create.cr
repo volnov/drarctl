@@ -11,10 +11,10 @@ module Drar
 
       # The API field each canonical flag sets, in request order.
       FIELD_FLAGS = {
-        "request_id"        => "request",
+        "request_id"        => "request-id",
         "reserved_quantity" => "reserved",
         "time_to_print"     => "time-to-print",
-        "printer_id"        => "printer",
+        "printer_id"        => "printer-id",
       }
 
       # The largest reserved quantity the API accepts in one request.
@@ -26,21 +26,21 @@ module Drar
 
       def examples : Array(String)
         [
-          "drarctl fulfillment-requests create --request=1 --reserved=5",
-          "drarctl fulfillment-requests create --request=1 --reserved=5 --time-to-print=90 --printer=7",
+          "drarctl fulfillment-requests create --request-id=1 --reserved=5",
+          "drarctl fulfillment-requests create --request-id=1 --reserved=5 --time-to-print=90 --printer-id=7",
         ]
       end
 
       def setup(parser : OptionParser, flags : Flags) : Nil
-        flags.on parser, "--request=ID", "Request id to create the fulfillment request from (required)"
+        flags.on parser, "--request-id=ID", "Request id to create the fulfillment request from (required)"
         flags.on parser, "--reserved=N", "Reserved quantity from 1 to #{MAX_RESERVED_QUANTITY} (required)"
         flags.on parser, "--time-to-print=N", "Duration in minutes of printing a single test object (non-negative integer)"
-        flags.on parser, "--printer=ID", "Printer id used for the test object (positive integer)"
+        flags.on parser, "--printer-id=ID", "Printer id used for the test object (positive integer)"
       end
 
       def run(options : Options, output : IO) : Int32
-        request = if options.flags.set?("request")
-                    {"request", flag_value(options, "request")}
+        request = if options.flags.set?("request-id")
+                    {"request-id", flag_value(options, "request-id")}
                   end
         quantity = if options.flags.set?("reserved")
                      {"reserved", flag_value(options, "reserved")}
@@ -59,7 +59,7 @@ module Drar
         options : Options,
       ) : Hash(String, String | Int32 | Int64)
         missing = [] of String
-        missing << "--request" unless request
+        missing << "--request-id" unless request
         missing << "--reserved" unless quantity
         raise UsageError.new("fulfillment-requests create needs #{missing.join(", ")}") unless missing.empty?
 
@@ -70,13 +70,13 @@ module Drar
           if options.flags.set?("time-to-print")
             fields["time_to_print"] = time_to_print(options)
           end
-          if options.flags.set?("printer")
+          if options.flags.set?("printer-id")
             fields["printer_id"] = positive_printer(options)
           end
           return fields
         end
 
-        raise UsageError.new("fulfillment-requests create needs --request, --reserved")
+        raise UsageError.new("fulfillment-requests create needs --request-id, --reserved")
       end
 
       private def flag_value(options : Options, name : String) : String
@@ -114,9 +114,9 @@ module Drar
       end
 
       private def positive_printer(options : Options) : Int64
-        raw = flag_value(options, "printer")
+        raw = flag_value(options, "printer-id")
         number = raw.to_i64?
-        raise UsageError.new("--printer needs a positive number") unless number && number > 0
+        raise UsageError.new("--printer-id needs a positive number") unless number && number > 0
 
         number
       end

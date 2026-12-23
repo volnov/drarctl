@@ -102,6 +102,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `fulfillment-requests create` takes `--request-id=ID` and `--printer-id=ID`
+  instead of `--request=ID` and `--printer=ID`, so flags that name one resource
+  by id consistently end in `-id`. Flags that accept a name or id
+  (`--manufacturer`, `--model`, `--filament-size`, `--type`) keep no `-id`
+  suffix, and commands acting on one record take `<id>` positionally.
 - `printers list` takes `--manufacturer=ID|NAME`, and `--type` on `printers`
   and `printer-models` accepts a case-insensitive `FDM`/`SLA` or the type id
   `0`/`1`, like `printers create`.
