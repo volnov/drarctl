@@ -22,6 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   request with a reserved quantity and optional print time and printer id
   (scope `manage:requests`), validates values and prints the created curated
   record.
+- `fulfillment-reports create` creates a fulfillment report for a fulfillment
+  request (scope `manage:requests`), validates its flags before the API call
+  and prints the created report.
 - `fulfillment-requests update <id>` edits reserved and printed quantities,
   archive state, print time, printer model, touch and quality check comment
   (scope `manage:requests`) and prints the updated curated record. It needs at
@@ -59,16 +62,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   refresh token, expiry and expiry state without making a request. It works in
   one-shot mode and in the shell (`drarctl> info`).
 - `Drar::Fake::Server`, an in-process stand-in for the API used by the tests.
-  It answers `POST /api/fulfillment_requests` and
-  `PUT /api/fulfillment_requests/:id`, validating fields like the API.
+- `Drar::Fake::Server`, an in-process stand-in for the API used by the tests.
+  It answers `POST /api/fulfillment_requests`, `PUT /api/fulfillment_requests/:id`
+  and `POST /api/fulfillment_reports`, validating fields like the API.
 - Public test entrypoints `require "drarctl/fake"` and
   `require "drarctl/cli/test_helper"`, plus `examples/fake_server.cr` and a
   README testing guide.
 - `rake fmt`, `rake lint`, `rake test:all` and `rake build`, plus a GitHub
   Actions workflow.
 - Action help shows an `EXAMPLES` section with copy-pasteable invocations for
-  the commands that declare them (the list commands and `auth login`); a
-  command without examples omits the section.
+  the commands that declare them (the list commands, `auth login`,
+  `fulfillment-requests create` and `fulfillment-reports create`); a command
+  without examples omits the section.
 - List commands print a gh-style `Showing X of Y <resource>` summary before
   the text table, dimmed when color is on. Paginated endpoints use the
   page's total count; local catalog lists use the filtered match count before

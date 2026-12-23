@@ -26,6 +26,7 @@ class CLITest < Minitest::Test
       {"fulfillment-requests", "update"},
       {"fulfillment-reports", "list"},
       {"fulfillment-reports", "get"},
+      {"fulfillment-reports", "create"},
     }.each do |pair|
       assert_includes names, pair.join(" ")
     end

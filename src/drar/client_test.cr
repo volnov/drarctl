@@ -947,4 +947,176 @@ class ClientTest < Minitest::Test
       assert_equal 1, server.fulfillment_request_records.size
     end
   end
+
+  private def assert_create_fulfillment_report_field_error(
+    fields : Hash(String, _),
+    field : String,
+  ) : Nil
+    Drar::Fake::Server.run do |server|
+      error = assert_raises(Drar::ClientError) do
+        server.client.create_fulfillment_report(fields)
+      end
+
+      assert_instance_of Drar::ClientError, error
+      assert_equal 422, error.response.try(&.status_code)
+      body = JSON.parse(error.response.not_nil!.body)
+      entries = body["error"]["fields"][field]?.try(&.as_a?)
+      refute_nil entries, "expected a field error for #{field}"
+      refute_empty entries.not_nil!
+    end
+  end
+
+  def test_create_fulfillment_report_posts_the_required_fields_with_json_types
+    Drar::Fake::Server.run do |server|
+      created = server.client.create_fulfillment_report({
+        "fulfillment_request_id" => 10,
+        "quantity_sent"          => 5,
+      })
+
+      call = server.calls.last
+      assert_equal "POST", call.method
+      assert_equal "/api/fulfillment_reports", call.path
+      assert_equal "Bearer fake-access-token", call.headers["Authorization"]?
+
+      body = JSON.parse(call.body.not_nil!)
+      assert_equal %w[fulfillment_request_id quantity_sent], body.as_h.keys.sort!
+      assert_equal 10, body["fulfillment_request_id"].as_i
+      assert_equal 5, body["quantity_sent"].as_i
+
+      assert_equal 21, created["id"].as_i
+      assert_equal 5, created["quantity_sent"].as_i
+      assert_equal "np", created["shipping_method"].as_s
+      assert_equal 2, server.fulfillment_report_records.size
+      assert_equal 21, server.fulfillment_report_records.last["id"].as_i
+    end
+  end
+
+  def test_create_fulfillment_report_sends_the_optional_fields
+    Drar::Fake::Server.run do |server|
+      comment = "Sent in two boxes"
+
+      created = server.client.create_fulfillment_report({
+        "fulfillment_request_id"      => 10,
+        "quantity_sent"               => 100000,
+        "fulfillment_request_comment" => comment,
+      })
+
+      body = JSON.parse(server.calls.last.body.not_nil!)
+      assert_equal %w[
+        fulfillment_request_comment
+        fulfillment_request_id
+        quantity_sent
+      ], body.as_h.keys.sort!
+      assert_equal 10, body["fulfillment_request_id"].as_i
+      assert_equal 100000, body["quantity_sent"].as_i
+      assert_equal comment, body["fulfillment_request_comment"].as_s
+
+      assert_equal 21, created["id"].as_i
+      assert_equal 100000, created["quantity_sent"].as_i
+      assert_equal comment, created["fulfillment_request_comment"].as_s
+    end
+  end
+
+  def test_create_fulfillment_report_accepts_keyword_fields
+    Drar::Fake::Server.run do |server|
+      created = server.client.create_fulfillment_report(
+        fulfillment_request_id: 10,
+        quantity_sent: 3,
+        fulfillment_request_comment: "At the door",
+      )
+
+      call = server.calls.last
+      assert_equal "POST", call.method
+      assert_equal "/api/fulfillment_reports", call.path
+      assert_equal "Bearer fake-access-token", call.headers["Authorization"]?
+
+      body = JSON.parse(call.body.not_nil!)
+      assert_equal %w[
+        fulfillment_request_comment
+        fulfillment_request_id
+        quantity_sent
+      ], body.as_h.keys.sort!
+      assert_equal 10, body["fulfillment_request_id"].as_i
+      assert_equal 3, body["quantity_sent"].as_i
+      assert_equal "At the door", body["fulfillment_request_comment"].as_s
+
+      assert_equal 21, created["id"].as_i
+      assert_equal 3, created["quantity_sent"].as_i
+      assert_equal "At the door", created["fulfillment_request_comment"].as_s
+    end
+  end
+
+  def test_create_fulfillment_report_accepts_a_2000_character_comment
+    Drar::Fake::Server.run do |server|
+      comment = "a" * 2000
+
+      created = server.client.create_fulfillment_report({
+        "fulfillment_request_id"      => 10,
+        "quantity_sent"               => 1,
+        "fulfillment_request_comment" => comment,
+      })
+
+      assert_equal comment, created["fulfillment_request_comment"].as_s
+    end
+  end
+
+  def test_create_fulfillment_report_rejects_missing_required_fields
+    assert_create_fulfillment_report_field_error(
+      {"fulfillment_request_id" => 10},
+      "quantity_sent",
+    )
+    assert_create_fulfillment_report_field_error(
+      {"quantity_sent" => 1},
+      "fulfillment_request_id",
+    )
+    assert_create_fulfillment_report_field_error(
+      {} of String => Int32,
+      "fulfillment_request_id",
+    )
+  end
+
+  def test_create_fulfillment_report_rejects_invalid_fulfillment_request_ids
+    [0, -1, 1.5, "abc"].each do |value|
+      assert_create_fulfillment_report_field_error(
+        {"fulfillment_request_id" => value, "quantity_sent" => 1},
+        "fulfillment_request_id",
+      )
+    end
+  end
+
+  def test_create_fulfillment_report_rejects_invalid_quantities
+    [0, -1, 1.5, 100001, "abc"].each do |value|
+      assert_create_fulfillment_report_field_error(
+        {"fulfillment_request_id" => 10, "quantity_sent" => value},
+        "quantity_sent",
+      )
+    end
+  end
+
+  def test_create_fulfillment_report_rejects_a_too_long_comment
+    assert_create_fulfillment_report_field_error(
+      {
+        "fulfillment_request_id"      => 10,
+        "quantity_sent"               => 1,
+        "fulfillment_request_comment" => "a" * 2001,
+      },
+      "fulfillment_request_comment",
+    )
+  end
+
+  def test_create_fulfillment_report_of_an_unknown_fulfillment_request_raises_client_error
+    Drar::Fake::Server.run do |server|
+      error = assert_raises(Drar::ClientError) do
+        server.client.create_fulfillment_report({
+          "fulfillment_request_id" => 999,
+          "quantity_sent"          => 1,
+        })
+      end
+
+      assert_instance_of Drar::ClientError, error
+      assert_equal 404, error.response.try(&.status_code)
+      assert_match "unknown record", error.message.to_s
+      assert_equal "/api/fulfillment_reports", server.calls.last.path
+    end
+  end
 end

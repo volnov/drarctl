@@ -3,3 +3,4 @@
 require "./fulfillment_reports/resource"
 require "./fulfillment_reports/list"
 require "./fulfillment_reports/get"
+require "./fulfillment_reports/create"

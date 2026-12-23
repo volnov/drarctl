@@ -627,6 +627,18 @@ module Drar
       JSON.parse(auth_request("GET", "#{FULFILLMENT_REPORTS_PATH}/#{URI.encode_path_segment(id.to_s)}").body)
     end
 
+    # `POST /api/fulfillment_reports`: creates a fulfillment report for a
+    # fulfillment request.
+    def create_fulfillment_report(fields : Hash(String, _) = {} of String => String?) : JSON::Any
+      create_record(FULFILLMENT_REPORTS_PATH, fields)
+    end
+
+    def create_fulfillment_report(**fields) : JSON::Any
+      hash = {} of String => String | Int32 | Int64 | Bool | Float64?
+      fields.each { |name, value| hash[name.to_s] = value }
+      create_fulfillment_report(hash)
+    end
+
     # `GET /api/discussion_threads`: one page of threads for a discussable,
     # with `discussable_type`/`discussable_id` and any other filters.
     def discussion_threads(

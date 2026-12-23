@@ -127,6 +127,8 @@ drarctl fulfillment-reports list [--limit=N]
     [--query=TEXT] [-S TEXT] [--search=TEXT] [--sort=SORT]
     [--day-start=DATE] [--day-finish=DATE] [--web]
 drarctl fulfillment-reports get <id>
+drarctl fulfillment-reports create --fulfillment-request-id=ID --quantity=N
+    [--comment=TEXT]
 
 drarctl discussion-threads list --discussable-type=TYPE --discussable-id=ID
     [--page=N] [--limit=N] [--sort=SORT] [--web]
@@ -315,15 +317,21 @@ the API call. The API limits the quality check comment to 2000 characters. Any
 `--touch` value refreshes `updated_at`, as the API does. The updated request is
 printed in the same curated format as `fulfillment-requests get`. It needs the
 `manage:requests` scope.
+`fulfillment-reports create` adds a fulfillment report to a fulfillment request.
+It takes `--fulfillment-request-id=ID` and `--quantity=N` (1 to 100000), plus
+optional `--comment=TEXT` (max 2000 characters). It validates the flags before
+the API call, needs the `manage:requests` scope and prints the created report
+in the same format as `fulfillment-reports get`. The shipping method and TTN
+are added later through the fulfillment report's tracking entries.
 `notifications list` shows the account's notifications, and `--unread` (or
 `--unread=true`) asks the active endpoint for the unread ones while
 `--unread=false` reads the inbox; `get` and `read` work on one received
 notification. They need the `notifications` scope, which `auth login --scope`
 can add when the OAuth client allows it.
 Apart from signing in and out, the fulfillment-request create and update, the
-printer mutations (`printers create`, `update` and `delete`), the discussion mutations,
-the notification `read` update, and the session file a refresh writes back,
-the tool only reads.
+fulfillment-report create, the printer mutations (`printers create`, `update`
+and `delete`), the discussion mutations, the notification `read` update, and
+the session file a refresh writes back, the tool only reads.
 
 An access token is refreshed with `grant_type=refresh_token` when it has
 expired, or when a `401` arrives for a token whose expiry was never learned; a

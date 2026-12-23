@@ -294,6 +294,8 @@ module Drar
           create_printer context, body
         elsif path == Client::FULFILLMENT_REQUESTS_PATH
           create_fulfillment_request context, body
+        elsif path == Client::FULFILLMENT_REPORTS_PATH
+          create_fulfillment_report context, body
         elsif path.starts_with?("#{Client::MY_USER_NOTIFICATIONS_PATH}/") && path.ends_with?("/respond")
           respond_user_notification context, path, body
         elsif discussion_base(path)
@@ -871,6 +873,126 @@ module Drar
 
         context.response.status = HTTP::Status::UNPROCESSABLE_ENTITY
         context.response.print(content)
+      end
+
+      private def create_fulfillment_report(context : HTTP::Server::Context, body : String?) : Nil
+        data = begin
+          JSON.parse(body || "{}")
+        rescue JSON::ParseException
+          return error(context, HTTP::Status::BAD_REQUEST, "invalid_payload")
+        end
+        hash = data.as_h?
+        return error(context, HTTP::Status::BAD_REQUEST, "invalid_payload") unless hash
+
+        errors = fulfillment_report_create_errors(hash)
+        return invalid(context, errors) unless errors.empty?
+
+        request_id = hash["fulfillment_request_id"].as_i64
+        fulfillment_request = fulfillment_request_records.find do |entry|
+          entry["id"]?.try(&.as_i64?) == request_id
+        end
+        return error context, HTTP::Status::NOT_FOUND, "unknown record" unless fulfillment_request
+
+        record = build_fulfillment_report_record(next_fulfillment_report_id, hash, fulfillment_request)
+        fulfillment_report_records << record
+
+        context.response.status = HTTP::Status::CREATED
+        context.response.print(record.to_json)
+      end
+
+      private def next_fulfillment_report_id : Int64
+        (fulfillment_report_records.max_of? { |record| record["id"]?.try(&.as_i64?) || 0_i64 } || 0_i64) + 1
+      end
+
+      private def build_fulfillment_report_record(
+        new_id : Int64,
+        hash : Hash(String, JSON::Any),
+        fulfillment_request : JSON::Any,
+      ) : JSON::Any
+        quantity = hash["quantity_sent"].as_i64
+        code = "DA#{new_id.to_s.rjust(14, '0')}"
+        shipping_method = "np"
+        request = fulfillment_request["request"]?
+        request_id = request.try(&.["id"]?) || JSON.parse("1")
+        request_product = request.try(&.["product"]?) || JSON.parse("{}")
+
+        record = JSON.parse(%({"id":#{new_id}}))
+        target = record.as_h
+        target["code"] = JSON::Any.new(code)
+        target["quality"] = JSON::Any.new("unknown")
+        target["quality_notes"] = JSON::Any.new(nil)
+        target["pressman_quantity_sent"] = JSON::Any.new(0_i64)
+        target["quantity_sent"] = JSON::Any.new(quantity)
+        target["product_print_weight"] = JSON::Any.new("23.12")
+        target["weight"] = JSON::Any.new(sprintf("%.2f", quantity * 23.12))
+        target["ttn"] = JSON::Any.new(nil)
+        target["ttn_status"] = JSON::Any.new("untracked")
+        target["shipping_method"] = JSON::Any.new(shipping_method)
+        target["fulfillment_request_comment"] = JSON::Any.new(hash["fulfillment_request_comment"]?.try(&.as_s?))
+        target["fulfillment_request"] = JSON.parse(%({"id":#{hash["fulfillment_request_id"].as_i64}}))
+        target["request"] = JSON.parse(%({"id":#{request_id.to_json}}))
+        target["request_product"] = request_product
+        target["images"] = JSON.parse("[]")
+        target["check_quality_images"] = JSON.parse("[]")
+        target["tracking_entries"] = JSON.parse("[]")
+        target["created_at"] = JSON::Any.new(Time.utc.to_rfc3339)
+        record
+      end
+
+      # The validations the API runs before it creates a fulfillment report.
+      private def fulfillment_report_create_errors(
+        hash : Hash(String, JSON::Any),
+      ) : Hash(String, Array(Tuple(String, String)))
+        errors = Hash(String, Array(Tuple(String, String))).new
+        add_fulfillment_report_request_error(errors, hash)
+        add_fulfillment_report_quantity_error(errors, hash)
+        add_fulfillment_report_comment_error(errors, hash)
+        errors
+      end
+
+      private def add_fulfillment_report_request_error(
+        errors : Hash(String, Array(Tuple(String, String))),
+        hash : Hash(String, JSON::Any),
+      ) : Nil
+        value = hash["fulfillment_request_id"]?
+        if value.nil? || value.raw.nil?
+          add_field_error(errors, "fulfillment_request_id", "presence", "is missing")
+        elsif (number = value.as_i64?).nil?
+          add_field_error(errors, "fulfillment_request_id", "invalid", "is not a number")
+        elsif number <= 0
+          add_field_error(errors, "fulfillment_request_id", "greater_than", "must be greater than 0")
+        end
+      end
+
+      private def add_fulfillment_report_quantity_error(
+        errors : Hash(String, Array(Tuple(String, String))),
+        hash : Hash(String, JSON::Any),
+      ) : Nil
+        value = hash["quantity_sent"]?
+        if value.nil? || value.raw.nil?
+          add_field_error(errors, "quantity_sent", "presence", "is missing")
+        elsif (number = value.as_i64?).nil?
+          add_field_error(errors, "quantity_sent", "invalid", "is not a number")
+        elsif number <= 0
+          add_field_error(errors, "quantity_sent", "greater_than", "must be greater than 0")
+        elsif number > 100000
+          add_field_error(errors, "quantity_sent", "less_than_or_equal_to", "must be less than or equal to 100000")
+        end
+      end
+
+      private def add_fulfillment_report_comment_error(
+        errors : Hash(String, Array(Tuple(String, String))),
+        hash : Hash(String, JSON::Any),
+      ) : Nil
+        comment = hash["fulfillment_request_comment"]?
+        return unless comment
+
+        text = comment.as_s?
+        if text.nil?
+          add_field_error(errors, "fulfillment_request_comment", "invalid", "is not valid")
+        elsif text.size > 2000
+          add_field_error(errors, "fulfillment_request_comment", "too_long", "is too long (maximum is 2000 characters)")
+        end
       end
 
       # The fields `PUT /api/fulfillment_requests/:id` accepts, and the record
