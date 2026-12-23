@@ -1,4 +1,6 @@
+require "file_utils"
 require "minitest/autorun"
+require "random/secure"
 require "uri"
 
 require "../drar"
@@ -171,6 +173,43 @@ class ClientFiltersTest < Minitest::Test
       )
 
       assert_equal "page=3&per_page=4&sort=created_at", server.calls.last.query
+    end
+  end
+
+  def test_a_printer_type_filter_is_not_served_from_an_unfiltered_cached_response
+    directory = File.join(Dir.tempdir, "drarctl-client-filters-test-#{Process.pid}-#{Random::Secure.hex(8)}")
+
+    begin
+      Drar::Fake::Server.run do |server|
+        cache_control = HTTP::Headers.new
+        cache_control["Cache-Control"] = "max-age=60"
+        server.path_headers[Drar::Client::USER_PRINTERS_PATH] = cache_control
+        client = Drar::Client.new(
+          server.api_url,
+          Drar::Session.new(access_token: server.access_token),
+          cache: Drar::Cache.new(directory, Drar::Cache::DEFAULT_TTL),
+        )
+
+        all = client.printers
+        again = client.printers
+
+        assert_equal all.records.map(&.to_json), again.records.map(&.to_json)
+        assert_equal 1, server.calls.count { |call| call.path == "/api/user_printers" }
+
+        filtered = client.printers(filters: {"printer_type" => "SLA"})
+
+        assert_equal 2, all.total_count
+        assert_equal 1, filtered.total_count
+        assert_equal [9], filtered.records.map(&.["id"].as_i)
+        assert_equal 2, server.calls.count { |call| call.path == "/api/user_printers" }
+
+        cached = client.printers(filters: {"printer_type" => "SLA"})
+
+        assert_equal filtered.records.map(&.to_json), cached.records.map(&.to_json)
+        assert_equal 2, server.calls.count { |call| call.path == "/api/user_printers" }
+      end
+    ensure
+      FileUtils.rm_rf(directory)
     end
   end
 end

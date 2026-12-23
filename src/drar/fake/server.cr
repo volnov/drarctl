@@ -441,7 +441,7 @@ module Drar
         legacy_image_url
       ]
 
-      # The printer type ids `GET /api/printers/models` understands.
+      # The printer type ids the list endpoints understand, by name.
       PRINTER_TYPE_IDS = {"FDM" => 0_i64, "SLA" => 1_i64}
 
       # `GET /api/printers/models`: the global model catalog, filtered by
@@ -609,13 +609,45 @@ module Drar
         }.to_json)
       end
 
-      # The printer records in the order a Marten `sort` parameter asks for.
-      # Other list endpoints ignore `sort`, as the real API does.
+      # The printer records matching the request's type filter, in the order a
+      # Marten `sort` parameter asks for. Other list endpoints ignore `sort`,
+      # as the real API does.
       private def sorted_printer_records(request : HTTP::Request) : Array(JSON::Any)
-        sort = URI::Params.parse(request.query || "")["sort"]?
-        return printer_records unless sort
+        params = URI::Params.parse(request.query || "")
+        records = filter_printer_records(printer_records, params["printer_type"]?)
+        sort = params["sort"]?
+        return records unless sort
 
-        sort_records(printer_records, sort)
+        sort_records(records, sort)
+      end
+
+      # Keeps the printers whose type matches the API's `printer_type` filter:
+      # case-insensitive FDM/SLA names, comma separated. Unknown or numeric
+      # names are dropped, and a filter with none left matches no record.
+      private def filter_printer_records(records : Array(JSON::Any), value : String?) : Array(JSON::Any)
+        value = value.try(&.strip)
+        return records if value.nil? || value.empty?
+
+        names = value.split(',').map(&.strip).reject(&.empty?)
+        return records if names.empty?
+
+        wanted = names.compact_map { |name| PRINTER_TYPE_IDS[name.upcase]? }
+        records.select { |record| wanted.includes?(printer_type_id(record["printer_type"]?)) }
+      end
+
+      # The id of a printer type name or number, or nil when it names none.
+      private def printer_type_id(value : String) : Int64?
+        text = value.strip
+        PRINTER_TYPE_IDS[text.upcase]? || text.to_i64?
+      end
+
+      # The id stored in a printer record's `printer_type` field.
+      private def printer_type_id(value : JSON::Any?) : Int64?
+        raw = value.try(&.raw)
+        case raw
+        when Int64  then raw
+        when String then printer_type_id(raw)
+        end
       end
 
       # Sorts *records* by *sort*: `field` ascending or `-field` descending.

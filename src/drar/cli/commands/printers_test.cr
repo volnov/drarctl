@@ -282,6 +282,56 @@ class CLICommandsPrintersTest < Minitest::Test
     end
   end
 
+  def test_client_printers_filters_by_printer_type_names_like_the_api
+    Drar::Fake::Server.run do |server|
+      assert_printer_type_filters(server, fdm: "7", sla: "9")
+
+      # The real API returns type names, and created records store strings.
+      server.printer_records.clear
+      server.printer_records << JSON.parse(%({"id": 11, "name": "String FDM", "status": "working", "printer_type": "FDM"}))
+      server.printer_records << JSON.parse(%({"id": 12, "name": "String SLA", "status": "working", "printer_type": "SLA"}))
+
+      assert_printer_type_filters(server, fdm: "11", sla: "12")
+    end
+  end
+
+  # Asserts the fake's printer_type filter follows the API contract, given the
+  # ids of the FDM and SLA records the server holds in that order.
+  private def assert_printer_type_filters(server : Drar::Fake::Server, *, fdm : String, sla : String) : Nil
+    {
+      "SLA"       => [sla],
+      "sla"       => [sla],
+      "FDM"       => [fdm],
+      "fdm"       => [fdm],
+      "FDM,SLA"   => [fdm, sla],
+      "SLA,bogus" => [sla],
+    }.each do |value, expected|
+      page = server.client.printers(filters: {"printer_type" => value})
+
+      assert_equal expected.size, page.total_count, value
+      assert_equal expected, page.records.map(&.["id"].as_i.to_s), value
+    end
+
+    # Numeric values and unknown names are dropped; nothing left matches none.
+    ["1", "0", "0,1", "bogus"].each do |value|
+      page = server.client.printers(filters: {"printer_type" => value})
+
+      assert_equal 0, page.total_count, value
+      assert_empty page.records, value
+    end
+
+    page = server.client.printers(filters: {"printer_type" => ""})
+
+    assert_equal 2, page.total_count
+    assert_equal [fdm, sla], page.records.map(&.["id"].as_i.to_s)
+
+    # `type` is not a printer filter: the API ignores it.
+    page = server.client.printers(filters: {"type" => "SLA"})
+
+    assert_equal 2, page.total_count
+    assert_equal [fdm, sla], page.records.map(&.["id"].as_i.to_s)
+  end
+
   def test_client_printers_returns_an_empty_page_when_there_are_none
     Drar::Fake::Server.run do |server|
       server.printer_records.clear
@@ -2789,6 +2839,82 @@ class CLICommandsPrintersTest < Minitest::Test
         assert_equal "Showing 1 of 1 printers", output.lines.first, value
         assert_includes output, expected, value
       end
+    end
+  end
+
+  def test_list_type_sla_forwards_the_canonical_printer_type
+    with_server do |server|
+      code, output, error = run_cli(["printers", "list", "--type=SLA", "--format=json"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal ["9"], listed_ids(output)
+      assert_equal "page=1&per_page=100&printer_type=SLA", server.calls.last.query
+    end
+  end
+
+  def test_list_type_fdm_forwards_the_canonical_printer_type
+    with_server do |server|
+      code, output, error = run_cli(["printers", "list", "--type=FDM", "--format=json"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal ["7"], listed_ids(output)
+      assert_equal "page=1&per_page=100&printer_type=FDM", server.calls.last.query
+    end
+  end
+
+  def test_list_type_ids_are_forwarded_as_the_canonical_names
+    {
+      "1" => {"SLA", "9"},
+      "0" => {"FDM", "7"},
+    }.each do |value, expected|
+      canonical, id = expected
+
+      with_server do |server|
+        code, output, error = run_cli(["printers", "list", "--type=#{value}", "--format=json"], api_env(server))
+
+        assert_equal 0, code, value
+        assert_empty error, value
+        assert_equal [id], listed_ids(output), value
+        assert_equal "page=1&per_page=100&printer_type=#{canonical}", server.calls.last.query, value
+      end
+    end
+  end
+
+  def test_list_type_lowercase_name_is_forwarded_canonicalized
+    with_server do |server|
+      code, output, error = run_cli(["printers", "list", "--type=sla", "--format=json"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal ["9"], listed_ids(output)
+      assert_equal "page=1&per_page=100&printer_type=SLA", server.calls.last.query
+    end
+  end
+
+  def test_list_type_and_sort_forward_the_sort_before_the_type_filter
+    with_server do |server|
+      code, output, error = run_cli(
+        ["printers", "list", "--type=SLA", "--sort=-name", "--format=json"],
+        api_env(server),
+      )
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal ["9"], listed_ids(output)
+      assert_equal "page=1&per_page=100&sort=-name&printer_type=SLA", server.calls.last.query
+    end
+  end
+
+  def test_list_rejects_an_unknown_type_without_calling_the_api
+    with_server do |server|
+      code, output, error = run_cli(["printers", "list", "--type=resin"], api_env(server))
+
+      assert_equal 2, code
+      assert_empty output
+      assert_includes error, "--type must be one of FDM, SLA"
+      assert_empty server.calls
     end
   end
 

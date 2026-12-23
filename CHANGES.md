@@ -143,7 +143,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   suffix, and commands acting on one record take `<id>` positionally.
 - `printers list` takes `--manufacturer=ID|NAME`, and `--type` on `printers`
   and `printer-models` accepts a case-insensitive `FDM`/`SLA` or the type id
-  `0`/`1`, like `printers create`.
+  `0`/`1`, like `printers create`. `printers list --type` is sent to
+  `GET /api/user_printers` as `printer_type` (`FDM` or `SLA`) and still
+  narrows the records locally.
 - `notifications list --unread` takes an optional boolean, and `notifications
   read` prints its record under `id` instead of `user_notification_id`.
 - `fulfillment-reports get`, `create` and `update` print nested resources

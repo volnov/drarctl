@@ -11,6 +11,7 @@ module Drar
       def examples : Array(String)
         [
           "drarctl printers list",
+          "drarctl printers list --type=SLA --limit=10",
           "drarctl printers list --sort=-name --limit=10",
           "drarctl printers list --web",
         ]
@@ -58,13 +59,14 @@ module Drar
         setup_output parser, flags
         setup_search parser, flags
         flags.on parser, "--status=STATUS", "Filter by status (#{PrinterStatus::STATUSES.join(", ")})"
-        flags.on parser, "--type=ID|NAME", "Filter by printer type (#{PRINTER_TYPES.join(" or ")}, or the type id 0 or 1)"
+        flags.on parser, "--type=ID|NAME", "Filter by printer type (#{PRINTER_TYPES.join(" or ")}, or the type id 0 or 1; sent as printer_type)"
         flags.on parser, "--manufacturer=ID|NAME", "Filter by manufacturer id or name"
       end
 
       def records_for(options : Options) : Array(Record)
         filters = Hash(String, String).new
         add filters, "sort", marten_sort(options)
+        add filters, "printer_type", printer_type(options)
 
         local = local_filters?(options)
         raw = if local

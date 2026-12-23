@@ -117,6 +117,84 @@ class CLICommandsListPaginationTest < Minitest::Test
     }.to_json)
   end
 
+  # A working printer with *id* and the FDM (0) or SLA (1) *type*.
+  private def typed_printer(id : Int32, type : Int32) : JSON::Any
+    JSON.parse({
+      "id"           => id,
+      "name"         => "Printer #{id}",
+      "status"       => "working",
+      "printer_type" => type,
+    }.to_json)
+  end
+
+  # Replaces the fake server's printers with *count* working printers whose ids
+  # are 1 through *count* and whose types alternate FDM (odd ids) and SLA.
+  private def seed_typed_printers(server : Drar::Fake::Server, count : Int32) : Nil
+    server.printer_records.clear
+    count.times do |index|
+      id = index + 1
+      server.printer_records << typed_printer(id, id.odd? ? 0 : 1)
+    end
+  end
+
+  # Serves *pages* for the printers list in order, reporting the totals of the
+  # whole list. With *filter* each page's results are narrowed by the requested
+  # `printer_type` while the totals stay unfiltered, like an API that filters
+  # its rows but not its count. Yields the API URL and the queries received.
+  private def with_printer_pages(
+    pages : Array(Array(JSON::Any)),
+    *,
+    filter : Bool = false,
+    &
+  ) : Nil
+    received = [] of String
+    mutex = Mutex.new
+    total_count = pages.sum(&.size)
+
+    server = HTTP::Server.new do |context|
+      request = context.request
+      context.response.content_type = "application/json"
+
+      if request.path == Drar::Client::USER_PRINTERS_PATH
+        params = URI::Params.parse(request.query || "")
+        page = params["page"]?.try(&.to_i?) || 1
+        mutex.synchronize { received << (request.query || "") }
+        results = pages[page - 1]? || [] of JSON::Any
+        if filter && (wanted = params["printer_type"]?)
+          results = results.select { |record| printer_type_matches?(record, wanted) }
+        end
+
+        context.response.print({
+          "total_pages" => pages.size,
+          "total_count" => total_count,
+          "results"     => results,
+        }.to_json)
+      else
+        context.response.print({"results" => [] of JSON::Any, "total_pages" => 0, "total_count" => 0}.to_json)
+      end
+    end
+
+    address = server.bind_tcp("127.0.0.1", 0)
+    spawn { server.listen unless server.closed? }
+
+    begin
+      yield "http://#{address.address}:#{address.port}", received
+    ensure
+      server.close
+    end
+  end
+
+  # Whether *record* carries the printer type *wanted* names, as a name in any
+  # case or as the numeric id.
+  private def printer_type_matches?(record : JSON::Any, wanted : String) : Bool
+    value = record["printer_type"]?
+    return false unless value
+
+    id = value.as_i?
+    actual = value.as_s? || id.try { |number| Drar::Dictionary.printer_type_name(number) }
+    actual.try(&.upcase) == wanted.upcase
+  end
+
   # Runs the default invocation of *resource* against 35 records and checks
   # that it reads only the first 30, in JSON and text.
   private def assert_default_api_limit(resource : String) : Nil
@@ -498,6 +576,91 @@ class CLICommandsListPaginationTest < Minitest::Test
       assert_empty error
       assert_equal "Showing 200 of 200 printers", output.lines.first
       assert_equal expected_queries, queries(server)
+    end
+  end
+
+  def test_printers_type_filter_reads_every_filtered_page_before_the_limit
+    with_server do |server|
+      seed_typed_printers(server, 250)
+      expected_queries = [
+        "page=1&per_page=100&printer_type=SLA",
+        "page=2&per_page=100&printer_type=SLA",
+      ]
+
+      code, output, error = run_cli(
+        ["printers", "list", "--type=SLA", "--limit=1", "--format=json"],
+        api_env(server),
+      )
+
+      assert_equal 0, code
+      assert_empty error
+      parsed = JSON.parse(output).as_a
+      assert_equal 1, parsed.size
+      assert_equal "SLA", parsed.first["type"].as_s
+      assert_equal expected_queries, queries(server)
+
+      server.calls.clear
+      code, output, error = run_cli(
+        ["printers", "list", "--type=SLA", "--limit=1"],
+        api_env(server),
+      )
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "Showing 1 of 125 printers", output.lines.first
+      assert_equal expected_queries, queries(server)
+    end
+  end
+
+  def test_printers_type_filter_keeps_scanning_when_the_api_ignores_it
+    first_page = (1..100).map { |id| typed_printer(id, 0) }
+    second_page = [typed_printer(101, 1)]
+    expected_queries = [
+      "page=1&per_page=100&printer_type=SLA",
+      "page=2&per_page=100&printer_type=SLA",
+    ]
+
+    with_printer_pages([first_page, second_page]) do |url, received|
+      env = {"DRAR_API_URL" => url, "DRAR_ACCESS_TOKEN" => "test-token"}
+
+      code, output, error = run_cli(
+        ["printers", "list", "--type=SLA", "--format=json"],
+        env,
+      )
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal ["101"], ids(output)
+      assert_equal expected_queries, received
+    end
+  end
+
+  def test_printers_type_filter_terminates_when_the_api_filters_rows_but_not_counts
+    pages = [
+      (1..100).map { |id| typed_printer(id, 1) },
+      (101..200).map { |id| typed_printer(id, 1) },
+      (201..250).map { |id| typed_printer(id, 0) },
+    ]
+    expected_queries = [
+      "page=1&per_page=100&printer_type=SLA",
+      "page=2&per_page=100&printer_type=SLA",
+      "page=3&per_page=100&printer_type=SLA",
+    ]
+
+    with_printer_pages(pages, filter: true) do |url, received|
+      env = {"DRAR_API_URL" => url, "DRAR_ACCESS_TOKEN" => "test-token"}
+
+      code, output, error = run_cli(
+        ["printers", "list", "--type=SLA", "--limit=1000", "--format=json"],
+        env,
+      )
+
+      assert_equal 0, code
+      assert_empty error
+      parsed = JSON.parse(output).as_a
+      assert_equal 200, parsed.size
+      assert_equal ["SLA"], parsed.map(&.["type"].as_s).uniq!
+      assert_equal expected_queries, received
     end
   end
 

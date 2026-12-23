@@ -252,7 +252,7 @@ but also sorts its records locally: with `--sort` it reads every page before
 applying `--limit`, so every listed column orders (`id`, `state`, `request`,
 `product`, `reserved`, `printed`, `shipped`, `created_at`, `updated_at`), and the
 API column names (`request_id`, `reserved_quantity`, `fullfilled_quantity`,
-`total_shipped`) work as aliases. `printers` passes `--sort` to the API but
+`total_shipped`) work as aliases. `printers` passes `--sort` to the API and
 filters `--query` locally. `printer-manufacturers` filters and sorts its
 records locally. `printer-models` reads the global catalog and forwards
 `--query` as `q`, plus `--sort`, `--limit`, `--since` and `--type` as `type`,
@@ -263,7 +263,8 @@ takes a Marten sort: a column name, or `-` before it for descending, with
 several keys comma separated (for example `name` or `-created_at,name`).
 `printers list` sorts on the
 API with the keys `id`, `name`, `model`, `manufacturer`, `type` and `status`;
-its filters read every page before applying `--limit`.
+its filters read every page before applying `--limit`. It forwards `--type` as
+`printer_type` (`FDM` or `SLA`) and still narrows the records locally.
 Values the API constrains are checked first: `requests list --type` and `--request-type` take `print` or `soldering`,
 `--scope` takes `engineering`, `international`, `dummy`, `medical`,
 `veteran` or `special`, `--state` takes `archived`, `active` or `all` (the
