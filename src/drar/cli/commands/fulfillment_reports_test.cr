@@ -11,11 +11,41 @@ class CLICommandsFulfillmentReportsTest < Minitest::Test
   include Drar::CLI::TestHelper
 
   RESET  = "\e[0m"
+  BOLD   = "\e[1m"
+  DIM    = "\e[2m"
   KEY    = "\e[1;34m"
   ACCENT = "\e[1;36m"
 
   def no_env : Hash(String, String)
     Hash(String, String).new
+  end
+
+  # The value of the first top-level `key  value` line, or nil when the field
+  # is not printed at all.
+  private def flat_field(output : String, key : String) : String?
+    line = output.lines.find { |candidate| candidate == key || candidate.starts_with?("#{key} ") }
+    return unless line
+
+    line[key.size..].strip
+  end
+
+  # The lines under the *title* section title indented by *indent* spaces, up
+  # to the next line indented less.
+  private def section(output : String, title : String, indent : Int32 = 0) : Array(String)
+    lines = output.lines
+    prefix = " " * indent
+    start = lines.index { |line| line == "#{prefix}#{title}" }
+    assert start, "missing section #{title.inspect} at indent #{indent} in:\n#{output}"
+    return [] of String unless start
+
+    body = lines[(start + 1)..]
+    stop = body.index { |line| !line.empty? && !line.starts_with?(prefix + "  ") }
+    stop ? body[0, stop] : body
+  end
+
+  # How many leading spaces *line* has.
+  private def indent_of(line : String) : Int32
+    line.size - line.lstrip.size
   end
 
   def test_list_writes_one_aligned_row_per_fulfillment_report
@@ -87,8 +117,12 @@ class CLICommandsFulfillmentReportsTest < Minitest::Test
       assert_equal 0, code
       assert_empty error
       assert_includes output, "#{KEY}id#{RESET}               #{ACCENT}20#{RESET}"
-      assert_includes output, "#{KEY}request#{RESET}          #{ACCENT}{\"id\":1}#{RESET}"
       assert_includes output, "#{KEY}ttn#{RESET}              #{ACCENT}20450000000000#{RESET}"
+      assert_includes output, "#{DIM}2026-11-30T12:00:00Z#{RESET}"
+      assert_includes output, "#{BOLD}request#{RESET}"
+      assert_includes output, "  #{KEY}id#{RESET}  #{ACCENT}1#{RESET}"
+      refute_includes output, "#{ACCENT}np#{RESET}"
+      refute_includes output, %({"id":1})
     end
   end
 
@@ -102,8 +136,9 @@ class CLICommandsFulfillmentReportsTest < Minitest::Test
       assert_equal 0, code
       assert_empty error
       refute_includes output, "\e["
-      assert_includes output, "request          {\"id\":1}"
+      assert_includes output, "request\n  id  1\n"
       assert_includes output, "ttn              20450000000000"
+      refute_includes output, %({"id":1})
     end
   end
 
@@ -235,11 +270,12 @@ class CLICommandsFulfillmentReportsTest < Minitest::Test
 
       expected = <<-TEXT
         id               20
-        request          {"id":1}
         quantity_sent    2
         ttn              20450000000000
         shipping_method  np
         created_at       2026-11-30T12:00:00Z
+        request
+          id  1
         TEXT
 
       assert_equal 0, code
@@ -262,6 +298,226 @@ class CLICommandsFulfillmentReportsTest < Minitest::Test
       assert_equal %({"id":1}), parsed["request"].as_s
       assert_equal "20450000000000", parsed["ttn"].as_s
       assert_equal "np", parsed["shipping_method"].as_s
+    end
+  end
+
+  def test_get_in_markdown_is_a_one_row_table
+    with_server do |server|
+      code, output, error = run_cli(
+        ["fulfillment-reports", "get", "20", "--format=markdown"],
+        api_env(server),
+      )
+      lines = output.chomp.split("\n")
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal 3, lines.size
+      headings = markdown_cells(lines[0])
+      cells = markdown_cells(lines[2])
+      assert_equal %w[id request quantity_sent ttn shipping_method created_at], headings
+      assert_equal "20", cells[0]
+      assert_equal %({"id":1}), cells[headings.index("request").not_nil!]
+      assert_equal "20450000000000", cells[headings.index("ttn").not_nil!]
+    end
+  end
+
+  # A report with every shape the detail view has to tell apart: nested objects,
+  # arrays of objects, an array of scalars, empty values and a nil.
+  private def seed_rich_report(server : Drar::Fake::Server) : Nil
+    server.fulfillment_report_records << JSON.parse(<<-JSON)
+      {
+        "id": 22,
+        "request": {"id": 1},
+        "quantity_sent": 3,
+        "ttn": null,
+        "shipping_method": "np",
+        "fulfillment_request_comment": null,
+        "fulfillment_request": {
+          "id": 10,
+          "created_at": "2026-11-30T10:00:00Z",
+          "internal_note": null,
+          "quality_checks": [
+            {"id": 71, "filename": "check-one.jpg", "url": "https://files.example.test/checks/71.jpg"},
+            {"id": 72, "filename": "check-two.jpg", "url": "https://files.example.test/checks/72.jpg"}
+          ]
+        },
+        "request_product": {"code": "PRD-7", "name": "Tourniquet"},
+        "images": [
+          {"id": 31, "filename": "photo.jpg", "url": "https://files.example.test/attachments/31/photo.jpg"}
+        ],
+        "tracking_entries": [
+          {"id": 41, "tracking_number": "20450000000009", "status": "in_transit", "updated_at": 1730000000}
+        ],
+        "tags": ["fragile", "priority"],
+        "mixed": ["plain", {"id": 5}, ["nested"], null],
+        "created_at": "2026-12-01T09:00:00Z"
+      }
+      JSON
+  end
+
+  def test_get_in_text_renders_nested_objects_and_arrays_as_sections
+    with_server do |server|
+      seed_rich_report(server)
+
+      code, output, error = run_cli(["fulfillment-reports", "get", "22"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+
+      titles = %w[request fulfillment_request request_product images tracking_entries tags mixed]
+      titles.each do |title|
+        assert_includes output.lines, title, "missing section #{title}:\n#{output}"
+      end
+      title_indexes = titles.map { |title| output.lines.index(title).not_nil! }
+      assert_equal title_indexes.sort, title_indexes, "sections should keep API order:\n#{output}"
+
+      request_lines = section(output, "request")
+      assert request_lines.any?(&.matches?(/\A  id\s+1\z/))
+
+      fulfillment_lines = section(output, "fulfillment_request")
+      assert fulfillment_lines.any?(&.matches?(/\A  id\s+10\z/))
+      assert fulfillment_lines.any? { |line| line.matches?(/\A  created_at\s+2026-11-30T10:00:00Z\z/) }
+      id_line = fulfillment_lines.find(&.matches?(/\A  id\s+10\z/)).not_nil!
+      created_at_line = fulfillment_lines.find(&.matches?(/\A  created_at\s+/)).not_nil!
+      assert_equal id_line.index("10"), created_at_line.index("2026-11-30T10:00:00Z")
+      refute fulfillment_lines.any?(&.matches?(/\A  internal_note(?:\s|\z)/)),
+        "a nil field inside a section should be omitted:\n#{fulfillment_lines.join("\n")}"
+
+      checks = section(output, "quality_checks", indent: 2)
+      assert checks.any?(&.lstrip.matches?(/\A- id\s+71\z/))
+      assert checks.any?(&.lstrip.matches?(/\A- id\s+72\z/))
+      assert checks.any? { |line| line.lstrip.matches?(/\Afilename\s+check-one\.jpg\z/) }
+      assert checks.any? { |line| line.lstrip.matches?(/\Aurl\s+https:\/\/files\.example\.test\/checks\/71\.jpg\z/) }
+
+      images = section(output, "images")
+      entry = images.find(&.lstrip.starts_with?("- "))
+      assert entry, "an array entry should start with - :\n#{images.join("\n")}"
+      filename_line = images.find(&.lstrip.starts_with?("filename "))
+      assert filename_line, "the image filename should be in its entry:\n#{images.join("\n")}"
+      assert_equal indent_of(entry.not_nil!) + 2, indent_of(filename_line.not_nil!)
+      assert_equal entry.not_nil!.index("31"), filename_line.not_nil!.index("photo.jpg")
+      assert images.any?(&.lstrip.matches?(/\A- id\s+31\z/))
+      assert images.any? { |line| line.lstrip.matches?(/\Aurl\s+https:\/\/files\.example\.test\/attachments\/31\/photo\.jpg\z/) }
+
+      tracking = section(output, "tracking_entries")
+      assert tracking.any?(&.lstrip.matches?(/\A- id\s+41\z/))
+      assert tracking.any? { |line| line.lstrip.matches?(/\Atracking_number\s+20450000000009\z/) }
+      assert tracking.any? { |line| line.lstrip.matches?(/\Aupdated_at\s+2024-10-27T03:33:20Z\z/) }
+      refute tracking.any?(&.includes?("1730000000")), "the epoch should be shown as RFC 3339:\n#{tracking.join("\n")}"
+
+      product = section(output, "request_product")
+      assert product.any?(&.matches?(/\A  code\s+PRD-7\z/))
+      assert product.any?(&.matches?(/\A  name\s+Tourniquet\z/))
+
+      tags = section(output, "tags")
+      assert tags.any? { |line| line.lstrip == "- fragile" }
+      assert tags.any? { |line| line.lstrip == "- priority" }
+
+      mixed = section(output, "mixed")
+      assert mixed.any? { |line| line.lstrip == "- plain" }
+      assert mixed.any?(&.lstrip.matches?(/\A- id\s+5\z/))
+      marker = mixed.index { |line| line.lstrip == "-" }
+      assert marker, "a nested array should print a marker line:\n#{mixed.join("\n")}"
+      assert mixed[(marker.not_nil! + 1)..].any? { |line| line.lstrip == "- nested" }
+      refute mixed.any?(&.includes?("null")), "null entries should be skipped:\n#{mixed.join("\n")}"
+
+      assert_equal "", flat_field(output, "ttn")
+      assert_equal "", flat_field(output, "fulfillment_request_comment")
+
+      output.each_line do |line|
+        refute_includes line, "{\""
+        refute_includes line, "\"id\":"
+        refute_includes line, "[{"
+        refute_includes line, "null"
+      end
+    end
+  end
+
+  def test_get_in_json_keeps_nested_values_as_compact_json_strings
+    with_server do |server|
+      seed_rich_report(server)
+
+      code, output, error = run_cli(
+        ["fulfillment-reports", "get", "22", "--format=json"],
+        api_env(server),
+      )
+      parsed = JSON.parse(output)
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "22", parsed["id"].as_s
+      assert_equal %({"id":1}), parsed["request"].as_s
+      assert_equal %({"code":"PRD-7","name":"Tourniquet"}), parsed["request_product"].as_s
+      assert parsed["fulfillment_request"].as_s.includes?(%("quality_checks":[{"id":71))
+      assert_nil parsed["ttn"].raw
+      assert_nil parsed["fulfillment_request_comment"].raw
+
+      images = parsed["images"].as_a
+      assert_equal 1, images.size
+      assert images.first.as_s.starts_with?(%({"id":31))
+
+      tracking = parsed["tracking_entries"].as_a
+      assert_equal 1, tracking.size
+      assert tracking.first.as_s.includes?(%("tracking_number":"20450000000009"))
+
+      assert_equal ["fragile", "priority"], parsed["tags"].as_a.map(&.as_s)
+    end
+  end
+
+  def test_get_in_markdown_keeps_nested_values_as_compact_json_cells
+    with_server do |server|
+      seed_rich_report(server)
+
+      code, output, error = run_cli(
+        ["fulfillment-reports", "get", "22", "--format=markdown"],
+        api_env(server),
+      )
+      lines = output.chomp.split("\n")
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal 3, lines.size
+      headings = markdown_cells(lines[0])
+      cells = markdown_cells(lines[2])
+      assert_equal %({"id":1}), cells[headings.index("request").not_nil!]
+      assert cells[headings.index("fulfillment_request").not_nil!].starts_with?(%({"id":10))
+      assert cells[headings.index("images").not_nil!].starts_with?(%({"id":31))
+      assert_equal "fragile, priority", cells[headings.index("tags").not_nil!]
+    end
+  end
+
+  def test_get_in_text_omits_empty_sections_and_nested_empty_sections
+    with_server do |server|
+      server.fulfillment_report_records << JSON.parse(<<-JSON)
+        {
+          "id": 23,
+          "request": {},
+          "quantity_sent": 1,
+          "request_product": {"images": []},
+          "fulfillment_request": {"id": 10, "quality_checks": [], "internal_note": null},
+          "images": [],
+          "tracking_entries": [],
+          "created_at": "2026-12-01T09:00:00Z"
+        }
+        JSON
+
+      code, output, error = run_cli(["fulfillment-reports", "get", "23"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+
+      ["request", "request_product", "images", "tracking_entries"].each do |name|
+        refute output.lines.any? { |line| line == name || line.starts_with?("#{name} ") },
+          "#{name} should not be rendered:\n#{output}"
+      end
+      ["quality_checks", "internal_note"].each do |name|
+        refute output.lines.any? { |line| line.lstrip == name || line.lstrip.starts_with?("#{name} ") },
+          "#{name} should not be rendered:\n#{output}"
+      end
+
+      assert_includes output, "fulfillment_request\n  id  10\n"
+      assert_equal "1", flat_field(output, "quantity_sent")
+      refute_includes output, "null"
     end
   end
 
@@ -563,26 +819,22 @@ class CLICommandsFulfillmentReportsTest < Minitest::Test
       assert_equal 0, code
       assert_empty error
 
-      rows = {} of String => String
-      output.each_line do |line|
-        parts = line.strip.split(/\s+/, 2)
-        rows[parts[0]] = parts[1]? || ""
-      end
+      assert_equal "21", flat_field(output, "id")
+      assert_equal "5", flat_field(output, "quantity_sent")
+      assert_equal "", flat_field(output, "ttn")
+      assert_equal "np", flat_field(output, "shipping_method")
+      assert_equal "Looks good", flat_field(output, "fulfillment_request_comment")
+      refute_nil flat_field(output, "created_at")
 
-      %w[
-        id code quality quality_notes pressman_quantity_sent quantity_sent
-        product_print_weight weight ttn ttn_status shipping_method
-        fulfillment_request_comment fulfillment_request request request_product
-        images check_quality_images tracking_entries created_at
-      ].each do |field|
-        assert rows.has_key?(field), "the text output is missing #{field}:\n#{output}"
-      end
+      assert_includes output, "fulfillment_request\n  id  10\n"
+      assert_includes output, "request\n  id  1\n"
+      assert_includes output, "request_product\n  name_uk  Tourniquet\n"
 
-      assert_equal "21", rows["id"]
-      assert_equal "5", rows["quantity_sent"]
-      assert_equal "", rows["ttn"]
-      assert_equal "np", rows["shipping_method"]
-      assert_equal "Looks good", rows["fulfillment_request_comment"]
+      ["images", "check_quality_images", "tracking_entries"].each do |field|
+        refute output.lines.any? { |line| line.rstrip == field },
+          "empty #{field} should not be a section:\n#{output}"
+      end
+      refute_includes output, "{\""
 
       get_code, get_output, get_error = run_cli(["fulfillment-reports", "get", "21"], api_env(server))
       assert_equal 0, get_code
@@ -622,6 +874,12 @@ class CLICommandsFulfillmentReportsTest < Minitest::Test
       assert_nil parsed["ttn"].raw
       assert_equal "np", parsed["shipping_method"].as_s
       assert_equal "Looks good", parsed["fulfillment_request_comment"].as_s
+      assert_equal %({"id":10}), parsed["fulfillment_request"].as_s
+      assert_equal %({"id":1}), parsed["request"].as_s
+      assert_equal %({"name_uk":"Tourniquet"}), parsed["request_product"].as_s
+      assert_empty parsed["images"].as_a
+      assert_empty parsed["check_quality_images"].as_a
+      assert_empty parsed["tracking_entries"].as_a
 
       parsed.as_h.each do |field, value|
         case value.raw
@@ -676,6 +934,11 @@ class CLICommandsFulfillmentReportsTest < Minitest::Test
       assert_includes lines[2], "21"
       assert_includes lines[2], "np"
       assert_includes lines[2], "Looks good"
+
+      cells = markdown_cells(lines[2])
+      assert_equal %({"id":10}), cells[header.index("fulfillment_request").not_nil!]
+      assert_equal %({"id":1}), cells[header.index("request").not_nil!]
+      assert_equal %({"name_uk":"Tourniquet"}), cells[header.index("request_product").not_nil!]
 
       get_code, get_output, get_error = run_cli(
         ["fulfillment-reports", "get", "21", "--format=markdown"],
@@ -1089,25 +1352,17 @@ class CLICommandsFulfillmentReportsTest < Minitest::Test
       assert_equal 0, code
       assert_empty error
 
-      rows = {} of String => String
-      output.each_line do |line|
-        parts = line.strip.split(/\s+/, 2)
-        rows[parts[0]] = parts[1]? || ""
-      end
+      assert_equal "20", flat_field(output, "id")
+      assert_equal "5", flat_field(output, "quantity_sent")
+      assert_equal "20450000000001", flat_field(output, "ttn")
+      assert_equal "untracked", flat_field(output, "ttn_status")
+      assert_equal "np", flat_field(output, "shipping_method")
+      assert_equal "Looks good", flat_field(output, "fulfillment_request_comment")
+      assert_equal "2026-11-30T12:00:00Z", flat_field(output, "created_at")
 
-      %w[
-        id request quantity_sent ttn ttn_status shipping_method
-        fulfillment_request_comment created_at
-      ].each do |field|
-        assert rows.has_key?(field), "the text output is missing #{field}:\n#{output}"
-      end
-
-      assert_equal "20", rows["id"]
-      assert_equal "5", rows["quantity_sent"]
-      assert_equal "20450000000001", rows["ttn"]
-      assert_equal "untracked", rows["ttn_status"]
-      assert_equal "np", rows["shipping_method"]
-      assert_equal "Looks good", rows["fulfillment_request_comment"]
+      refute output.lines.any?(&.starts_with?("request  {"))
+      refute_includes output, %({"id":1})
+      assert_includes output, "request\n  id  1\n"
     end
   end
 
@@ -1178,6 +1433,9 @@ class CLICommandsFulfillmentReportsTest < Minitest::Test
       assert_includes lines[2], "20450000000001"
       assert_includes lines[2], "np"
       assert_includes lines[2], "Looks good"
+
+      cells = markdown_cells(lines[2])
+      assert_equal %({"id":1}), cells[header.index("request").not_nil!]
     end
   end
 

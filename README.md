@@ -630,9 +630,13 @@ ttn
 ttn_status                   untracked
 shipping_method              np
 fulfillment_request_comment  Looks good
-fulfillment_request          {"id":11}
-request                      {"id":1}
-request_product              {"name_uk":"Tourniquet"}
+created_at                   2026-12-23T11:27:34Z
+fulfillment_request
+  id  11
+request
+  id  1
+request_product
+  name_uk  Tourniquet
 ...
 ```
 
@@ -649,7 +653,8 @@ code                         DA00000000000021
 ttn                          20450000000001
 ttn_status                   untracked
 shipping_method              np
-fulfillment_request          {"id":11}
+fulfillment_request
+  id  11
 ...
 ```
 

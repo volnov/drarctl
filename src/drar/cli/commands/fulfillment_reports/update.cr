@@ -1,4 +1,5 @@
 require "../../command"
+require "./records"
 
 module Drar
   module CLI
@@ -55,7 +56,7 @@ module Drar
 
         json = options.client.update_fulfillment_report(id, fields)
 
-        options.formatter.single output, Fields.record(Fields.unwrap(json))
+        FulfillmentReportRecords.single(options.formatter, output, json)
 
         EXIT_SUCCESS
       end
