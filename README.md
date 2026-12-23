@@ -122,6 +122,7 @@ drarctl fulfillment-requests create --request=ID --reserved=N
 drarctl fulfillment-requests update <id> [--reserved=N] [--printed=N]
     [--archived[=BOOL]] [--time-to-print=N] [--printer-model-id=ID]
     [--touch[=BOOL]] [--quality-check-comment=TEXT]
+drarctl fulfillment-requests cancel <id> [--archived[=BOOL]]
 
 drarctl fulfillment-reports list [--limit=N]
     [--query=TEXT] [-S TEXT] [--search=TEXT] [--sort=SORT]
@@ -317,6 +318,10 @@ the API call. The API limits the quality check comment to 2000 characters. Any
 `--touch` value refreshes `updated_at`, as the API does. The updated request is
 printed in the same curated format as `fulfillment-requests get`. It needs the
 `manage:requests` scope.
+`fulfillment-requests cancel <id>` cancels one of the account's fulfillment
+requests, optionally archiving it with `--archived[=BOOL]`. It needs the
+`manage:requests` scope and prints the cancelled request in the same curated
+format as `fulfillment-requests get`.
 `fulfillment-reports create` adds a fulfillment report to a fulfillment request.
 It takes `--fulfillment-request-id=ID` and `--quantity=N` (1 to 100000), plus
 optional `--comment=TEXT` (max 2000 characters). It validates the flags before
@@ -328,10 +333,10 @@ are added later through the fulfillment report's tracking entries.
 `--unread=false` reads the inbox; `get` and `read` work on one received
 notification. They need the `notifications` scope, which `auth login --scope`
 can add when the OAuth client allows it.
-Apart from signing in and out, the fulfillment-request create and update, the
-fulfillment-report create, the printer mutations (`printers create`, `update`
-and `delete`), the discussion mutations, the notification `read` update, and
-the session file a refresh writes back, the tool only reads.
+Apart from signing in and out, the fulfillment-request create, update and
+cancel, the fulfillment-report create, the printer mutations (`printers create`,
+`update` and `delete`), the discussion mutations, the notification `read`
+update, and the session file a refresh writes back, the tool only reads.
 
 An access token is refreshed with `grant_type=refresh_token` when it has
 expired, or when a `401` arrives for a token whose expiry was never learned; a

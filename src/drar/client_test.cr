@@ -1119,4 +1119,174 @@ class ClientTest < Minitest::Test
       assert_equal "/api/fulfillment_reports", server.calls.last.path
     end
   end
+
+  private def seed_cancelable_fulfillment_request(
+    server : Drar::Fake::Server,
+    state : String = "accepted",
+  ) : Nil
+    server.fulfillment_request_records.clear
+    server.fulfillment_request_records << JSON.parse(
+      %({"id": 10, "state": "#{state}", "request": {"id": 1, "product": {"name_uk": "Tourniquet"}}, "archived": true, "reserved": 4, "printed": 2, "shipped": 1, "time_to_print": 90, "created_at": "2026-11-30T10:00:00Z", "updated_at": "2026-11-30T10:00:00Z"}),
+    )
+  end
+
+  private def assert_cancel_field_error(
+    fields : Hash(String, _),
+    field : String,
+    code : String,
+    message : String,
+  ) : Nil
+    Drar::Fake::Server.run do |server|
+      seed_cancelable_fulfillment_request(server)
+      error = assert_raises(Drar::ClientError) do
+        server.client.cancel_fulfillment_request(10, fields)
+      end
+
+      assert_instance_of Drar::ClientError, error
+      assert_equal 422, error.response.try(&.status_code)
+      body = JSON.parse(error.response.not_nil!.body)
+      entry = body["error"]["fields"][field].as_a.first
+      assert_equal code, entry["code"].as_s, "#{field} code"
+      assert_equal message, entry["message"].as_s, "#{field} message"
+    end
+  end
+
+  def test_cancel_fulfillment_request_posts_an_empty_json_body
+    Drar::Fake::Server.run do |server|
+      seed_cancelable_fulfillment_request(server)
+
+      cancelled = server.client.cancel_fulfillment_request("10")
+
+      call = server.calls.last
+      assert_equal "POST", call.method
+      assert_equal "/api/fulfillment_requests/10/cancel", call.path
+      assert_equal "Bearer #{server.access_token}", call.headers["Authorization"]?
+      assert_equal "{}", call.body.not_nil!
+      assert_equal 10, cancelled["id"].as_i
+    end
+  end
+
+  def test_cancel_fulfillment_request_sends_hash_fields_with_json_types
+    Drar::Fake::Server.run do |server|
+      seed_cancelable_fulfillment_request(server)
+
+      cancelled = server.client.cancel_fulfillment_request(10, {"archived" => true})
+
+      call = server.calls.last
+      assert_equal "POST", call.method
+      assert_equal "/api/fulfillment_requests/10/cancel", call.path
+      assert_equal %({"archived":true}), call.body.not_nil!
+      assert_equal true, cancelled["archived"].as_bool
+    end
+  end
+
+  def test_cancel_fulfillment_request_accepts_keyword_fields
+    [{true, %({"archived":true})}, {false, %({"archived":false})}].each do |archived, expected_body|
+      Drar::Fake::Server.run do |server|
+        seed_cancelable_fulfillment_request(server)
+
+        cancelled = server.client.cancel_fulfillment_request(10, archived: archived)
+
+        assert_equal expected_body, server.calls.last.body.not_nil!
+        assert_equal archived, cancelled["archived"].as_bool
+        assert_equal archived, server.fulfillment_request_records.first["archived"].as_bool
+      end
+    end
+  end
+
+  def test_cancel_fulfillment_request_updates_the_stored_record
+    Drar::Fake::Server.run do |server|
+      seed_cancelable_fulfillment_request(server)
+      before_updated_at = server.fulfillment_request_records.first["updated_at"].as_s
+
+      cancelled = server.client.cancel_fulfillment_request(10)
+      stored = server.fulfillment_request_records.first
+
+      [cancelled, stored].each do |record|
+        assert_equal 10, record["id"].as_i
+        assert_equal "cancelled", record["state"].as_s
+        assert_equal false, record["archived"].as_bool
+        assert_equal 1, record["reserved"].as_i
+        assert_equal 1, record["printed"].as_i
+        assert_equal 1, record["shipped"].as_i
+        assert_equal "2026-11-30T10:00:00Z", record["created_at"].as_s
+        assert_equal 1, record["request"]["id"].as_i
+        assert_equal "Tourniquet", record["request"]["product"]["name_uk"].as_s
+        assert_equal 90, record["time_to_print"].as_i
+        refute_equal before_updated_at, record["updated_at"].as_s
+        Time.parse_rfc3339(record["updated_at"].as_s)
+      end
+      assert_equal cancelled["updated_at"].as_s, stored["updated_at"].as_s
+    end
+  end
+
+  def test_cancel_fulfillment_request_works_for_each_allowed_state
+    ["application", "accepted", "rejected"].each do |state|
+      Drar::Fake::Server.run do |server|
+        seed_cancelable_fulfillment_request(server, state)
+
+        cancelled = server.client.cancel_fulfillment_request(10)
+
+        assert_equal "cancelled", cancelled["state"].as_s, state
+        assert_equal "cancelled", server.fulfillment_request_records.first["state"].as_s, state
+        assert_equal 1, cancelled["reserved"].as_i, state
+        assert_equal 1, cancelled["printed"].as_i, state
+      end
+    end
+  end
+
+  def test_cancel_fulfillment_request_rejects_non_boolean_archived
+    assert_cancel_field_error({"archived" => "maybe"}, "archived", "invalid", "is not valid")
+  end
+
+  def test_cancel_fulfillment_request_of_a_non_cancelable_record_raises_client_error
+    ["cancelled", "fulfilled"].each do |state|
+      Drar::Fake::Server.run do |server|
+        seed_cancelable_fulfillment_request(server, state)
+        before = server.fulfillment_request_records.first.to_json
+
+        error = assert_raises(Drar::ClientError) do
+          server.client.cancel_fulfillment_request(10)
+        end
+
+        assert_instance_of Drar::ClientError, error
+        assert_equal 404, error.response.try(&.status_code)
+        assert_match "unknown record", error.message.to_s
+        assert_equal "POST", server.calls.last.method
+        assert_equal "/api/fulfillment_requests/10/cancel", server.calls.last.path
+        assert_equal before, server.fulfillment_request_records.first.to_json
+      end
+    end
+  end
+
+  def test_cancel_fulfillment_request_of_an_unknown_id_raises_client_error
+    Drar::Fake::Server.run do |server|
+      error = assert_raises(Drar::ClientError) do
+        server.client.cancel_fulfillment_request(999)
+      end
+
+      assert_instance_of Drar::ClientError, error
+      assert_equal 404, error.response.try(&.status_code)
+      assert_match "unknown record", error.message.to_s
+      assert_equal "POST", server.calls.last.method
+      assert_equal "/api/fulfillment_requests/999/cancel", server.calls.last.path
+    end
+  end
+
+  def test_fake_server_answers_201_created_for_a_cancelled_fulfillment_request
+    Drar::Fake::Server.run do |server|
+      seed_cancelable_fulfillment_request(server)
+
+      response = server.client.auth_request(
+        "POST",
+        "/api/fulfillment_requests/10/cancel",
+        json: "{}",
+      )
+
+      assert_equal 201, response.status_code
+      cancelled = JSON.parse(response.body)
+      assert_equal 10, cancelled["id"].as_i
+      assert_equal "cancelled", cancelled["state"].as_s
+    end
+  end
 end

@@ -29,6 +29,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   archive state, print time, printer model, touch and quality check comment
   (scope `manage:requests`) and prints the updated curated record. It needs at
   least one field and validates values before the API call.
+- `fulfillment-requests cancel <id>` cancels a fulfillment request, optionally
+  archiving it (scope `manage:requests`), and prints the cancelled curated
+  record.
 - `printers list` reads the printers registered on the account from
   `GET /api/user_printers` one page at a time.
 - `printers create` and `printers update <id>` add and edit printers,

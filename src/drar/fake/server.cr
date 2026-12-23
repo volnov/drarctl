@@ -294,6 +294,8 @@ module Drar
           create_printer context, body
         elsif path == Client::FULFILLMENT_REQUESTS_PATH
           create_fulfillment_request context, body
+        elsif path.starts_with?("#{Client::FULFILLMENT_REQUESTS_PATH}/") && path.ends_with?("/cancel")
+          cancel_fulfillment_request context, path, body
         elsif path == Client::FULFILLMENT_REPORTS_PATH
           create_fulfillment_report context, body
         elsif path.starts_with?("#{Client::MY_USER_NOTIFICATIONS_PATH}/") && path.ends_with?("/respond")
@@ -1123,6 +1125,57 @@ module Drar
           number = fulfillment_request_integer(value)
           target[field] = JSON::Any.new(number) if number
         end
+      end
+
+      # The states `POST /api/fulfillment_requests/:id/cancel` accepts.
+      FULFILLMENT_REQUEST_CANCELABLE_STATES = %w[application accepted rejected]
+
+      # `POST /api/fulfillment_requests/:id/cancel`: cancels one request and
+      # optionally archives it.
+      private def cancel_fulfillment_request(context : HTTP::Server::Context, path : String, body : String?) : Nil
+        id = path.lchop("#{Client::FULFILLMENT_REQUESTS_PATH}/").chomp("/cancel")
+        record = fulfillment_request_records.find { |entry| entry["id"]?.try(&.as_i64?).to_s == id }
+        state = record.try(&.["state"]?).try(&.as_s?)
+        unless record && state && FULFILLMENT_REQUEST_CANCELABLE_STATES.includes?(state)
+          return error context, HTTP::Status::NOT_FOUND, "unknown record"
+        end
+
+        data = begin
+          JSON.parse(body || "{}")
+        rescue JSON::ParseException
+          return error context, HTTP::Status::UNPROCESSABLE_ENTITY, "invalid payload"
+        end
+        hash = data.as_h?
+        return error context, HTTP::Status::UNPROCESSABLE_ENTITY, "invalid payload" unless hash
+
+        archived = false
+        if value = hash["archived"]?
+          flag = fulfillment_request_boolean(value)
+          if flag.nil?
+            errors = Hash(String, Array(Tuple(String, String))).new
+            add_field_error(errors, "archived", "invalid", "is not valid")
+            return invalid(context, errors)
+          else
+            archived = flag
+          end
+        end
+
+        target = record.as_h
+        shipped = if raw = target["shipped"]?
+                    fulfillment_request_integer(raw) || 0_i64
+                  else
+                    0_i64
+                  end
+        target["state"] = JSON::Any.new("cancelled")
+        target["archived"] = JSON::Any.new(archived)
+        target["reserved"] = JSON::Any.new(shipped)
+        target["printed"] = JSON::Any.new(shipped)
+        target["reserved_quantity"] = JSON::Any.new(shipped)
+        target["fullfilled_quantity"] = JSON::Any.new(shipped)
+        target["updated_at"] = JSON::Any.new(Time.utc.to_rfc3339)
+
+        context.response.status = HTTP::Status::CREATED
+        context.response.print(record.to_json)
       end
 
       private def update_fulfillment_request(context : HTTP::Server::Context, path : String, body : String?) : Nil
