@@ -209,7 +209,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   removes the file instead of failing.
 - `--verbose` prints the session file path plus one request line (method, URL,
   headers, body) and one response line (status, headers, body) per HTTP call,
-  with authorization and token fields redacted.
+  with authorization and token fields redacted, and other credential headers
+  such as cookies, proxy authorization and API keys replaced too.
 - `--insecure` skips TLS certificate verification for a local API with a
   self-signed certificate.
 - `fulfillment-requests list` shows `PRODUCT` and `UPDATED_AT` columns.
@@ -363,6 +364,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   under the API column name (`request_id`, `reserved_quantity`,
   `fullfilled_quantity`, `total_shipped`, ...) and applied locally after every
   page is read, so `--sort=id` and `--sort=-id` no longer return the same order.
+- `fulfillment-requests create` explains a `404` from the API: the request may
+  be missing or unavailable to the account, or the session may lack
+  `manage:requests`; it names the scope and how to sign in again.
+- `fulfillment-requests create` accepts request ids beyond `Int32`, up to the
+  API's `Int64` range.
 - `--color` styles identifier and cross-resource reference fields (`request`,
   `fulfillment_request`, `printer`, `manufacturer`, `model`, `product`, `ttn`,
   `sku`, `slug`, `branch`, `branches`, `*_id`, `*_ids`) like `id` in lists and

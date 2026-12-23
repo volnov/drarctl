@@ -20,6 +20,12 @@ module Drar
       # The largest reserved quantity the API accepts in one request.
       MAX_RESERVED_QUANTITY = 100_000
 
+      # What a 404 from the create endpoint can mean: the API hides a request
+      # that is not available to the account and a token without the write scope.
+      NOT_FOUND_HINT = "hint: the API answers 404 when the request is missing or not available to " \
+                       "this account, or when the session lacks the manage:requests scope; " \
+                       "run 'drarctl auth login' to sign in again"
+
       def field_flag(field : String) : String?
         FIELD_FLAGS[field]?
       end
@@ -47,10 +53,25 @@ module Drar
                    end
         fields = create_fields(request, quantity, options)
 
-        json = options.client.create_fulfillment_request(fields)
+        json = create(options.client, fields)
         options.formatter.single output, FulfillmentRequestRecords.record(json)
 
         EXIT_SUCCESS
+      end
+
+      # Sends the create, explaining a 404: a bare "Not Found" hides both a
+      # request the account cannot take and a token without manage:requests.
+      private def create(client : Client, fields : Hash(String, String | Int32 | Int64)) : JSON::Any
+        client.create_fulfillment_request(fields)
+      rescue ex : ClientError
+        raise ex unless ex.response.try(&.status.not_found?)
+
+        raise ClientError.new(
+          "#{ex.message}\n#{NOT_FOUND_HINT}",
+          cause: ex,
+          response: ex.response,
+          field_errors: ex.field_errors,
+        )
       end
 
       private def create_fields(
@@ -86,9 +107,9 @@ module Drar
         text
       end
 
-      private def positive_request_id(entry : {String, String}) : Int32
+      private def positive_request_id(entry : {String, String}) : Int64
         flag, raw = entry
-        number = raw.to_i32?
+        number = raw.to_i64?
         raise UsageError.new("--#{flag} needs a positive number") unless number && number > 0
 
         number

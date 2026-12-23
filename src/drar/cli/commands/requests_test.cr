@@ -57,6 +57,8 @@ class CLICommandsRequestsTest < Minitest::Test
       assert_includes error, "#{server.api_url}#{Drar::Client::REQUESTS_PATH}"
       assert_includes error, "Response status=200 OK"
       assert_includes error, %("User-Agent" => "#{Drar.user_agent}")
+      assert_includes error, %("Accept" => "application/json")
+      assert_includes error, %("Authorization" => "Bearer [REDACTED]")
       authorization = error.lines.find(&.includes?("Authorization"))
       refute_nil authorization
       refute_includes authorization.not_nil!, server.access_token
@@ -65,6 +67,51 @@ class CLICommandsRequestsTest < Minitest::Test
       assert_equal 1, error.lines.count(&.includes?("Response status="))
       refute_includes error, "TRACE - > "
       refute_includes error, "TRACE - < "
+    end
+  end
+
+  def test_verbose_redacts_a_set_cookie_response_header
+    with_server do |server|
+      server.response_headers["Set-Cookie"] = "session=secret"
+
+      code, _output, error = run_cli(["requests", "list", "--verbose"], api_env(server))
+
+      assert_equal 0, code
+      assert_includes error, %("Set-Cookie" => "[REDACTED]")
+      refute_includes error, "session=secret"
+    end
+  end
+
+  def test_verbose_redacts_every_sensitive_header_name
+    {
+      "Cookie"              => "cookie=secret",
+      "Proxy-Authorization" => "Basic proxy-secret",
+      "X-Api-Key"           => "api-key-secret",
+      "X-Auth-Token"        => "auth-token-secret",
+      "Api-Key"             => "legacy-api-key-secret",
+      "x-API-key"           => "mixed-case-api-key-secret",
+    }.each do |name, secret|
+      with_server do |server|
+        server.response_headers[name] = secret
+
+        code, _output, error = run_cli(["requests", "list", "--verbose"], api_env(server))
+
+        assert_equal 0, code, name
+        assert_includes error, %("#{name}" => "[REDACTED]"), name
+        refute_includes error, secret, name
+      end
+    end
+  end
+
+  def test_verbose_keeps_a_custom_non_sensitive_response_header_visible
+    with_server do |server|
+      server.response_headers["X-Trace-Id"] = "trace-123"
+
+      code, _output, error = run_cli(["requests", "list", "--verbose"], api_env(server))
+
+      assert_equal 0, code
+      assert_includes error, %("X-Trace-Id" => "trace-123")
+      refute_includes error, %("X-Trace-Id" => "[REDACTED]")
     end
   end
 

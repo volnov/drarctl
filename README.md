@@ -377,8 +377,10 @@ quantities and timestamps, without dumping the nested request JSON.
 `fulfillment-requests create` takes an existing request with `--request-id=ID`
 and a `--reserved=N` from 1 to 100000, plus optional `--time-to-print=N` and
 `--printer-id=ID`. It refuses missing or invalid values before the API call; an
-unknown request is an API error. It needs the `manage:requests` scope and
-prints the created request in the same curated format as `fulfillment-requests get`.
+unknown request is an API error. It needs the `manage:requests` scope; a `404`
+says when the request may be missing or unavailable, or the session may lack
+that scope, and how to sign in again. It prints the created request in the same
+curated format as `fulfillment-requests get`.
 `fulfillment-requests update <id>` changes one fulfillment request with any of
 `--reserved=N`, `--printed=N`, `--archived[=BOOL]`, `--time-to-print=N`,
 `--printer-model-id=ID`, `--touch[=BOOL]` and
@@ -711,7 +713,7 @@ A finished one is archived with `drarctl fulfillment-requests archive <id>`.
 | `--web`            | `DRAR_WEB_URL`   | `https://app.drukarmy.org.ua`       | Open a list in the web app (a list flag)      |
 | `--color`          | —                | on a TTY                           | Colorize text output                          |
 | `--no-color`       | —                | —                                  | Do not colorize text output                   |
-| `--verbose`        | —                | off                                | Trace requests, responses and raw error bodies to stderr |
+| `--verbose`        | —                | off                                | Trace requests, responses and raw error bodies to stderr, redacting credential headers |
 | `--insecure`       | —                | off                                | Skip TLS certificate verification             |
 | `-h`, `--help`     | —                | —                                  | Help for the program, a resource or an action |
 | `--version`        | —                | —                                  | Print the version and what it was built from  |
@@ -780,10 +782,13 @@ Response status=200 OK headers=HTTP::Headers{...} body={...}
 
 Cache lines name the entry file and say whether it was a hit, miss,
 revalidation or invalidation. The request line carries the method, URL, headers
-and body, with authorization and token fields replaced by `[REDACTED]`. The
-response line carries the status, headers and body, with token fields redacted
-the same way, including the raw validation body that normal errors summarize as
-field bullets. The User-Agent (`drarctl/v<version> (<os>/<arch>)`, for example
+and body. Credential headers and token fields are redacted: `Authorization`
+keeps its scheme (`Bearer [REDACTED]` or `Basic [REDACTED]`), `Cookie`,
+`Set-Cookie`, proxy authorization and API key headers show `[REDACTED]`, and
+token fields in bodies are replaced too. The response line carries the status,
+headers and body, with credential headers and token fields redacted the same
+way, including the raw validation body that normal errors summarize as field
+bullets. The User-Agent (`drarctl/v<version> (<os>/<arch>)`, for example
 `drarctl/v0.1.0 (linux/amd64)`) is visible in the request headers. The payload
 stays on stdout, so a verbose run still composes with `jq` or a file redirect.
 

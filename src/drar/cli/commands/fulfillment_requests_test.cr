@@ -1710,6 +1710,8 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
         "* --printer-id=7: is not a number\n",
         error,
       )
+      refute_includes error, "manage:requests"
+      refute_includes error, "drarctl auth login"
     end
   end
 
@@ -1754,6 +1756,71 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
       assert_equal "POST", server.calls.last.method
       assert_equal "/api/fulfillment_requests", server.calls.last.path
       assert_equal 1, server.fulfillment_request_records.size
+    end
+  end
+
+  def test_create_of_a_missing_request_hints_at_the_manage_requests_scope
+    with_server do |server|
+      server.path_failures["/api/fulfillment_requests"] = {
+        HTTP::Status::NOT_FOUND,
+        %({"success":false,"error":{"code":"not_found","message":"Not Found"}}),
+      }
+
+      code, output, error = run_cli(
+        ["fulfillment-requests", "create", "--request-id=1", "--reserved=5"],
+        api_env(server),
+      )
+
+      assert_equal 1, code
+      assert_empty output
+      assert_includes error, "Not Found"
+      assert_includes error, "manage:requests"
+      assert_includes error, "drarctl auth login"
+      refute_includes error, server.access_token
+      assert_equal "POST", server.calls.last.method
+      assert_equal "/api/fulfillment_requests", server.calls.last.path
+    end
+  end
+
+  def test_create_of_a_non_404_api_error_does_not_hint_at_the_manage_requests_scope
+    [HTTP::Status::UNPROCESSABLE_ENTITY, HTTP::Status::INTERNAL_SERVER_ERROR].each do |status|
+      with_server do |server|
+        server.path_failures["/api/fulfillment_requests"] = {
+          status,
+          %({"success":false,"error":{"code":"failure","message":"the API refused the request"}}),
+        }
+
+        code, output, error = run_cli(
+          ["fulfillment-requests", "create", "--request-id=1", "--reserved=5"],
+          api_env(server),
+        )
+
+        assert_equal 1, code, status.to_s
+        assert_empty output, status.to_s
+        assert_includes error, "the API refused the request", status.to_s
+        refute_includes error, "manage:requests", status.to_s
+        refute_includes error, "drarctl auth login", status.to_s
+      end
+    end
+  end
+
+  def test_create_accepts_a_request_id_larger_than_int32
+    with_server do |server|
+      server.request_records << JSON.parse(
+        %({"id": 2147483648, "type": "print", "state": "confirmed", "quantity": 1, "product": {"name_uk": "Tourniquet"}, "created_at": "2026-11-30T10:00:00Z"}),
+      )
+
+      code, output, error = run_cli(
+        ["fulfillment-requests", "create", "--request-id=2147483648", "--reserved=5"],
+        api_env(server),
+      )
+
+      assert_equal 0, code
+      assert_empty error
+      body = JSON.parse(server.calls.last.body.not_nil!)
+      assert_equal 2147483648_i64, body["request_id"].as_i64
+      assert_equal 2147483648_i64, server.fulfillment_request_records.last["request_id"].as_i64
+      assert_includes output, "request     2147483648"
     end
   end
 

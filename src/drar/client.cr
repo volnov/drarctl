@@ -221,6 +221,12 @@ module Drar
     CONNECT_TIMEOUT = 10.seconds
     READ_TIMEOUT    = 60.seconds
 
+    # Header names whose values are credentials: a trace shows them redacted.
+    SENSITIVE_HEADERS = %w[
+      authorization proxy-authorization cookie set-cookie
+      x-api-key x-auth-token api-key
+    ]
+
     # Local uploads are capped at the API's 100 MB bound. Report images have no
     # API size rule, but the CLI refuses 100 MB-or-larger files to bound uploads.
     ATTACHMENT_MAX_BYTES = 100_i64 * 1024 * 1024
@@ -1348,23 +1354,37 @@ module Drar
     ) : Nil
       Log.trace do
         "Request method=#{method.upcase} url=#{request_url(path)} " \
-        "headers=#{one_line(redacted_headers(headers))} " \
+        "headers=#{trace_headers(headers)} " \
         "body=#{one_line(redacted_body(body, headers["Content-Type"]?))}"
       end
       Log.trace do
         "Response status=#{response.status_code} #{response.status_message} " \
-        "headers=#{one_line(response.headers.to_s)} " \
+        "headers=#{trace_headers(response.headers)} " \
         "body=#{one_line(redacted_json(response.body))}"
       end
     end
 
-    private def redacted_headers(headers : HTTP::Headers) : String
-      text = headers.to_s
-      if authorization = headers["Authorization"]?
-        text = text.gsub(authorization, "Bearer [REDACTED]")
+    # The headers as one line, with every credential value replaced by
+    # `[REDACTED]`; an Authorization scheme such as `Bearer` stays readable.
+    private def trace_headers(headers : HTTP::Headers) : String
+      redacted = HTTP::Headers.new
+      headers.each do |name, values|
+        values.each { |value| redacted.add(name, redacted_header(name, value)) }
       end
+      one_line(redacted.to_s)
+    end
 
-      text
+    private def redacted_header(name : String, value : String) : String
+      return value unless SENSITIVE_HEADERS.includes?(name.downcase)
+      # Only Authorization keeps a readable scheme; every other credential
+      # header is replaced whole.
+      return "[REDACTED]" unless name.downcase == "authorization"
+
+      scheme, _, rest = value.partition(' ')
+      return "[REDACTED]" if rest.empty?
+      return "#{scheme} [REDACTED]" if %w[bearer basic].includes?(scheme.downcase)
+
+      "[REDACTED]"
     end
 
     private def redacted_body(body : String?, content_type : String?) : String
