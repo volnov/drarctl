@@ -58,23 +58,35 @@ session, is never written to the file, and cannot be refreshed.
 
 ## The session file
 
-Tokens are kept in `$TMPDIR/drarctl-<uid>/session.json`: a `0600` file in a
-`0700` folder that drarctl creates. The sign-in therefore survives the process
-but not a reboot. `DRAR_SESSION_FILE` moves the file elsewhere; its parent must
-be a directory you own and is left with the mode it already had. `auth logout`
-removes the file, and warns when it cannot.
+Tokens are kept in `$XDG_STATE_HOME/drarctl/session.json`, or
+`~/.local/state/drarctl/session.json` when `XDG_STATE_HOME` is unset: a `0600`
+file in a `0700` folder that drarctl creates. `DRAR_SESSION_FILE` moves the file
+elsewhere; its parent must be a directory you own and is left with the mode it
+already had. A session left in the old `$TMPDIR/drarctl-<uid>/session.json` is
+read until the next write moves it. `auth logout` removes both files, and warns
+when it cannot.
+
+The default file is encrypted with a local key kept in
+`$XDG_CONFIG_HOME/drarctl/session.key`, or `~/.config/drarctl/session.key`:
+drarctl creates it `0600` on the first write. `DRAR_SESSION_KEY` (a base64 32-byte
+key) or `DRAR_SESSION_KEY_FILE` supplies the key instead. An explicit
+`DRAR_SESSION_FILE` stays plain JSON unless a key or passphrase is configured.
+If the key cannot be created, the session is written unencrypted with a warning
+instead of failing.
+
+`DRAR_PASSPHRASE`, or a passphrase given to `auth login` when no key is
+configured, encrypts with AES-256-GCM under a PBKDF2 key instead. Every run that
+needs a token then asks for the passphrase, or uses `DRAR_PASSPHRASE`.
+Signing in again never downgrades an encrypted file to plain JSON without a
+passphrase or key. A file that cannot be unlocked, or that holds something other
+than a session, says so; it never silently signs you out.
 
 A file that is a symlink, belongs to another user, or is readable by others is
 not trusted: the first two are refused, and a widened mode is tightened back to
-`0600` on the next read.
+`0600` on the next read. The key file is treated the same way.
 
-The file is written as plain JSON unless `DRAR_PASSPHRASE` is set, or `auth
-login` on a terminal is given a passphrase. With one, the next write seals the
-tokens with AES-256-GCM under a PBKDF2 key, and every run that needs a token
-asks for the passphrase — or uses `DRAR_PASSPHRASE` when it is set.
-Signing in again never downgrades an encrypted file to plain JSON without a
-passphrase. A file that cannot be unlocked, or that holds something other than
-a session, says so; it never silently signs you out.
+The key protects a copied session file. It does not protect against someone who
+can already read your account's files.
 
 ## Commands
 
@@ -293,7 +305,8 @@ the DrukArmy web app on a terminal, and prints the URL otherwise;
 
 `auth status` reports the host, sign-in state, account, session file path,
 masked token, token scopes and expiry, and verifies the stored token with
-`GET /api/oauth/me`. It exits `4` when signed out or when the API rejects the
+`GET /api/oauth/me`. It refreshes an expired access token when a refresh token
+is stored. It exits `4` when signed out, expired or when the API rejects the
 token, and `1` when the session file is unreadable or the API cannot be reached
 or answers unusably. `--format=json` prints the same fields as one object.
 
@@ -405,11 +418,10 @@ An access token is refreshed with `grant_type=refresh_token` when it has
 expired, or when a `401` arrives for a token whose expiry was never learned; a
 successful refresh is written back to the session file. A `401` for a token that
 is still valid is reported as a refusal instead of spending the refresh token —
-that kind of `401` means a missing scope or role, not an expiry. If the API
-refuses the refresh, the session stays so `auth logout` can still revoke it;
-only a failure that may have spent the refresh token (a network failure or a
-server error) clears it, because replaying a spent refresh token is theft and
-revokes the connection.
+that kind of `401` means a missing scope or role, not an expiry. A failed
+refresh keeps the session: the long-lived refresh token is not deleted by a
+network or server error, and `auth logout` can still revoke it. Only a
+successful rotation or `auth logout` replaces the tokens.
 
 ## Example flows
 
@@ -684,8 +696,9 @@ A finished one is archived with `drarctl fulfillment-requests archive <id>`.
 self-signed certificate. Use it only in development; it exposes credentials and
 tokens to anyone who can intercept the connection.
 
-Two more variables are not flags: `DRAR_SESSION_FILE` moves the session file,
-and `DRAR_PASSPHRASE` is the passphrase that encrypts it. See
+More variables are not flags: `DRAR_SESSION_FILE` moves the session file,
+`DRAR_SESSION_KEY` and `DRAR_SESSION_KEY_FILE` supply the key that encrypts it,
+and `DRAR_PASSPHRASE` is a passphrase that encrypts it instead. See
 [the session file](#the-session-file).
 
 API GET responses are cached under `$XDG_CACHE_HOME/drarctl` (or
@@ -735,7 +748,7 @@ over the environment, while the standard `NO_COLOR` / `CLICOLOR` /
 stderr:
 
 ```text
-Session file=/tmp/drarctl-1000/session.json
+Session file=/home/user/.local/state/drarctl/session.json
 Cache miss key=GET https://api.drukarmy.org.ua/api/requests?page=1&per_page=30 auth=1f2e3d4c5b6a7988 file=/home/user/.cache/drarctl/cache-1f....json
 Request method=GET url=https://api.drukarmy.org.ua/api/requests?page=1&per_page=30 headers=HTTP::Headers{...} body=
 Response status=200 OK headers=HTTP::Headers{...} body={...}
@@ -743,14 +756,12 @@ Response status=200 OK headers=HTTP::Headers{...} body={...}
 
 Cache lines name the entry file and say whether it was a hit, miss,
 revalidation or invalidation. The request line carries the method, URL, headers
-and body, credentials included. The response line carries the status, headers
-and body, including the
-raw validation body that normal errors summarize as field bullets. The User-Agent
-(`drarctl/v<version> (<os>/<arch>)`, for example
+and body, with authorization and token fields replaced by `[REDACTED]`. The
+response line carries the status, headers and body, with token fields redacted
+the same way, including the raw validation body that normal errors summarize as
+field bullets. The User-Agent (`drarctl/v<version> (<os>/<arch>)`, for example
 `drarctl/v0.1.0 (linux/amd64)`) is visible in the request headers. The payload
 stays on stdout, so a verbose run still composes with `jq` or a file redirect.
-
-`--verbose` prints live credentials, so use it only on a trusted machine.
 
 ```shell
 drarctl requests list --verbose
@@ -790,7 +801,7 @@ source <(drarctl completion zsh)
 | `0`   | The command did what it said                                     |
 | `1`   | The API refused, or the command failed on its own terms          |
 | `2`   | An unknown command, a bad flag, or the wrong number of arguments |
-| `4`   | The credentials were missing, or the API refused them            |
+| `4`   | The credentials were missing, expired, or the API refused them   |
 | `255` | Anything unhandled                                               |
 
 `drarctl help exit-codes` prints the same table.

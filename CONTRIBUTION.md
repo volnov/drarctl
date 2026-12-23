@@ -128,7 +128,7 @@ run_cli(args, env, commands, input, session: Drar::Session.new(access_token: "a"
 - `commands` replaces the registry for stub-command tests.
 - `input` is the IO `auth login` reads a prompt from.
 - `session` is an explicit in-memory session, so a test never touches the real
-  session file under the temporary directory.
+  session file under the XDG state directory.
 
 ### What to assert
 

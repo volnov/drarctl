@@ -297,6 +297,33 @@ class CLISessionFileTest < Minitest::Test
     end
   end
 
+  def test_a_verbose_refresh_trace_does_not_print_the_tokens
+    with_session_directory do |directory|
+      with_server do |server|
+        path = File.join(directory, "session.json")
+        refresh = server.refresh_token
+        store_session(
+          path,
+          server.access_token,
+          refresh,
+          Time.utc - 60.seconds,
+          Drar::Fake::Server::CLIENT_ID,
+        )
+        env = signed_out_env(server).merge({"DRAR_SESSION_FILE" => path})
+
+        code, _output, error = run_persisted_cli(["requests", "list", "--verbose"], env)
+
+        assert_equal 0, code
+        assert_includes error, "Request method=POST "
+        assert_includes error, "#{server.api_url}#{Drar::Client::TOKEN_PATH}"
+        assert_includes error, "Response status=200 OK"
+        refute_includes error, refresh
+        refute_includes error, server.refresh_token
+        refute_includes error, server.access_token
+      end
+    end
+  end
+
   def test_a_refused_request_on_a_valid_token_is_not_refreshed
     with_session_directory do |directory|
       with_server do |server|
@@ -350,17 +377,18 @@ class CLISessionFileTest < Minitest::Test
     end
   end
 
-  def test_a_server_error_from_the_token_endpoint_clears_the_session
+  def test_a_server_error_from_the_token_endpoint_keeps_the_session
     with_session_directory do |directory|
       with_server do |server|
         path = File.join(directory, "session.json")
         store_session(
           path,
-          server.access_token,
+          "access-before-refresh",
           server.refresh_token,
           Time.utc - 60.seconds,
           Drar::Fake::Server::CLIENT_ID,
         )
+        before = JSON.parse(File.read(path))
         server.token_failure = HTTP::Status::INTERNAL_SERVER_ERROR
         server.token_failure_body = %({"success":false,"error":{"code":"server_error","message":"boom"}})
         env = signed_out_env(server).merge({"DRAR_SESSION_FILE" => path})
@@ -370,7 +398,12 @@ class CLISessionFileTest < Minitest::Test
         assert_equal 4, code
         assert_empty output
         assert_match "failed to refresh", error
-        refute File.exists?(path)
+        assert File.exists?(path)
+
+        stored = JSON.parse(File.read(path))
+        assert_equal before["access_token"], stored["access_token"]
+        assert_equal before["refresh_token"], stored["refresh_token"]
+        assert_equal before["client_id"], stored["client_id"]
       end
     end
   end

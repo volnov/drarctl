@@ -190,6 +190,55 @@ class CLICommandsAuthStatusTest < Minitest::Test
     end
   end
 
+  def test_status_with_an_expired_token_and_no_refresh_token_is_expired_without_a_call
+    with_session_directory do |directory|
+      with_server do |server|
+        path = File.join(directory, "session.json")
+        store_session(path, "expired-access-token", expires_at: Time.utc(2020, 1, 1))
+        env = server_env(server).merge({"DRAR_SESSION_FILE" => path})
+        session = stored_session(env)
+
+        code, output, _error = run_cli(["auth", "status"], env, session: session)
+
+        assert_equal 4, code
+        assert_match /expired/i, output
+        refute_match /invalid/i, output
+        assert_empty server.calls
+      end
+    end
+  end
+
+  def test_status_with_an_expired_token_and_a_refresh_token_refreshes_then_verifies
+    with_session_directory do |directory|
+      with_server do |server|
+        path = File.join(directory, "session.json")
+        store_session(
+          path,
+          "expired-access-token",
+          refresh_token: server.refresh_token,
+          expires_at: Time.utc(2020, 1, 1),
+        )
+        env = server_env(server).merge({"DRAR_SESSION_FILE" => path})
+        session = stored_session(env)
+
+        code, output, error = run_cli(["auth", "status"], env, session: session)
+
+        assert_equal 0, code
+        assert_empty error
+        assert_includes output, "Logged in"
+        paths = server.calls.map(&.path)
+        assert_equal 1, paths.count(Drar::Client::TOKEN_PATH)
+        assert_equal 1, paths.count(Drar::Client::ME_PATH)
+        assert paths.index(Drar::Client::TOKEN_PATH).not_nil! < paths.index(Drar::Client::ME_PATH).not_nil!
+
+        saved = JSON.parse(File.read(path))
+        assert_equal server.access_token, saved["access_token"].as_s
+        refute_equal "expired-access-token", saved["access_token"].as_s
+        assert_equal server.refresh_token, saved["refresh_token"].as_s
+      end
+    end
+  end
+
   def test_status_with_a_rejected_token_is_invalid
     with_server do |server|
       code, output, _error = run_cli(["auth", "status"], api_env(server, "not-the-token"))
@@ -467,9 +516,10 @@ class CLICommandsAuthStatusTest < Minitest::Test
       }
       session = Drar::Session.open(env, IO::Memory.new, IO::Memory.new)
 
-      code, _output, _error = run_cli(["auth", "status"], env, session: session)
+      code, output, _error = run_cli(["auth", "status"], env, session: session)
 
-      assert_equal 1, code
+      assert_equal 4, code
+      assert_match /expired/i, output
       assert File.exists?(path)
       saved = JSON.parse(File.read(path))
       assert_equal "expired-access-token", saved["access_token"].as_s
@@ -477,7 +527,7 @@ class CLICommandsAuthStatusTest < Minitest::Test
     end
   end
 
-  def test_status_is_read_only_with_a_working_api
+  def test_status_refreshes_an_expired_token_with_a_working_api
     with_session_directory do |directory|
       with_server do |server|
         path = File.join(directory, "session.json")
@@ -493,11 +543,13 @@ class CLICommandsAuthStatusTest < Minitest::Test
 
         code, _output, _error = run_cli(["auth", "status"], env, session: session)
 
-        assert_equal 4, code
+        assert_equal 0, code
         assert File.exists?(path)
         saved = JSON.parse(File.read(path))
-        assert_equal "expired-access-token", saved["access_token"].as_s
-        assert_equal refresh_token, saved["refresh_token"].as_s
+        refute_equal "expired-access-token", saved["access_token"].as_s
+        assert_equal server.access_token, saved["access_token"].as_s
+        refute_equal refresh_token, saved["refresh_token"].as_s
+        assert_equal server.refresh_token, saved["refresh_token"].as_s
       end
     end
   end

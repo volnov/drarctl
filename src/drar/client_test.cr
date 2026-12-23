@@ -17,6 +17,17 @@ class ClientTest < Minitest::Test
     server.client.start_device_flow(Drar::Fake::Server::CLIENT_ID, Drar::DEFAULT_SCOPE)
   end
 
+  private def with_session_directory(&)
+    directory = File.join(Dir.tempdir, "drarctl-client-session-test-#{Process.pid}-#{Random::Secure.hex(8)}")
+    Dir.mkdir_p(directory)
+
+    begin
+      yield directory
+    ensure
+      FileUtils.rm_rf(directory)
+    end
+  end
+
   def test_start_device_flow_reads_the_code_and_the_link
     Drar::Fake::Server.run do |server|
       device = device_code_flow(server)
@@ -197,6 +208,22 @@ class ClientTest < Minitest::Test
     end
   end
 
+  def test_a_session_with_only_a_refresh_token_refreshes_before_the_request
+    Drar::Fake::Server.run do |server|
+      session = Drar::Session.new(
+        refresh_token: server.refresh_token,
+        client_id: Drar::Fake::Server::CLIENT_ID,
+      )
+      client = Drar::Client.new(server.api_url, session)
+
+      me = client.me
+
+      assert_equal 1, me["user_id"].as_i
+      assert_equal server.access_token, session.access_token
+      assert_equal [Drar::Client::TOKEN_PATH, Drar::Client::ME_PATH], server.calls.map(&.path)
+    end
+  end
+
   def test_a_refused_request_on_a_valid_token_is_not_refreshed
     Drar::Fake::Server.run do |server|
       session = Drar::Session.new(
@@ -227,20 +254,65 @@ class ClientTest < Minitest::Test
     end
   end
 
-  def test_refresh_against_an_unreachable_api_clears_the_session
-    session = Drar::Session.new(
-      access_token: "stale-access",
-      refresh_token: "refresh-42",
-      client_id: Drar::Fake::Server::CLIENT_ID,
-    )
-    client = Drar::Client.new("http://127.0.0.1:1", session)
+  def test_an_expired_token_without_a_refresh_token_is_not_sent
+    Drar::Fake::Server.run do |server|
+      session = Drar::Session.new(
+        access_token: "expired-access",
+        expires_at: Time.utc - 1.minute,
+      )
+      client = Drar::Client.new(server.api_url, session)
 
-    error = assert_raises(Drar::MissingCredentialError) { client.refresh! }
+      error = assert_raises(Drar::MissingCredentialError) { client.me }
 
-    assert_match "drarctl auth login", error.message.to_s
-    assert_nil session.access_token
-    assert_nil session.refresh_token
-    assert_nil session.client_id
+      assert_match /expired/i, error.message.to_s
+      assert_match "drarctl auth login", error.message.to_s
+      assert_empty server.calls
+    end
+  end
+
+  def test_refresh_against_an_unreachable_api_keeps_the_session
+    with_session_directory do |directory|
+      path = File.join(directory, "session.json")
+      env = {"DRAR_SESSION_FILE" => path}
+      Drar::Session.open(env).store("stale-access", "refresh-42", 60, "client-42")
+      session = Drar::Session.open(env)
+      client = Drar::Client.new("http://127.0.0.1:1", session)
+
+      error = assert_raises(Drar::MissingCredentialError) { client.refresh! }
+
+      assert_match "drarctl auth login", error.message.to_s
+      assert_equal "stale-access", session.access_token
+      assert_equal "refresh-42", session.refresh_token
+      assert_equal "client-42", session.client_id
+      assert session.refreshable?
+
+      saved = Drar::SessionFile.new(path).read.not_nil!
+      assert_equal "stale-access", saved["access_token"].as_s
+      assert_equal "refresh-42", saved["refresh_token"].as_s
+      assert_equal "client-42", saved["client_id"].as_s
+      assert File.exists?(path)
+    end
+  end
+
+  def test_a_token_endpoint_server_error_keeps_the_refresh_token
+    Drar::Fake::Server.run do |server|
+      refresh = server.refresh_token
+      session = Drar::Session.new(
+        access_token: server.access_token,
+        refresh_token: refresh,
+        client_id: Drar::Fake::Server::CLIENT_ID,
+      )
+      server.token_failure = HTTP::Status::INTERNAL_SERVER_ERROR
+      server.token_failure_body = %({"success":false,"error":{"code":"server_error","message":"boom"}})
+      client = Drar::Client.new(server.api_url, session)
+
+      error = assert_raises(Drar::MissingCredentialError) { client.refresh! }
+
+      assert_match /failed to refresh/, error.message.to_s
+      assert_match "drarctl auth login", error.message.to_s
+      assert_equal refresh, session.refresh_token
+      assert session.refreshable?
+    end
   end
 
   def test_logout_against_an_unreachable_api_forgets_the_tokens

@@ -174,7 +174,7 @@ module Drar
         global(parser, "--no-color", "Do not colorize text output") do
           @color = false
         end
-        global(parser, "--verbose", "Trace requests and responses, including raw error bodies and credentials, to stderr") do
+        global(parser, "--verbose", "Trace requests and responses, including raw error bodies, with credentials redacted, to stderr") do
           @verbose = true
         end
         global(parser, "--insecure", "Skip TLS certificate verification (local development only)") do

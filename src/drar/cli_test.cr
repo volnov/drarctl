@@ -539,7 +539,7 @@ class CLITest < Minitest::Test
     assert_empty error
     assert_includes output, "What the codes drarctl exits with mean"
     assert_includes output, "  0    The command did what it said"
-    assert_includes output, "  4    The credentials were missing, or the API refused them"
+    assert_includes output, "  4    The credentials were missing, expired, or the API refused them"
     assert_includes output, "  255  Anything unhandled"
   end
 

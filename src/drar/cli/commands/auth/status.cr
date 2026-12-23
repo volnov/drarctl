@@ -26,6 +26,44 @@ module Drar
           return report(formatter, options.api_url, output, host, file, "unreadable", error: ex.message.to_s)
         end
 
+        if token.nil? && options.session.refreshable?
+          begin
+            options.client.refresh!
+            token = options.session.access_token
+            expires = options.session.expires_at
+          rescue ex : Drar::Error
+            return report(
+              formatter, options.api_url, output, host, file, "expired",
+              expires_at: expires.try(&.to_utc.to_rfc3339), error: ex.message.to_s,
+            )
+          end
+        end
+
+        return report(formatter, options.api_url, output, host, file, "signed_out") unless token
+
+        if options.session.expired?
+          masked = mask(token)
+          stored_expiry = expires.try(&.to_utc.to_rfc3339)
+          if options.session.refreshable?
+            begin
+              options.client.refresh!
+              token = options.session.access_token
+              expires = options.session.expires_at
+            rescue ex : Drar::Error
+              return report(
+                formatter, options.api_url, output, host, file, "expired",
+                token: masked, expires_at: stored_expiry, error: ex.message.to_s,
+              )
+            end
+          else
+            return report(
+              formatter, options.api_url, output, host, file, "expired",
+              token: masked, expires_at: stored_expiry,
+              error: "the token expired and the session cannot be refreshed",
+            )
+          end
+        end
+
         return report(formatter, options.api_url, output, host, file, "signed_out") unless token
 
         verify(options, formatter, output, host, file, token, expires)
@@ -93,9 +131,9 @@ module Drar
 
       private def exit_code(state : String) : Int32
         case state
-        when "ok"                    then EXIT_SUCCESS
-        when "signed_out", "invalid" then EXIT_UNAUTHORIZED
-        else                              EXIT_FAILURE
+        when "ok"                               then EXIT_SUCCESS
+        when "signed_out", "invalid", "expired" then EXIT_UNAUTHORIZED
+        else                                         EXIT_FAILURE
         end
       end
 
@@ -143,16 +181,36 @@ module Drar
 
         io.puts color ? "#{TextFormatter::BOLD}#{host}#{TextFormatter::RESET}" : host
 
-        case state
-        when "ok"
+        if state == "ok"
           io.puts "  #{mark(color, "✓", TextFormatter::GREEN)} Logged in to #{host} account #{account || "unknown"} (#{location})"
           bullet io, color, "Active account", "true"
           bullet io, color, "Token", token
           bullet io, color, "Token scopes", scopes.map { |scope| "'#{scope}'" }.join(", ") unless scopes.empty?
           bullet io, color, "Expires at", expires_at if expires_at
+        else
+          problem io, color, host, location, state, token, expires_at, error
+        end
+      end
+
+      private def problem(
+        io : IO,
+        color : Bool,
+        host : String,
+        location : String,
+        state : String,
+        token : String?,
+        expires_at : String?,
+        error : String?,
+      ) : Nil
+        case state
         when "signed_out"
           io.puts "  #{mark(color, "X", TextFormatter::RED)} Not logged in (#{location})"
           hint io, "Run 'drarctl auth login' to sign in."
+        when "expired"
+          io.puts "  #{mark(color, "X", TextFormatter::RED)} The session for #{host} expired (#{location})"
+          bullet io, color, "Token", token
+          bullet io, color, "Expires at", expires_at
+          hint io, error || "Run 'drarctl auth login' to sign in again."
         when "invalid"
           io.puts "  #{mark(color, "X", TextFormatter::RED)} The token for #{host} is invalid or expired (#{location})"
           hint io, "Run 'drarctl auth login' to sign in again."

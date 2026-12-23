@@ -57,8 +57,10 @@ class CLICommandsRequestsTest < Minitest::Test
       assert_includes error, "#{server.api_url}#{Drar::Client::REQUESTS_PATH}"
       assert_includes error, "Response status=200 OK"
       assert_includes error, %("User-Agent" => "#{Drar.user_agent}")
-      assert_includes error, %("Authorization" => "Bearer #{server.access_token}")
-      assert_includes error, server.access_token
+      authorization = error.lines.find(&.includes?("Authorization"))
+      refute_nil authorization
+      refute_includes authorization.not_nil!, server.access_token
+      refute_includes error, server.access_token
       assert_equal 1, error.lines.count(&.includes?("Request method="))
       assert_equal 1, error.lines.count(&.includes?("Response status="))
       refute_includes error, "TRACE - > "

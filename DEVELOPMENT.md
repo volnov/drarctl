@@ -8,7 +8,7 @@ Crystal conventions for `drarctl`.
   `OptionParser`, and for the session file `OpenSSL`, `Base64` and
   `Random::Secure`.
 - List explicit `require`s. Do not `require "./drar/*"`, because the glob also picks up the co-located `*_test.cr` files.
-- Tokens live in the session file under the temporary directory, or in memory
+- Tokens live in the session file under the XDG state directory, or in memory
   for a `Session` built without one. Write them nowhere else, and read
   `DRAR_ACCESS_TOKEN` from nothing but the environment.
 - Keep payloads on stdout and prompts, traces and errors on stderr. A pipe on

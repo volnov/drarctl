@@ -76,7 +76,7 @@ class CLICommandsAuthTest < Minitest::Test
     end
   end
 
-  def test_login_verbose_prints_the_tokens_it_traces
+  def test_login_verbose_prints_redacted_traces
     with_server do |server|
       code, output, error = run_cli(login_args + ["--verbose"], signed_out_env(server))
 
@@ -88,11 +88,12 @@ class CLICommandsAuthTest < Minitest::Test
       assert_includes error, "#{server.api_url}#{Drar::Client::ME_PATH}"
       assert_includes error, "Response status=200 OK"
       assert_includes error, %("User-Agent" => "#{Drar.user_agent}")
-      assert_includes error, %("Authorization" => "Bearer #{server.access_token}")
-      assert_includes error, "device_code=#{Drar::Fake::Server::DEVICE_CODE}"
-      assert_includes error, server.access_token
-      assert_includes error, server.refresh_token
-      assert_includes error, Drar::Fake::Server::DEVICE_CODE
+      authorization = error.lines.find(&.includes?("Authorization"))
+      refute_nil authorization
+      refute_includes authorization.not_nil!, server.access_token
+      refute_includes error, server.access_token
+      refute_includes error, server.refresh_token
+      refute_includes error, Drar::Fake::Server::DEVICE_CODE
       assert_equal 3, error.lines.count(&.includes?("Request method="))
       assert_equal 3, error.lines.count(&.includes?("Response status="))
       refute_includes error, "TRACE - > "

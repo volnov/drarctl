@@ -106,9 +106,18 @@ module Drar
       @client_id
     end
 
-    # The access token, or raises when nothing signed in.
+    # The access token, or raises when nothing signed in. A session that kept
+    # an expiry or a refresh token is reported as expired, not as never signed
+    # in.
     def access_token! : String
-      access_token || raise MissingCredentialError.new("not signed in: run 'drarctl auth login'")
+      token = access_token
+      return token if token
+
+      if refresh_token || expires_at
+        raise MissingCredentialError.new("the session expired: run 'drarctl auth login'")
+      end
+
+      raise MissingCredentialError.new("not signed in: run 'drarctl auth login'")
     end
 
     # The refresh token, or raises when the session has none.
@@ -200,9 +209,10 @@ module Drar
       @refresh_token = refresh_token
       @expires_at = expires_at
       @client_id = client_id
-      @stamp = stamp
+      # The file actually read may be the legacy one, not the configured path.
+      @stamp = file_stamp(file)
       # A missing stamp cannot prove the next access sees the same file.
-      @loaded = !stamp.nil?
+      @loaded = !@stamp.nil?
     end
 
     private def same_stamp?(cached : File::Info?, current : File::Info?) : Bool
@@ -215,7 +225,7 @@ module Drar
     end
 
     private def file_stamp(file : SessionFile) : File::Info?
-      File.info?(file.path, follow_symlinks: false)
+      File.info?(file.source, follow_symlinks: false)
     rescue File::Error
       nil
     end
@@ -234,7 +244,7 @@ module Drar
       return if value.nil? || value.raw.nil?
 
       string = value.as_s? || raise SessionFile::Error.new(
-        "the session file #{file.path} is not readable: #{name} is not a string",
+        "the session file #{file.source} is not readable: #{name} is not a string",
       )
 
       string.presence
@@ -288,7 +298,7 @@ module Drar
 
     private def unreadable(file : SessionFile, name : String) : NoReturn
       raise SessionFile::Error.new(
-        "the session file #{file.path} is not readable: #{name} is not a timestamp",
+        "the session file #{file.source} is not readable: #{name} is not a timestamp",
       )
     end
   end

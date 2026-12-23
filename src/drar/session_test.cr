@@ -115,6 +115,26 @@ class SessionTest < Minitest::Test
     assert_match "drarctl auth login", error.message.to_s
   end
 
+  def test_a_session_with_an_expiry_but_no_access_token_says_it_expired
+    session = Drar::Session.new(expires_at: Time.utc - 1.minute)
+
+    error = assert_raises(Drar::MissingCredentialError) { session.access_token! }
+
+    assert_match /expired/i, error.message.to_s
+    assert_match "drarctl auth login", error.message.to_s
+    refute_match /not signed in/i, error.message.to_s
+  end
+
+  def test_a_session_with_a_refresh_token_but_no_access_token_says_it_expired
+    session = Drar::Session.new(refresh_token: "refresh-42", expires_at: Time.utc - 1.minute)
+
+    error = assert_raises(Drar::MissingCredentialError) { session.access_token! }
+
+    assert_match /expired/i, error.message.to_s
+    assert_match "drarctl auth login", error.message.to_s
+    refute_match /not signed in/i, error.message.to_s
+  end
+
   def test_the_refresh_token_is_the_one_stored
     session = Drar::Session.new(refresh_token: "refresh-42")
 

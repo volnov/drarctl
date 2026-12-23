@@ -13,7 +13,7 @@ module Drar
               0    The command did what it said
               1    The API refused, or the command failed on its own terms
               2    An unknown command, a bad flag, or the wrong number of arguments
-              4    The credentials were missing, or the API refused them
+              4    The credentials were missing, expired, or the API refused them
               255  Anything unhandled
 
             A script that only cares whether the command worked tests for 0. One that

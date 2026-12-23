@@ -196,7 +196,7 @@ module Drar
   # It signs in with the OAuth 2.0 Device Authorization Grant and then reads
   # requests, fulfillment requests, fulfillment reports and the account's
   # notifications. Tokens live in a `Session`, which keeps them in the session
-  # file under the temporary directory when it is given one.
+  # file under the XDG state directory when it is given one.
   class Client
     DEVICE_CODE_PATH              = "/api/oauth/device/code"
     TOKEN_PATH                    = "/api/oauth/token"
@@ -353,9 +353,9 @@ module Drar
 
     # Refreshes the access token with the session's refresh token.
     #
-    # A refusal keeps the session: nothing was rotated, the access token may
-    # still have life in it, and `auth logout` can still revoke the tokens. Only
-    # a delivery that may have spent the refresh token clears it.
+    # A failed refresh keeps the session: the refresh token may still be good,
+    # and `auth logout` can still revoke it. Clearing it would turn one network
+    # hiccup into a new sign-in and throw away the long-lived token.
     def refresh! : Nil
       token = @session.refresh_token!
       form = {
@@ -369,19 +369,13 @@ module Drar
       tokens = begin
         token_request(form)
       rescue ex : NetworkError
-        @session.forget
         raise MissingCredentialError.new("the session could not be refreshed: run 'drarctl auth login'", cause: ex)
       rescue ex : ServerError
-        @session.forget
         raise MissingCredentialError.new("the API failed to refresh the session: run 'drarctl auth login'", cause: ex)
       rescue ex : OAuthError | ClientError
-        # A refusal: nothing was rotated, and the access token may still have
-        # life in it, so the tokens stay for the rest of their lifetime and for
-        # `auth logout`.
         raise MissingCredentialError.new("the API refused the refresh token: run 'drarctl auth login'", cause: ex)
       rescue ex : Drar::Error
-        @session.forget
-        raise MissingCredentialError.new("the session expired: run 'drarctl auth login'", cause: ex)
+        raise MissingCredentialError.new("the session could not be refreshed: run 'drarctl auth login'", cause: ex)
       end
 
       # Outside the rescues: a file that cannot be written says so, instead of
@@ -1084,7 +1078,15 @@ module Drar
     end
 
     private def refresh_if_expired : Nil
-      refresh! if @session.expired? && @session.refreshable?
+      # A session with a refresh token but no access token is refreshed too:
+      # the access token may be the part that was lost, not the whole session.
+      return unless @session.expired? || (@session.access_token.nil? && @session.refreshable?)
+
+      if @session.refreshable?
+        refresh!
+      else
+        raise MissingCredentialError.new("the session expired: run 'drarctl auth login'")
+      end
     end
 
     private def list(
@@ -1331,6 +1333,12 @@ module Drar
       "#{path}?#{URI::Params.encode(params)}"
     end
 
+    # Field names whose values are credentials, never traced.
+    SENSITIVE_FIELDS = Set{
+      "access_token", "refresh_token", "device_code", "id_token",
+      "client_secret", "token",
+    }
+
     private def trace(
       method : String,
       path : String,
@@ -1340,14 +1348,83 @@ module Drar
     ) : Nil
       Log.trace do
         "Request method=#{method.upcase} url=#{request_url(path)} " \
-        "headers=#{one_line(headers.to_s)} " \
-        "body=#{one_line(body || "")}"
+        "headers=#{one_line(redacted_headers(headers))} " \
+        "body=#{one_line(redacted_body(body, headers["Content-Type"]?))}"
       end
       Log.trace do
         "Response status=#{response.status_code} #{response.status_message} " \
         "headers=#{one_line(response.headers.to_s)} " \
-        "body=#{one_line(response.body)}"
+        "body=#{one_line(redacted_json(response.body))}"
       end
+    end
+
+    private def redacted_headers(headers : HTTP::Headers) : String
+      text = headers.to_s
+      if authorization = headers["Authorization"]?
+        text = text.gsub(authorization, "Bearer [REDACTED]")
+      end
+
+      text
+    end
+
+    private def redacted_body(body : String?, content_type : String?) : String
+      return "" unless body
+
+      if content_type.try(&.starts_with?("application/x-www-form-urlencoded"))
+        redact_form(body)
+      elsif content_type.try(&.starts_with?("application/json"))
+        redacted_json(body)
+      else
+        body
+      end
+    end
+
+    private def redact_form(body : String) : String
+      pairs = URI::Params.parse(body).map do |name, value|
+        {name, sensitive?(name) ? "[REDACTED]" : value}
+      end
+
+      URI::Params.encode(pairs.to_h)
+    rescue ArgumentError
+      "[REDACTED]"
+    end
+
+    # JSON with every credential field replaced, or the text unchanged when it
+    # is not JSON.
+    private def redacted_json(body : String) : String
+      value = JSON.parse(body)
+      io = IO::Memory.new
+      JSON.build(io) { |builder| redacted_json(value, builder) }
+      io.to_s
+    rescue JSON::ParseException
+      body
+    end
+
+    private def redacted_json(value : JSON::Any, builder : JSON::Builder) : Nil
+      case raw = value.raw
+      when Hash
+        builder.object do
+          raw.each do |name, item|
+            builder.field name do
+              if sensitive?(name)
+                builder.string "[REDACTED]"
+              else
+                redacted_json(item, builder)
+              end
+            end
+          end
+        end
+      when Array
+        builder.array do
+          raw.each { |item| redacted_json(item, builder) }
+        end
+      else
+        value.to_json(builder)
+      end
+    end
+
+    private def sensitive?(name : String) : Bool
+      SENSITIVE_FIELDS.includes?(name.downcase)
     end
 
     private def one_line(value : String) : String

@@ -59,9 +59,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   refresh-once-on-401.
 - A `drarctl>` shell that dispatches each line through the same registry and
   shares one session.
-- The session is kept in `$TMPDIR/drarctl-<uid>/session.json` (a `0600` file in
-  a `0700` folder), so `auth login` outlives the process. `DRAR_SESSION_FILE`
-  moves it, `auth logout` removes it, and `DRAR_ACCESS_TOKEN` still beats it.
+- The session is kept in `$XDG_STATE_HOME/drarctl/session.json` (or
+  `~/.local/state/drarctl/session.json`, a `0600` file in a `0700` folder), so
+  `auth login` survives a reboot. A session left in the old
+  `$TMPDIR/drarctl-<uid>/session.json` is read and moved on the next write.
+  `DRAR_SESSION_FILE` moves it, `auth logout` removes it, and
+  `DRAR_ACCESS_TOKEN` still beats it.
+- The default session is encrypted with a local key in
+  `$XDG_CONFIG_HOME/drarctl/session.key`; `DRAR_SESSION_KEY` and
+  `DRAR_SESSION_KEY_FILE` supply a key instead.
 - `DRAR_PASSPHRASE`, or the passphrase `auth login` asks for on a terminal,
   encrypts the session file with AES-256-GCM under a PBKDF2 key.
 - A session file that is a symlink or another user's is refused, a mode widened
@@ -182,15 +188,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   expired-code message, and no longer polls forever.
 - Network failures answer a readable message and exit `1`; a malformed
   `--api-url` is a usage error (`2`). `auth logout` never fails over a network.
-- An uncertain refresh clears the session instead of replaying a possibly spent
-  refresh token.
+- A failed refresh keeps the session instead of clearing it, so a network or
+  server error cannot throw away a long-lived refresh token.
 - A `401` on an access token that has not expired no longer triggers a refresh:
   the refusal is reported and the session is left alone, because that kind of
   `401` is a missing scope or role, not an expiry.
 - A refresh token the API refuses is kept instead of being thrown away with the
-  session, so a permission error cannot sign you out. Only a failure that may
-  have spent the token (a network or server error) clears the session; a `4xx`
-  refusal keeps it.
+  session, so a permission error cannot sign you out.
 - `Client#refresh!` reports a missing refresh token, and a session file it
   cannot write, as themselves instead of folding both into "the session
   expired".
@@ -198,7 +202,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   removes the file instead of failing.
 - `--verbose` prints the session file path plus one request line (method, URL,
   headers, body) and one response line (status, headers, body) per HTTP call,
-  including live credentials for debugging.
+  with authorization and token fields redacted.
 - `--insecure` skips TLS certificate verification for a local API with a
   self-signed certificate.
 - `fulfillment-requests list` shows `PRODUCT` and `UPDATED_AT` columns.
@@ -343,6 +347,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   default and positive-number validation for local catalog lists too.
 - The README walks through adding a printer, starting work and delivering a
   fulfillment with real command output.
+- `auth status` reports an expired session separately from a missing one, and
+  refreshes an expired access token when a refresh token is stored.
 
 ### Fixed
 
@@ -356,5 +362,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   details; plain output is unchanged.
 - `printer-models list` reads the filament size from the API's `size` field, so
   the `FILAMENT_SIZE` column is not blank for real responses.
+- The session no longer needs a daily sign-in: the 90-day refresh token is kept
+  in a persistent XDG file instead of `/tmp`, and a transient refresh failure no
+  longer deletes it.
 
 [Unreleased]: https://github.com/volnov/drarctl
