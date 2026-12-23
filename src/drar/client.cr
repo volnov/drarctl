@@ -433,6 +433,17 @@ module Drar
       JSON.parse(auth_request("GET", ME_PATH).body)
     end
 
+    # `GET /api/oauth/me` with *token*, without refreshing or changing the
+    # session. `auth status` uses it to check a stored token in place.
+    def verify_token(token : String) : JSON::Any
+      response = raw_exec("GET", ME_PATH, authorization: "Bearer #{token}")
+      if error = Error.from_response(response)
+        raise error
+      end
+
+      JSON.parse(response.body)
+    end
+
     # `GET /api/user_printers`: one page of the printers registered on the
     # account. *filters* are sent as query parameters beside `page` and
     # `per_page`.

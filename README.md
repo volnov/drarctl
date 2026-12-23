@@ -81,6 +81,7 @@ a session, says so; it never silently signs you out.
 ```shell
 drarctl auth login [--client-id=<uuid>] [--scope="user read:requests read:printers manage:printers manage:requests"]
 drarctl auth me
+drarctl auth status
 drarctl auth logout
 
 drarctl info
@@ -284,6 +285,12 @@ product code. `like` and `dislike` vote on one record. A comment may carry a
 `--web` opens the matching page in
 the DrukArmy web app on a terminal, and prints the URL otherwise;
 `DRAR_WEB_URL` moves the web app from `https://app.drukarmy.org.ua`.
+
+`auth status` reports the host, sign-in state, account, session file path,
+masked token, token scopes and expiry, and verifies the stored token with
+`GET /api/oauth/me`. It exits `4` when signed out or when the API rejects the
+token, and `1` when the session file is unreadable or the API cannot be reached
+or answers unusably. `--format=json` prints the same fields as one object.
 
 `info` prints the current session without making a request: the API URL,
 client id, access token, refresh token, expiry and whether the access token is
