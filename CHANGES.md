@@ -18,6 +18,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the session.
 - `requests list|get`, `fulfillment-requests list|get` and
   `fulfillment-reports list|get` read the account's records one page at a time.
+- `requests get` and `fulfillment-requests get` show curator contacts from
+  `curators_contact_info` or the request/product fallbacks as a `curator`
+  section, skipping missing fields and keeping the structured curator data in
+  JSON and markdown.
+- Request detail views add `description`, `instructions`, variant `options`,
+  print-spec STL links, `fulfillment_reports` shipping/tracking details and a
+  `quality_check` notice when the check was not passed. The curated
+  fulfillment-request record shares these sections across its commands.
 - `fulfillment-requests create` creates a fulfillment request from an existing
   request with a reserved quantity and optional print time and printer id
   (scope `manage:requests`), validates values and prints the created curated

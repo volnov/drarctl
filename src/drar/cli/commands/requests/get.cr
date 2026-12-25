@@ -1,4 +1,6 @@
 require "../../command"
+require "../../curator_contacts"
+require "../../request_details"
 
 module Drar
   module CLI
@@ -55,7 +57,11 @@ module Drar
         record.delete("description")
         record.delete("color")
 
+        CuratorContacts.add_fallback_fields(record, data)
+        RequestDetails.add_instruction_fields(record, data)
+
         prepare_product_variant(record, data)
+        add_product_options(record, RequestDetails.variant_options(data)) unless text_output
 
         print_spec_entries = resolve_print_specs(record, data, text_output, api_spec_entries)
 
@@ -75,6 +81,8 @@ module Drar
           record.delete("printed")
           record.delete("reserved")
           record.delete("shipped")
+          RequestDetails.drop_fields(record)
+          CuratorContacts.drop_fields(record, data)
         end
 
         options.formatter.single output, record unless text_output
@@ -82,8 +90,9 @@ module Drar
         if text_output
           color = options.formatter.as(TextFormatter).color?(output)
           print_record_with_product_section(output, options.formatter, record, data, product_name, color)
-          print_text_sections(output, print_spec_entries, location, country, print_details, color)
+          print_text_sections(output, data, print_spec_entries, location, country, print_details, color)
           print_progress_section(output, data, color)
+          RequestDetails.print_quality_check(output, data, nil, color)
         end
 
         EXIT_SUCCESS
@@ -129,9 +138,13 @@ module Drar
         entries = [] of Tuple(String, String)
         entries << {"name", product_name} if product_name
 
-        variant_sku = Fields.value(data, "product_variant", "sku")
-        variant_slug = Fields.value(data, "product_variant", "slug")
-        add_product_variant(entries, variant_sku, variant_slug)
+        variant = Fields.node(data, "product_variant")
+        if variant && (display = Fields.variant(variant))
+          entries << {"variant", display}
+        end
+        if options_text = RequestDetails.variant_options(data)
+          entries << {"options", options_text}
+        end
 
         images = data.as_h?.try { |hash| hash["pressman_images"]? }
         add_pressman_images(entries, images)
@@ -144,15 +157,6 @@ module Drar
           styled_key = color ? "#{TextFormatter::KEY}#{entry_key}#{TextFormatter::RESET}" : entry_key
           output.puts "  #{TextFormatter.new.ljust_visible(styled_key, width)}  #{entry_value}"
         end
-      end
-
-      private def add_product_variant(entries : Array(Tuple(String, String)), variant_sku : String?, variant_slug : String?) : Nil
-        variant = if variant_sku && variant_slug
-                    "#{variant_sku} (#{variant_slug})"
-                  elsif variant_sku || variant_slug
-                    variant_sku || variant_slug
-                  end
-        entries << {"variant", variant} if variant
       end
 
       private def add_pressman_images(entries : Array(Tuple(String, String)), images : JSON::Any?) : Nil
@@ -180,17 +184,33 @@ module Drar
         end
       end
 
-      private def print_text_sections(output : IO, print_spec_entries : Array(JSON::Any), location : JSON::Any?, country : JSON::Any?, print_details : JSON::Any?, color : Bool) : Nil
+      private def print_text_sections(output : IO, data : JSON::Any, print_spec_entries : Array(JSON::Any), location : JSON::Any?, country : JSON::Any?, print_details : JSON::Any?, color : Bool) : Nil
+        RequestDetails.print_description(output, data, color)
+        RequestDetails.print_instructions(output, data, color)
+        CuratorContacts.print_section(output, data, color)
         print_location(output, location, country, color) if location
         print_section(output, "print_details", print_details, color) if print_details
         print_print_specs(output, print_spec_entries, color) unless print_spec_entries.empty?
+        reports = data.as_h?.try { |hash| hash["fulfillment_reports"]? }
+        RequestDetails.print_fulfillment_reports(output, reports, color)
       end
 
       private def resolve_print_specs(record : Record, data : JSON::Any, text_output : Bool, api_entries : Array(JSON::Any)) : Array(JSON::Any)
         entries = api_entries
         entries = detail_print_specs(data) if entries.empty?
-        entries = entries.select { |entry| !Fields.print_spec_parts(entry).nil? }
         record.delete("product_print_specs")
+
+        if text_output
+          record.delete("stl_files")
+        elsif stl_files = RequestDetails.stl_files_field(entries)
+          record["stl_files"] = stl_files
+        else
+          record.delete("stl_files")
+        end
+
+        entries = entries.select do |entry|
+          !Fields.print_spec_parts(entry).nil? || RequestDetails.has_stl_fields?(entry)
+        end
 
         formatted = Fields.print_specs(entries)
         if text_output || formatted.empty?
@@ -216,30 +236,35 @@ module Drar
       end
 
       private def prepare_product_variant(record : Record, data : JSON::Any) : Nil
-        variant_sku = Fields.value(data, "product_variant", "sku")
-        variant_slug = Fields.value(data, "product_variant", "slug")
-        if variant_sku && variant_slug
-          record["product_variant"] = "#{variant_sku} (#{variant_slug})"
-        elsif variant_sku || variant_slug
-          record["product_variant"] = variant_sku || variant_slug
+        variant = Fields.node(data, "product_variant")
+        if variant && (display = Fields.variant(variant))
+          record["product_variant"] = display
         else
           record.delete("product_variant")
         end
       end
 
       private def print_print_specs(output : IO, entries : Array(JSON::Any), color : Bool) : Nil
+        print_entries = entries.select do |entry|
+          !Fields.print_spec_parts(entry).nil? || RequestDetails.has_stl_fields?(entry)
+        end
+        return if print_entries.empty?
+
         output.puts section_title("print_specs", color)
-        entries.each { |entry| print_print_spec(output, entry, color) }
+        print_entries.each { |entry| print_print_spec(output, entry, color) }
       end
 
       private def print_print_spec(output : IO, entry : JSON::Any, color : Bool) : Nil
         parts = Fields.print_spec_parts(entry)
-        return unless parts
-
-        output.puts "  - #{styled_label("name", color)}: #{parts[:label]}"
-        quantity = parts[:quantity]
-        suffix = quantity ? " #{quantity}" : ""
-        output.puts "    #{styled_label("quantity", color)}:#{suffix}"
+        if parts
+          output.puts "  - #{styled_label("name", color)}: #{parts[:label]}"
+          quantity = parts[:quantity]
+          suffix = quantity ? " #{quantity}" : ""
+          output.puts "    #{styled_label("quantity", color)}:#{suffix}"
+          print_stl_lines(output, entry, color)
+        else
+          print_stl_only_spec(output, entry, color) || return
+        end
         output.puts "    #{styled_label("print_details", color)}:"
         hash = entry.as_h?
         return unless hash
@@ -251,6 +276,45 @@ module Drar
           styled = color ? TextFormatter.new.style_cell(field, value) : value
           output.puts "      #{styled_label(field, color)}: #{styled}"
         end
+      end
+
+      private def print_stl_lines(output : IO, entry : JSON::Any, color : Bool) : Nil
+        {"stl_filename", "stl_file_url"}.each do |key|
+          value = Fields.text_field(entry, key)
+          next unless value
+
+          output.puts "    #{styled_label(key, color)}: #{value}"
+        end
+      end
+
+      private def print_stl_only_spec(output : IO, entry : JSON::Any, color : Bool) : Bool
+        filename = Fields.text_field(entry, "stl_filename")
+        url = Fields.text_field(entry, "stl_file_url")
+        return false unless filename || url
+
+        output.puts "    #{styled_label("stl_filename", color)}: #{filename}" if filename
+        output.puts "    #{styled_label("stl_file_url", color)}: #{url}" if url
+        true
+      end
+
+      private def add_product_options(record : Record, options : String?) : Nil
+        record.delete("options")
+        return unless options
+
+        variant_key = record.has_key?("product_variant") ? "product_variant" : "product"
+        ordered = Record.new
+        inserted = false
+        record.each do |key, value|
+          ordered[key] = value
+          next if inserted
+          next unless key == variant_key
+
+          ordered["options"] = options
+          inserted = true
+        end
+        ordered["options"] = options unless inserted
+        record.clear
+        ordered.each { |key, value| record[key] = value }
       end
 
       private def styled_label(label : String, color : Bool) : String

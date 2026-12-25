@@ -116,6 +116,11 @@ module Drar
       end
 
       # The `label: value` pairs of a variant's options, joined by commas.
+      def variant_options_text(product_variant : JSON::Any) : String?
+        variant_options(product_variant)
+      end
+
+      # The `label: value` pairs of a variant's options, joined by commas.
       private def variant_options(product_variant : JSON::Any) : String?
         options = node(product_variant, "options").try(&.as_a?)
         return unless options

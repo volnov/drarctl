@@ -21,6 +21,62 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
     Hash(String, String).new
   end
 
+  # The lines under the *title* section heading, up to the next line that is
+  # not indented, or nil when the heading is not printed.
+  private def section(output : String, title : String) : Array(String)?
+    lines = output.lines
+    start = lines.index { |line| line == title }
+    return unless start
+
+    body = lines[(start + 1)..]
+    stop = body.index { |line| !line.empty? && !line.starts_with?("  ") }
+    stop ? body[0, stop] : body
+  end
+
+  # The two curator contacts from the production request payload sample.
+  private def curators_contact_info_json : String
+    %q([{"nickname":"Вольнов","telegram":"volnov","whatsapp_pressmen":"+380 93 933 5924","signal_pressman":"drukarmy.01","avatar_url":"https://www.gravatar.com/avatar/e3eae15a6e566fcf1f954da9eaa2acf40f0efa69a18ef497dce69b3fcefec90f?d=mp&r=g&s=50"},{"nickname":"Axon","telegram":"hmbvb","whatsapp_pressmen":"+38 093 494 43 62","signal_pressman":"","avatar_url":"https://www.gravatar.com/avatar/cdca9c28c426877a4c0d158f011996528949c385e9c7a620faaee2722d4802d4?d=mp&r=g&s=50"}])
+  end
+
+  # The product contact fallbacks from the production request payload sample.
+  private def pressman_product_json : String
+    %q({"name_uk":"Patch","contacts_for_pressman":"<div class=\"trix-content\">\n  <div>Telegram: @megazvezd</div>\n</div>\n","curator_contacts":["0979049727"]})
+  end
+
+  private def sample_fulfillment_request_json : String
+    %({"id": 1, "contact": "tg:@volnov", "curators_contact_info": #{curators_contact_info_json}, "product": #{pressman_product_json}})
+  end
+
+  private def stl_print_specs_json : String
+    %q([{"id": 201, "name": "Spec A", "quantity": 2, "stl_filename": "model-a.stl", "stl_file_url": "https://example.org/model-a.stl"}, {"id": 202, "name": "Plain Spec", "quantity": 1}, {"id": 203, "name": "Spec B", "quantity": 3, "stl_filename": "model-b.stl", "stl_file_url": "https://example.org/model-b.stl"}])
+  end
+
+  private def sample_tracking_entries_json : String
+    %q([{"provider":"np","number":"20450000000001","note":"first","url":"https://track.example/1","status":"in_transit","created_at":"2026-12-23T16:00:00Z"},{"provider":"ukrposhta","number":"UA123456","note":"second","url":"https://track.example/2","status":"delivered","created_at":"2026-12-24T10:00:00Z"}])
+  end
+
+  private def sample_fulfillment_report_json(ttn : String? = nil) : String
+    ttn_field = ttn ? %("ttn": #{ttn.to_json}, ) : ""
+    %({"id": 729031, "code": "DA261223150735449", "created_at": "2026-12-23T15:07:35Z", "shipping_method": "np", "quantity_sent": 1, "weight": 23.12, "product_print_weight": 23.12, #{ttn_field}"ttn_status": "registered", "quality": "perfect", "quality_notes": null, "fulfillment_request_comment": "Please pack carefully", "images_count": 2, "tracking_entries": #{sample_tracking_entries_json}})
+  end
+
+  private def sample_fulfillment_reports_json(ttn : String? = nil) : String
+    %([#{sample_fulfillment_report_json(ttn)}])
+  end
+
+  private def seed_fulfillment_request_with_request(
+    server : Drar::Fake::Server,
+    id : Int32,
+    request_json : String,
+    extra_json : String = "",
+  ) : Nil
+    extra = extra_json.empty? ? "" : ", #{extra_json}"
+    server.fulfillment_request_records.clear
+    server.fulfillment_request_records << JSON.parse(
+      %({"id": #{id}, "state": "approved", "request": #{request_json}#{extra}, "reserved": 4, "printed": 2, "shipped": 1, "created_at": "2026-11-30T10:00:00Z", "updated_at": "2026-11-30T10:00:00Z"}),
+    )
+  end
+
   private def seed_cancelable_fulfillment_request(
     server : Drar::Fake::Server,
     state : String = "accepted",
@@ -425,6 +481,7 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
         request     1
         product     Tourniquet
         variant     MEGA (Тип: Стандарт)
+        options     Тип: Стандарт
         reserved    4
         printed     2
         shipped     1
@@ -498,6 +555,7 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
         "request"    => "1",
         "product"    => "Tourniquet",
         "variant"    => "MEGA (Тип: Стандарт)",
+        "options"    => "Тип: Стандарт",
         "reserved"   => "4",
         "printed"    => "2",
         "shipped"    => "1",
@@ -525,9 +583,9 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
       assert_equal 0, code
       assert_empty error
       assert_equal 3, lines.size
-      assert_equal "| id  | state    | request | product    | variant              | reserved | printed | shipped | created_at           | updated_at           |", lines[0]
-      assert_equal "| --- | -------- | ------- | ---------- | -------------------- | -------: | ------: | ------: | -------------------- | -------------------- |", lines[1]
-      assert_equal "| 10  | approved | 1       | Tourniquet | MEGA (Тип: Стандарт) |        4 |       2 |       1 | 2026-11-30T10:00:00Z | 2026-11-30T10:00:00Z |", lines[2]
+      assert_equal "| id  | state    | request | product    | variant              | options       | reserved | printed | shipped | created_at           | updated_at           |", lines[0]
+      assert_equal "| --- | -------- | ------- | ---------- | -------------------- | ------------- | -------: | ------: | ------: | -------------------- | -------------------- |", lines[1]
+      assert_equal "| 10  | approved | 1       | Tourniquet | MEGA (Тип: Стандарт) | Тип: Стандарт |        4 |       2 |       1 | 2026-11-30T10:00:00Z | 2026-11-30T10:00:00Z |", lines[2]
     end
   end
 
@@ -555,6 +613,989 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
     end
   end
 
+  def test_get_text_appends_the_curators_contact_info_section_after_the_flat_fields
+    with_server do |server|
+      seed_fulfillment_request_with_request(server, 970, sample_fulfillment_request_json)
+
+      code, output, error = run_cli(["fulfillment-requests", "get", "970"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      lines = output.lines
+      curator_index = lines.index("curator")
+      refute_nil curator_index, "missing curator section:\n#{output}"
+      flat_lines = lines[0...curator_index.not_nil!].reject(&.empty?)
+      assert_equal %w[id state request product reserved printed shipped created_at updated_at], flat_lines.map(&.split(/\s+/, 2).first)
+      assert_equal "id          970", flat_lines[0]
+      assert_equal "state       approved", flat_lines[1]
+      assert_equal "request     1", flat_lines[2]
+      assert_equal "product     Patch", flat_lines[3]
+      assert_equal "reserved    4", flat_lines[4]
+      assert_equal "printed     2", flat_lines[5]
+      assert_equal "shipped     1", flat_lines[6]
+      assert_equal "created_at  2026-11-30T10:00:00Z", flat_lines[7]
+      assert_equal "updated_at  2026-11-30T10:00:00Z", flat_lines[8]
+
+      body = section(output, "curator")
+      refute_nil body
+      curator_lines = body.not_nil!
+      assert_equal 2, curator_lines.count(&.strip.starts_with?("- nickname"))
+      assert_equal %w[
+        nickname telegram whatsapp_pressmen signal_pressman avatar_url
+        nickname telegram whatsapp_pressmen avatar_url
+      ], curator_lines.map(&.strip.lchop("- ").split(/\s+/, 2).first)
+      assert curator_lines.any? { |line| line.includes?("nickname") && line.includes?("Вольнов") }
+      assert curator_lines.any? { |line| line.includes?("telegram") && line.includes?("volnov") }
+      assert curator_lines.any? { |line| line.includes?("whatsapp_pressmen") && line.includes?("+380 93 933 5924") }
+      assert curator_lines.any? { |line| line.includes?("signal_pressman") && line.includes?("drukarmy.01") }
+      assert curator_lines.any? { |line| line.includes?("avatar_url") && line.includes?("https://www.gravatar.com/avatar/e3eae15a6e566fcf1f954da9eaa2acf40f0efa69a18ef497dce69b3fcefec90f?d=mp&r=g&s=50") }
+      assert curator_lines.any? { |line| line.includes?("nickname") && line.includes?("Axon") }
+      assert curator_lines.any? { |line| line.includes?("telegram") && line.includes?("hmbvb") }
+      assert curator_lines.any? { |line| line.includes?("whatsapp_pressmen") && line.includes?("+38 093 494 43 62") }
+      assert curator_lines.any? { |line| line.includes?("avatar_url") && line.includes?("https://www.gravatar.com/avatar/cdca9c28c426877a4c0d158f011996528949c385e9c7a620faaee2722d4802d4?d=mp&r=g&s=50") }
+      assert_equal 1, curator_lines.count(&.includes?("signal_pressman"))
+      refute curator_lines.any?(&.includes?("{"))
+      refute curator_lines.any?(&.includes?("["))
+      refute_includes output, "curators_contact_info"
+      refute_includes output, "tg:@volnov"
+      refute_includes output, "contacts_for_pressman"
+      refute_includes output, "curator_contacts"
+      refute_includes output, "@megazvezd"
+      refute_includes output, "0979049727"
+    end
+  end
+
+  def test_get_text_without_curator_data_is_unchanged_and_has_no_curator_heading
+    with_server do |server|
+      seed_fulfillment_request_with_request(server, 971, %({"id": 1, "product": {"name_uk": "Patch"}}))
+
+      code, output, error = run_cli(["fulfillment-requests", "get", "971"], api_env(server))
+
+      expected = <<-TEXT
+        id          971
+        state       approved
+        request     1
+        product     Patch
+        reserved    4
+        printed     2
+        shipped     1
+        created_at  2026-11-30T10:00:00Z
+        updated_at  2026-11-30T10:00:00Z
+        TEXT
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "#{expected}\n", output
+      refute_includes output, "curator"
+    end
+  end
+
+  def test_get_text_falls_back_to_request_contact_for_the_curator_section
+    with_server do |server|
+      seed_fulfillment_request_with_request(server, 972, %({"id": 1, "contact": "tg:@volnov", "product": {"name_uk": "Patch"}}))
+
+      code, output, error = run_cli(["fulfillment-requests", "get", "972"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      body = section(output, "curator")
+      refute_nil body, "missing curator section:\n#{output}"
+      lines = body.not_nil!
+      assert lines.any? { |line| line.strip.starts_with?("contact") && line.ends_with?("tg:@volnov") }, "missing contact line:\n#{output}"
+      refute lines.any?(&.includes?("{"))
+      refute lines.any?(&.includes?("["))
+    end
+  end
+
+  def test_get_text_falls_back_to_product_contacts_for_the_curator_section
+    with_server do |server|
+      seed_fulfillment_request_with_request(server, 973, %({"id": 1, "product": #{pressman_product_json}}))
+
+      code, output, error = run_cli(["fulfillment-requests", "get", "973"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      body = section(output, "curator")
+      refute_nil body, "missing curator section:\n#{output}"
+      lines = body.not_nil!
+      pressman_index = lines.index { |line| line.strip.starts_with?("contacts_for_pressman") }
+      contacts_index = lines.index(&.strip.starts_with?("curator_contacts"))
+      refute_nil pressman_index
+      refute_nil contacts_index
+      assert pressman_index.not_nil! < contacts_index.not_nil!
+      assert lines[pressman_index.not_nil!].ends_with?("Telegram: @megazvezd")
+      assert lines[contacts_index.not_nil!].ends_with?("0979049727")
+      refute_includes output, "<div"
+      refute_includes output, "trix-content"
+      refute lines.any?(&.includes?("{"))
+      refute lines.any?(&.includes?("["))
+    end
+  end
+
+  def test_get_in_json_keeps_the_curator_contact_data
+    with_server do |server|
+      seed_fulfillment_request_with_request(server, 974, sample_fulfillment_request_json)
+
+      code, output, error = run_cli(["fulfillment-requests", "get", "974", "--format=json"], api_env(server))
+      parsed = JSON.parse(output)
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "974", parsed["id"].as_s
+      assert_includes output, "Вольнов"
+      assert_includes output, "volnov"
+      assert_includes output, "hmbvb"
+    end
+  end
+
+  def test_get_in_markdown_keeps_the_curator_contact_data
+    with_server do |server|
+      seed_fulfillment_request_with_request(server, 975, sample_fulfillment_request_json)
+
+      code, output, error = run_cli(["fulfillment-requests", "get", "975", "--format=markdown"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_includes output, "Вольнов"
+      assert_includes output, "volnov"
+      assert_includes output, "hmbvb"
+    end
+  end
+
+  def test_get_omits_the_curator_section_for_null_or_empty_curators_contact_info
+    ["null", "[]"].each_with_index do |value, index|
+      with_server do |server|
+        id = 976 + index
+        request_json = %({"id": 1, "product": {"name_uk": "Patch"}, "curators_contact_info": #{value}})
+        seed_fulfillment_request_with_request(server, id, request_json)
+
+        code, output, error = run_cli(["fulfillment-requests", "get", "#{id}"], api_env(server))
+
+        assert_equal 0, code, value
+        assert_empty error, value
+        refute_includes output, "curator", value
+        refute_includes output, "null", value
+        assert_equal %w[id state request product reserved printed shipped created_at updated_at], output.lines.map(&.split(/\s+/, 2).first), value
+      end
+    end
+  end
+
+  def test_get_text_sanitizes_description_uk_and_ignores_description_en_and_legacy
+    with_server do |server|
+      seed_fulfillment_request_with_request(server, 1020, %q({"id": 1, "description": "Legacy description", "description_uk": "<div>Опис&nbsp;деталей</div>", "description_en": "<p>English description</p>", "product": {"name_uk": "Patch"}}))
+
+      code, output, error = run_cli(["fulfillment-requests", "get", "1020"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal ["  Опис деталей"], section(output, "description")
+      refute_includes output, "English description"
+      refute_includes output, "Legacy description"
+      refute_includes output, "description_uk"
+      refute_includes output, "description_en"
+      refute_includes output, "<div"
+      refute_includes output, "&nbsp;"
+    end
+  end
+
+  def test_get_text_falls_back_to_description_en_when_description_uk_is_blank_html
+    [
+      %q({"id": 1, "description_uk": "<p>&nbsp;</p>", "description_en": "<div>English&nbsp;text</div>", "product": {"name_uk": "Patch"}}),
+      %q({"id": 1, "description_en": "<div>English&nbsp;text</div>", "product": {"name_uk": "Patch"}}),
+    ].each_with_index do |request_json, index|
+      with_server do |server|
+        id = 1021 + index
+        seed_fulfillment_request_with_request(server, id, request_json)
+
+        code, output, error = run_cli(["fulfillment-requests", "get", "#{id}"], api_env(server))
+
+        assert_equal 0, code, request_json
+        assert_empty error, request_json
+        assert_equal ["  English text"], section(output, "description"), request_json
+        refute_includes output, "<div"
+        refute_includes output, "&nbsp;"
+      end
+    end
+  end
+
+  def test_get_text_omits_the_description_section_when_both_are_blank_or_missing
+    with_server do |server|
+      seed_fulfillment_request_with_request(server, 1023, %q({"id": 1, "description": "Legacy description", "description_uk": "<div>&nbsp;</div>", "description_en": "<p></p>", "product": {"name_uk": "Patch"}}))
+
+      code, output, error = run_cli(["fulfillment-requests", "get", "1023"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_nil section(output, "description"), "unexpected description section:\n#{output}"
+      refute output.lines.any? { |line| line.rstrip == "description" }
+      refute_includes output, "Legacy description"
+      refute_includes output, "description_uk"
+      refute_includes output, "description_en"
+    end
+  end
+
+  def test_get_in_json_and_markdown_keep_raw_description_fields
+    with_server do |server|
+      seed_fulfillment_request_with_request(server, 1024, %q({"id": 1, "description_uk": "Опис", "description_en": "<b>Description</b>", "product": {"name_uk": "Patch"}}))
+
+      code, output, error = run_cli(["fulfillment-requests", "get", "1024", "--format=json"], api_env(server))
+      parsed = JSON.parse(output)
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "Опис", parsed["description_uk"].as_s
+      assert_equal "<b>Description</b>", parsed["description_en"].as_s
+
+      code, output, error = run_cli(["fulfillment-requests", "get", "1024", "--format=markdown"], api_env(server))
+      lines = output.lines
+      headings = lines[0].split('|')[1...-1].map(&.strip)
+      cells = lines[2].split('|')[1...-1].map(&.strip)
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "Опис", cells[headings.index("description_uk").not_nil!]
+      assert_equal "<b>Description</b>", cells[headings.index("description_en").not_nil!]
+    end
+  end
+
+  def test_get_in_json_and_markdown_omit_empty_description_fields
+    with_server do |server|
+      seed_fulfillment_request_with_request(server, 1025, %q({"id": 1, "description_uk": "", "description_en": "", "product": {"name_uk": "Patch"}}))
+
+      code, output, error = run_cli(["fulfillment-requests", "get", "1025", "--format=json"], api_env(server))
+      parsed = JSON.parse(output)
+
+      assert_equal 0, code
+      assert_empty error
+      refute parsed.as_h.has_key?("description_uk")
+      refute parsed.as_h.has_key?("description_en")
+
+      code, output, error = run_cli(["fulfillment-requests", "get", "1025", "--format=markdown"], api_env(server))
+      headings = output.lines[0].split('|')[1...-1].map(&.strip)
+
+      assert_equal 0, code
+      assert_empty error
+      refute_includes headings, "description_uk"
+      refute_includes headings, "description_en"
+    end
+  end
+
+  def test_get_text_renders_instruction_files_as_blocks
+    with_server do |server|
+      seed_fulfillment_request_with_request(server, 1026, %({"id": 1, "product": {"name_uk": "Patch", "pressman_instruction_files": [{"filename": "Як_покращити_якість_3D_друку_v07.pdf", "url": "https://example.org/files/instruction1.pdf"}, {"filename": "W94611_1.pdf", "url": "https://example.org/files/W94611_1.pdf"}]}}))
+
+      code, output, error = run_cli(["fulfillment-requests", "get", "1026"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal [
+        "  - filename  Як_покращити_якість_3D_друку_v07.pdf",
+        "    url       https://example.org/files/instruction1.pdf",
+        "  - filename  W94611_1.pdf",
+        "    url       https://example.org/files/W94611_1.pdf",
+      ], section(output, "instructions")
+      refute_includes output, "pressman_instruction_files"
+      refute_includes output, "{"
+      refute_includes output, "["
+    end
+  end
+
+  def test_get_text_omits_instructions_when_missing_null_or_empty
+    [
+      %({"id": 1, "product": {"name_uk": "Patch"}}),
+      %({"id": 1, "product": {"name_uk": "Patch", "pressman_instruction_files": null}}),
+      %({"id": 1, "product": {"name_uk": "Patch", "pressman_instruction_files": []}}),
+    ].each_with_index do |request_json, index|
+      with_server do |server|
+        id = 1027 + index
+        seed_fulfillment_request_with_request(server, id, request_json)
+
+        code, output, error = run_cli(["fulfillment-requests", "get", "#{id}"], api_env(server))
+
+        assert_equal 0, code, request_json
+        assert_empty error, request_json
+        assert_nil section(output, "instructions"), "unexpected instructions section:\n#{output}"
+        refute output.lines.any? { |line| line.rstrip == "instructions" }, request_json
+        refute_includes output, "pressman_instruction_files", request_json
+      end
+    end
+  end
+
+  def test_get_in_json_and_markdown_keep_instruction_files_and_audio_fields
+    with_server do |server|
+      seed_fulfillment_request_with_request(server, 1030, %({"id": 1, "product": {"name_uk": "Patch", "pressman_instruction_files": [{"filename": "Як_покращити_якість_3D_друку_v07.pdf", "url": "https://example.org/files/instruction1.pdf"}], "audio_instruction_file_for_pressman": "https://example.org/audio/one.mp3"}}))
+
+      code, output, error = run_cli(["fulfillment-requests", "get", "1030", "--format=json"], api_env(server))
+      parsed = JSON.parse(output)
+
+      assert_equal 0, code
+      assert_empty error
+      refute_nil parsed
+      assert_includes output, "pressman_instruction_files"
+      assert_includes output, "audio_instruction_file_for_pressman"
+      assert_includes output, "Як_покращити_якість_3D_друку_v07.pdf"
+      assert_includes output, "https://example.org/files/instruction1.pdf"
+      assert_includes output, "https://example.org/audio/one.mp3"
+
+      code, output, error = run_cli(["fulfillment-requests", "get", "1030", "--format=markdown"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_includes output, "pressman_instruction_files"
+      assert_includes output, "audio_instruction_file_for_pressman"
+      assert_includes output, "Як_покращити_якість_3D_друку_v07.pdf"
+      assert_includes output, "https://example.org/audio/one.mp3"
+    end
+  end
+
+  def test_get_shows_localized_variant_options_after_variant_in_all_formats
+    with_server do |server|
+      seed_fulfillment_request_with_request(server, 1031, %({"id": 1, "product": {"name_uk": "Заготовка"}, "product_variant": {"sku": "MEGA", "slug": "Standard", "options": [{"variant": "Детонатор", "variant_uk": "Детонатор", "variant_en": "", "value": "КД-8С", "value_uk": "КД-8С", "value_en": ""}]}}))
+
+      code, output, error = run_cli(["fulfillment-requests", "get", "1031"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "variant     MEGA (Детонатор: КД-8С)", output.lines[4]
+      assert_equal "options     Детонатор: КД-8С", output.lines[5]
+
+      code, output, error = run_cli(["fulfillment-requests", "get", "1031", "--format=json"], api_env(server))
+      parsed = JSON.parse(output)
+      keys = parsed.as_h.keys
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "MEGA (Детонатор: КД-8С)", parsed["variant"].as_s
+      assert_equal "Детонатор: КД-8С", parsed["options"].as_s
+      assert_equal keys.index("variant").not_nil! + 1, keys.index("options").not_nil!
+
+      code, output, error = run_cli(["fulfillment-requests", "get", "1031", "--format=markdown"], api_env(server))
+      lines = output.lines
+      headings = lines[0].split('|')[1...-1].map(&.strip)
+      cells = lines[2].split('|')[1...-1].map(&.strip)
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal headings.index("variant").not_nil! + 1, headings.index("options").not_nil!
+      assert_equal "Детонатор: КД-8С", cells[headings.index("options").not_nil!]
+    end
+  end
+
+  def test_get_text_shows_quality_check_only_when_not_passed_with_top_level_priority
+    cases = [
+      {top: %("quality_check_passed": false), request: %q({"id": 1, "quality_check_passed": true, "product": {"name_uk": "Patch"}}), not_passed: true},
+      {top: "", request: %q({"id": 1, "quality_check_passed": false, "product": {"name_uk": "Patch"}}), not_passed: true},
+      {top: "", request: %q({"id": 1, "quality_check_passed": "false", "product": {"name_uk": "Patch"}}), not_passed: true},
+      {top: %("quality_check_passed": true), request: %q({"id": 1, "quality_check_passed": false, "product": {"name_uk": "Patch"}}), not_passed: false},
+      {top: "", request: %q({"id": 1, "quality_check_passed": true, "product": {"name_uk": "Patch"}}), not_passed: false},
+    ]
+
+    cases.each_with_index do |entry, index|
+      with_server do |server|
+        id = 1032 + index
+        seed_fulfillment_request_with_request(server, id, entry[:request], entry[:top])
+
+        code, output, error = run_cli(["fulfillment-requests", "get", "#{id}"], api_env(server))
+
+        assert_equal 0, code, entry[:request]
+        assert_empty error, entry[:request]
+        refute_includes output, "quality_check_passed", entry[:request]
+        if entry[:not_passed]
+          assert_equal ["  not passed"], section(output, "quality_check"), entry[:request]
+        else
+          assert_nil section(output, "quality_check"), entry[:request]
+          refute output.lines.any? { |line| line.rstrip == "quality_check" }, entry[:request]
+        end
+      end
+    end
+  end
+
+  def test_get_in_json_and_markdown_keep_quality_check_passed
+    cases = [
+      {top: %("quality_check_passed": false), request: %q({"id": 1, "quality_check_passed": true, "product": {"name_uk": "Patch"}})},
+      {top: "", request: %q({"id": 1, "quality_check_passed": false, "product": {"name_uk": "Patch"}})},
+    ]
+
+    cases.each_with_index do |entry, index|
+      with_server do |server|
+        id = 1037 + index
+        seed_fulfillment_request_with_request(server, id, entry[:request], entry[:top])
+
+        code, output, error = run_cli(["fulfillment-requests", "get", "#{id}", "--format=json"], api_env(server))
+        parsed = JSON.parse(output)
+
+        assert_equal 0, code, entry[:request]
+        assert_empty error, entry[:request]
+        assert_equal "false", parsed["quality_check_passed"].as_s
+
+        code, output, error = run_cli(["fulfillment-requests", "get", "#{id}", "--format=markdown"], api_env(server))
+        lines = output.lines
+        headings = lines[0].split('|')[1...-1].map(&.strip)
+        cells = lines[2].split('|')[1...-1].map(&.strip)
+
+        assert_equal 0, code, entry[:request]
+        assert_empty error, entry[:request]
+        assert_equal "false", cells[headings.index("quality_check_passed").not_nil!]
+      end
+    end
+  end
+
+  def test_get_text_orders_description_instructions_curator_and_quality_check_after_flat_fields
+    with_server do |server|
+      seed_fulfillment_request_with_request(server, 1039, %({"id": 1, "description_uk": "<p>Опис</p>", "product": {"name_uk": "Patch", "pressman_instruction_files": [{"filename": "instruction.pdf", "url": "https://example.org/instruction.pdf"}]}, "curators_contact_info": [{"nickname": "Olena", "telegram": "@olena"}], "quality_check_passed": false}))
+
+      code, output, error = run_cli(["fulfillment-requests", "get", "1039"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      titles = ["description", "instructions", "curator", "quality_check"]
+      indexes = titles.map do |title|
+        index = output.index("\n#{title}\n")
+        assert index, "missing #{title} section in:\n#{output}"
+        index.not_nil!
+      end
+      assert_equal indexes.sort, indexes
+      product_index = output.index("\nproduct")
+      refute_nil product_index
+      assert product_index.not_nil! < indexes.first
+      assert_equal ["  Опис"], section(output, "description")
+      assert_equal ["  not passed"], section(output, "quality_check")
+    end
+  end
+
+  def test_get_text_falls_back_to_the_real_admin_user_shape_for_curator
+    with_server do |server|
+      seed_fulfillment_request_with_request(server, 1040, %({"id": 1, "user": {"id": 77, "code": "CUR77", "name": "Olena Kovalenko", "nickname": "olena", "telegram": "@olena"}, "product": {"name_uk": "Patch"}}))
+
+      code, output, error = run_cli(["fulfillment-requests", "get", "1040"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal [
+        "  name      Olena Kovalenko",
+        "  nickname  olena",
+        "  code      CUR77",
+        "  id        77",
+        "  telegram  @olena",
+      ], section(output, "curator")
+    end
+  end
+
+  def test_get_in_json_keeps_the_real_admin_user_curator_data
+    with_server do |server|
+      seed_fulfillment_request_with_request(server, 1041, %({"id": 1, "user": {"id": 77, "code": "CUR77", "name": "Olena Kovalenko", "nickname": "olena", "telegram": "@olena"}, "product": {"name_uk": "Patch"}}))
+
+      code, output, error = run_cli(["fulfillment-requests", "get", "1041", "--format=json"], api_env(server))
+      parsed = JSON.parse(output)
+
+      assert_equal 0, code
+      assert_empty error
+      refute_nil parsed
+      assert_includes output, "Olena Kovalenko"
+      assert_includes output, "olena"
+      assert_includes output, "@olena"
+    end
+  end
+
+  def test_get_in_markdown_keeps_the_real_admin_user_curator_data
+    with_server do |server|
+      seed_fulfillment_request_with_request(server, 1042, %({"id": 1, "user": {"id": 77, "code": "CUR77", "name": "Olena Kovalenko", "nickname": "olena", "telegram": "@olena"}, "product": {"name_uk": "Patch"}}))
+
+      code, output, error = run_cli(["fulfillment-requests", "get", "1042", "--format=markdown"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_includes output, "Olena Kovalenko"
+      assert_includes output, "olena"
+      assert_includes output, "@olena"
+    end
+  end
+
+  def test_get_in_json_keeps_partial_curators_contact_info
+    with_server do |server|
+      seed_fulfillment_request_with_request(server, 1043, %({"id": 1, "curators_contact_info": [{"nickname": "Olena", "telegram": "@olena"}], "product": {"name_uk": "Patch"}}))
+
+      code, output, error = run_cli(["fulfillment-requests", "get", "1043", "--format=json"], api_env(server))
+      parsed = JSON.parse(output)
+
+      assert_equal 0, code
+      assert_empty error
+      assert parsed.as_h.has_key?("curators_contact_info")
+      assert_includes output, "Olena"
+      assert_includes output, "@olena"
+      refute_includes output, "phone"
+      refute_includes output, "email"
+    end
+  end
+
+  def test_get_in_markdown_keeps_partial_curators_contact_info
+    with_server do |server|
+      seed_fulfillment_request_with_request(server, 1044, %({"id": 1, "curators_contact_info": [{"nickname": "Olena", "telegram": "@olena"}], "product": {"name_uk": "Patch"}}))
+
+      code, output, error = run_cli(["fulfillment-requests", "get", "1044", "--format=markdown"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_includes output, "Olena"
+      assert_includes output, "@olena"
+      refute_includes output, "phone"
+      refute_includes output, "email"
+    end
+  end
+
+  def test_get_in_json_omits_null_and_missing_curators_contact_info
+    [
+      %({"id": 1, "curators_contact_info": null, "product": {"name_uk": "Patch"}}),
+      %({"id": 1, "product": {"name_uk": "Patch"}}),
+    ].each_with_index do |request_json, index|
+      with_server do |server|
+        id = 1045 + index
+        seed_fulfillment_request_with_request(server, id, request_json)
+
+        code, output, error = run_cli(["fulfillment-requests", "get", "#{id}", "--format=json"], api_env(server))
+        parsed = JSON.parse(output)
+
+        assert_equal 0, code, request_json
+        assert_empty error, request_json
+        refute parsed.as_h.has_key?("curators_contact_info"), request_json
+        refute_includes output, "null", request_json
+      end
+    end
+  end
+
+  def test_get_in_markdown_omits_null_and_missing_curators_contact_info
+    [
+      %({"id": 1, "curators_contact_info": null, "product": {"name_uk": "Patch"}}),
+      %({"id": 1, "product": {"name_uk": "Patch"}}),
+    ].each_with_index do |request_json, index|
+      with_server do |server|
+        id = 1047 + index
+        seed_fulfillment_request_with_request(server, id, request_json)
+
+        code, output, error = run_cli(["fulfillment-requests", "get", "#{id}", "--format=markdown"], api_env(server))
+
+        assert_equal 0, code, request_json
+        assert_empty error, request_json
+        refute_includes output, "curators_contact_info", request_json
+        refute_includes output, "null", request_json
+        assert_includes output, "Patch", request_json
+      end
+    end
+  end
+
+  def test_update_keeps_the_curator_section_and_json_curator_data
+    with_server do |server|
+      seed_fulfillment_request_with_request(server, 1049, sample_fulfillment_request_json)
+
+      code, output, error = run_cli(["fulfillment-requests", "update", "1049", "--reserved=5"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_includes output, "reserved    5"
+      body = section(output, "curator")
+      refute_nil body, "missing curator section:\n#{output}"
+      lines = body.not_nil!
+      assert lines.any? { |line| line.includes?("nickname") && line.includes?("Вольнов") }, "missing curator contact:\n#{output}"
+      assert lines.any? { |line| line.includes?("telegram") && line.includes?("volnov") }, "missing curator telegram:\n#{output}"
+
+      code, output, error = run_cli(["fulfillment-requests", "update", "1049", "--reserved=6", "--format=json"], api_env(server))
+      parsed = JSON.parse(output)
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "6", parsed["reserved"].as_s
+      assert parsed.as_h.has_key?("curators_contact_info")
+      assert_includes output, "Вольнов"
+      assert_includes output, "volnov"
+    end
+  end
+
+  def test_get_text_fetches_print_spec_stl_files_when_nested_request_is_print
+    with_server do |server|
+      seed_fulfillment_request_with_request(server, 1060, %({"id": 77, "type": "print", "product": {"name_uk": "Patch"}}))
+      server.request_print_spec_records["77"] = JSON.parse(stl_print_specs_json).as_a
+
+      code, output, error = run_cli(["fulfillment-requests", "get", "1060"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert server.calls.any? { |call| call.path == "/api/requests/77/print_specs" }
+      assert_equal [
+        "  - stl_filename  model-a.stl",
+        "    stl_file_url  https://example.org/model-a.stl",
+        "  - stl_filename  model-b.stl",
+        "    stl_file_url  https://example.org/model-b.stl",
+      ], section(output, "stl_files")
+      body = section(output, "stl_files")
+      body.try do |lines|
+        refute lines.any?(&.includes?("{"))
+        refute lines.any?(&.includes?("["))
+      end
+    end
+  end
+
+  def test_get_text_omits_stl_files_when_print_specs_have_no_stl_or_endpoint_fails
+    cases = [
+      {request: %({"id": 77, "type": "print", "product": {"name_uk": "Patch"}}), request_id: "77", specs: %q([{"name": "Plain Spec", "quantity": 1}])},
+      {request: %({"id": 78, "type": "print", "product": {"name_uk": "Patch"}}), request_id: "78", specs: ""},
+      {request: %({"id": 79, "type": "print", "product": {"name_uk": "Patch"}}), request_id: "79", specs: "[]"},
+    ]
+
+    cases.each_with_index do |entry, index|
+      with_server do |server|
+        id = 1061 + index
+        seed_fulfillment_request_with_request(server, id, entry[:request])
+        unless entry[:specs].empty?
+          server.request_print_spec_records[entry[:request_id]] = JSON.parse(entry[:specs]).as_a
+        end
+
+        code, output, error = run_cli(["fulfillment-requests", "get", "#{id}"], api_env(server))
+
+        assert_equal 0, code, entry[:request]
+        assert_empty error, entry[:request]
+        assert_nil section(output, "stl_files"), "unexpected stl_files section for #{entry[:request]}:\n#{output}"
+        refute output.lines.any? { |line| line.rstrip == "stl_files" }, entry[:request]
+        refute_includes output, "stl_filename", entry[:request]
+      end
+    end
+  end
+
+  def test_get_text_does_not_fetch_specs_or_show_stl_files_without_print_type_or_request_id
+    [
+      %({"id": 77, "product": {"name_uk": "Patch"}}),
+      %({"type": "print", "product": {"name_uk": "Patch"}}),
+    ].each_with_index do |request_json, index|
+      with_server do |server|
+        id = 1064 + index
+        seed_fulfillment_request_with_request(server, id, request_json)
+        server.request_print_spec_records["77"] = JSON.parse(stl_print_specs_json).as_a
+
+        code, output, error = run_cli(["fulfillment-requests", "get", "#{id}"], api_env(server))
+
+        assert_equal 0, code, request_json
+        assert_empty error, request_json
+        assert_equal ["/api/fulfillment_requests/#{id}"], server.calls.map(&.path), request_json
+        assert_nil section(output, "stl_files"), request_json
+        refute_includes output, "stl_files", request_json
+      end
+    end
+  end
+
+  def test_get_in_json_and_markdown_keep_print_spec_stl_files
+    with_server do |server|
+      seed_fulfillment_request_with_request(server, 1066, %({"id": 80, "type": "print", "product": {"name_uk": "Patch"}}))
+      server.request_print_spec_records["80"] = JSON.parse(stl_print_specs_json).as_a
+
+      code, output, error = run_cli(["fulfillment-requests", "get", "1066", "--format=json"], api_env(server))
+      parsed = JSON.parse(output)
+
+      assert_equal 0, code
+      assert_empty error
+      assert parsed.as_h.has_key?("stl_files"), "missing stl_files key:\n#{output}"
+      assert_includes output, "model-a.stl"
+      assert_includes output, "https://example.org/model-a.stl"
+      assert_includes output, "model-b.stl"
+      assert_includes output, "https://example.org/model-b.stl"
+
+      code, output, error = run_cli(["fulfillment-requests", "get", "1066", "--format=markdown"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_includes output, "stl_files"
+      assert_includes output, "model-a.stl"
+      assert_includes output, "https://example.org/model-a.stl"
+      assert_includes output, "model-b.stl"
+      assert_includes output, "https://example.org/model-b.stl"
+    end
+  end
+
+  def test_get_text_renders_fulfillment_reports_with_tracking_entries
+    with_server do |server|
+      seed_fulfillment_request_with_request(server, 1067, %({"id": 1, "product": {"name_uk": "Patch"}}), %("fulfillment_reports": #{sample_fulfillment_reports_json}))
+
+      code, output, error = run_cli(["fulfillment-requests", "get", "1067"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      body = section(output, "fulfillment_reports")
+      refute_nil body, "missing fulfillment_reports section:\n#{output}"
+      lines = body.not_nil!
+      parsed = lines.map do |line|
+        match = /\A(\s*(?:- )?)(\S+)(\s+)(.*)\z/.match(line)
+        refute_nil match, "unexpected report line #{line.inspect}"
+        {match.not_nil![2], match.not_nil![4], match.not_nil![1].size + match.not_nil![2].size + match.not_nil![3].size}
+      end
+      expected_keys = %w[
+        id code created_at shipping_method quantity_sent weight product_print_weight
+        ttn_status quality fulfillment_request_comment images_count
+        tracking_entries.1.provider tracking_entries.1.number tracking_entries.1.note tracking_entries.1.url tracking_entries.1.status tracking_entries.1.created_at
+        tracking_entries.2.provider tracking_entries.2.number tracking_entries.2.note tracking_entries.2.url tracking_entries.2.status tracking_entries.2.created_at
+      ]
+      assert_equal expected_keys, parsed.map(&.[0])
+      value_columns = parsed.map(&.[2])
+      value_columns.uniq!
+      assert_equal 1, value_columns.size, "keys are not aligned to one value column:\n#{output}"
+
+      values = {} of String => String
+      parsed.each { |entry| values[entry[0]] = entry[1] }
+      assert_equal "729031", values["id"]
+      assert_equal "DA261223150735449", values["code"]
+      assert_equal "2026-12-23T15:07:35Z", values["created_at"]
+      assert_equal "np", values["shipping_method"]
+      assert_equal "1", values["quantity_sent"]
+      assert_equal "23.12", values["weight"]
+      assert_equal "23.12", values["product_print_weight"]
+      assert_equal "registered", values["ttn_status"]
+      assert_equal "perfect", values["quality"]
+      assert_equal "Please pack carefully", values["fulfillment_request_comment"]
+      assert_equal "2", values["images_count"]
+      assert_equal "np", values["tracking_entries.1.provider"]
+      assert_equal "20450000000001", values["tracking_entries.1.number"]
+      assert_equal "first", values["tracking_entries.1.note"]
+      assert_equal "https://track.example/1", values["tracking_entries.1.url"]
+      assert_equal "in_transit", values["tracking_entries.1.status"]
+      assert_equal "2026-12-23T16:00:00Z", values["tracking_entries.1.created_at"]
+      assert_equal "ukrposhta", values["tracking_entries.2.provider"]
+      assert_equal "UA123456", values["tracking_entries.2.number"]
+      assert_equal "second", values["tracking_entries.2.note"]
+      assert_equal "https://track.example/2", values["tracking_entries.2.url"]
+      assert_equal "delivered", values["tracking_entries.2.status"]
+      assert_equal "2026-12-24T10:00:00Z", values["tracking_entries.2.created_at"]
+      refute values.has_key?("ttn")
+      refute values.has_key?("quality_notes")
+      refute lines.any?(&.includes?("{"))
+      refute lines.any?(&.includes?("["))
+    end
+  end
+
+  def test_get_text_omits_fulfillment_reports_when_missing_null_or_empty
+    [
+      "",
+      %("fulfillment_reports": null),
+      %("fulfillment_reports": []),
+    ].each_with_index do |extra, index|
+      with_server do |server|
+        id = 1068 + index
+        request_json = %({"id": 1, "product": {"name_uk": "Patch"}})
+        if extra.empty?
+          seed_fulfillment_request_with_request(server, id, request_json)
+        else
+          seed_fulfillment_request_with_request(server, id, request_json, extra)
+        end
+
+        code, output, error = run_cli(["fulfillment-requests", "get", "#{id}"], api_env(server))
+
+        assert_equal 0, code, extra
+        assert_empty error, extra
+        assert_nil section(output, "fulfillment_reports"), "unexpected fulfillment_reports section for #{extra}:\n#{output}"
+        refute output.lines.any? { |line| line.rstrip == "fulfillment_reports" }, extra
+        refute_includes output, "fulfillment_reports", extra
+      end
+    end
+  end
+
+  def test_get_in_json_and_markdown_keep_fulfillment_reports
+    with_server do |server|
+      seed_fulfillment_request_with_request(server, 1071, %({"id": 1, "product": {"name_uk": "Patch"}}), %("fulfillment_reports": #{sample_fulfillment_reports_json("20450000999999")}))
+
+      code, output, error = run_cli(["fulfillment-requests", "get", "1071", "--format=json"], api_env(server))
+      parsed = JSON.parse(output)
+
+      assert_equal 0, code
+      assert_empty error
+      assert parsed.as_h.has_key?("fulfillment_reports"), "missing fulfillment_reports key:\n#{output}"
+      assert_includes output, "729031"
+      assert_includes output, "DA261223150735449"
+      assert_includes output, "20450000999999"
+      assert_includes output, "20450000000001"
+      assert_includes output, "UA123456"
+      assert_includes output, "https://track.example/2"
+
+      code, output, error = run_cli(["fulfillment-requests", "get", "1071", "--format=markdown"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_includes output, "fulfillment_reports"
+      assert_includes output, "729031"
+      assert_includes output, "DA261223150735449"
+      assert_includes output, "20450000999999"
+      assert_includes output, "20450000000001"
+      assert_includes output, "UA123456"
+      assert_includes output, "https://track.example/2"
+    end
+  end
+
+  def test_get_in_json_and_markdown_omit_empty_null_or_missing_fulfillment_reports
+    [
+      "",
+      %("fulfillment_reports": null),
+      %("fulfillment_reports": []),
+    ].each_with_index do |extra, index|
+      with_server do |server|
+        id = 1072 + index
+        request_json = %({"id": 1, "product": {"name_uk": "Patch"}})
+        if extra.empty?
+          seed_fulfillment_request_with_request(server, id, request_json)
+        else
+          seed_fulfillment_request_with_request(server, id, request_json, extra)
+        end
+
+        code, output, error = run_cli(["fulfillment-requests", "get", "#{id}", "--format=json"], api_env(server))
+        parsed = JSON.parse(output)
+
+        assert_equal 0, code, extra
+        assert_empty error, extra
+        refute parsed.as_h.has_key?("fulfillment_reports"), extra
+
+        code, output, error = run_cli(["fulfillment-requests", "get", "#{id}", "--format=markdown"], api_env(server))
+
+        assert_equal 0, code, extra
+        assert_empty error, extra
+        refute_includes output, "fulfillment_reports", extra
+        assert_includes output, "Patch", extra
+      end
+    end
+  end
+
+  def test_update_keeps_fulfillment_reports_section_and_json_data
+    with_server do |server|
+      seed_fulfillment_request_with_request(server, 1075, %({"id": 1, "product": {"name_uk": "Patch"}}), %("fulfillment_reports": #{sample_fulfillment_reports_json("20450000999999")}))
+
+      code, output, error = run_cli(["fulfillment-requests", "update", "1075", "--reserved=5"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_includes output, "reserved    5"
+      body = section(output, "fulfillment_reports")
+      refute_nil body, "missing fulfillment_reports section:\n#{output}"
+      lines = body.not_nil!
+      assert lines.any?(&.includes?("DA261223150735449")), "missing report code:\n#{output}"
+      assert lines.any?(&.includes?("20450000999999")), "missing report ttn:\n#{output}"
+      assert lines.any?(&.includes?("UA123456")), "missing tracking number:\n#{output}"
+      refute lines.any?(&.includes?("{"))
+
+      code, output, error = run_cli(["fulfillment-requests", "update", "1075", "--reserved=6", "--format=json"], api_env(server))
+      parsed = JSON.parse(output)
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "6", parsed["reserved"].as_s
+      assert parsed.as_h.has_key?("fulfillment_reports")
+      assert_includes output, "20450000999999"
+      assert_includes output, "20450000000001"
+      assert_includes output, "UA123456"
+    end
+  end
+
+  def test_get_falls_back_to_nested_quality_check_when_top_level_is_null_or_blank
+    cases = [
+      {top: %("quality_check_passed": null), nested: false, not_passed: true, json_value: "false"},
+      {top: %("quality_check_passed": ""), nested: false, not_passed: true, json_value: "false"},
+      {top: %("quality_check_passed": null), nested: true, not_passed: false, json_value: "true"},
+    ]
+
+    cases.each_with_index do |entry, index|
+      with_server do |server|
+        id = 1080 + index
+        request_json = %({"id": 1, "quality_check_passed": #{entry[:nested]}, "product": {"name_uk": "Patch"}})
+        seed_fulfillment_request_with_request(server, id, request_json, entry[:top])
+
+        code, output, error = run_cli(["fulfillment-requests", "get", "#{id}"], api_env(server))
+
+        assert_equal 0, code, entry[:top]
+        assert_empty error, entry[:top]
+        refute_includes output, "quality_check_passed", entry[:top]
+        if entry[:not_passed]
+          assert_equal ["  not passed"], section(output, "quality_check"), entry[:top]
+        else
+          assert_nil section(output, "quality_check"), entry[:top]
+          refute output.lines.any? { |line| line.rstrip == "quality_check" }, entry[:top]
+        end
+
+        code, output, error = run_cli(["fulfillment-requests", "get", "#{id}", "--format=json"], api_env(server))
+        parsed = JSON.parse(output)
+
+        assert_equal 0, code, entry[:top]
+        assert_empty error, entry[:top]
+        assert_equal entry[:json_value], parsed["quality_check_passed"]?.try(&.as_s?), entry[:top]
+      end
+    end
+  end
+
+  def test_get_fails_when_print_spec_fetch_returns_500
+    with_server do |server|
+      seed_fulfillment_request_with_request(server, 1083, %({"id": 77, "type": "print", "product": {"name_uk": "Patch"}}))
+      server.path_failures["/api/requests/77/print_specs"] = {HTTP::Status::INTERNAL_SERVER_ERROR, %({"error":"boom"})}
+
+      code, output, error = run_cli(["fulfillment-requests", "get", "1083"], api_env(server))
+
+      assert_equal 1, code
+      assert_empty output
+      refute_empty error
+      assert_includes error, "boom"
+    end
+  end
+
+  def test_get_exits_four_when_print_spec_fetch_is_unauthorized
+    with_server do |server|
+      seed_fulfillment_request_with_request(server, 1084, %({"id": 77, "type": "print", "product": {"name_uk": "Patch"}}))
+      server.path_failures["/api/requests/77/print_specs"] = {HTTP::Status::UNAUTHORIZED, %({"error":"unauthorized"})}
+
+      code, output, error = run_cli(["fulfillment-requests", "get", "1084"], api_env(server))
+
+      assert_equal 4, code
+      assert_empty output
+      assert_includes error, "refused the credentials"
+      assert_includes error, server.api_url
+      assert_includes error, "drarctl auth login"
+      refute_includes error, "the server rejected these values"
+    end
+  end
+
+  def test_get_text_formats_epoch_timestamps_in_fulfillment_reports_and_tracking_entries
+    with_server do |server|
+      reports = %("fulfillment_reports": [{"id": 729031, "code": "DA261223150735449", "created_at": 1700000000, "tracking_entries": [{"provider": "np", "number": "20450000000001", "created_at": 1700000001}]}])
+      seed_fulfillment_request_with_request(server, 1085, %({"id": 1, "product": {"name_uk": "Patch"}}), reports)
+
+      code, output, error = run_cli(["fulfillment-requests", "get", "1085"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      body = section(output, "fulfillment_reports")
+      refute_nil body, "missing fulfillment_reports section:\n#{output}"
+      values = {} of String => String
+      body.not_nil!.each do |line|
+        pair = line.strip.split(/\s+/, 2)
+        values[pair[0]] = pair[1]? || ""
+      end
+      assert_equal "2023-11-14T22:13:20Z", values["created_at"]
+      assert_equal "2023-11-14T22:13:21Z", values["tracking_entries.1.created_at"]
+      assert_equal "729031", values["id"]
+      assert_equal "20450000000001", values["tracking_entries.1.number"]
+      refute_includes output, "1700000000"
+      refute_includes output, "1700000001"
+      refute body.not_nil!.any?(&.includes?("{"))
+
+      code, output, error = run_cli(["fulfillment-requests", "get", "1085", "--format=json"], api_env(server))
+      parsed = JSON.parse(output)
+
+      assert_equal 0, code
+      assert_empty error
+      assert parsed.as_h.has_key?("fulfillment_reports")
+      assert_includes output, "20450000000001"
+      assert(output.includes?("1700000000") || output.includes?("2023-11-14T22:13:20Z"))
+      assert(output.includes?("1700000001") || output.includes?("2023-11-14T22:13:21Z"))
+
+      code, output, error = run_cli(["fulfillment-requests", "get", "1085", "--format=markdown"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_includes output, "fulfillment_reports"
+      assert_includes output, "20450000000001"
+      assert(output.includes?("1700000000") || output.includes?("2023-11-14T22:13:20Z"))
+    end
+  end
+
   def test_get_variant_falls_back_to_sku_and_slug_without_options
     with_server do |server|
       server.fulfillment_request_records.clear
@@ -569,6 +1610,7 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
       assert_equal 0, code
       assert_empty error
       assert_equal "MEGA (Standard)", parsed["variant"].as_s
+      refute parsed.as_h.has_key?("options")
     end
   end
 
@@ -941,7 +1983,7 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
       assert_equal %w[archived reserved], body.as_h.keys.sort!
       assert_equal 6, body["reserved"].as_i
       assert_equal false, body["archived"].as_bool
-      assert_equal "reserved    6", output.lines[5]
+      assert_equal "reserved    6", output.lines[6]
     end
   end
 
@@ -1014,9 +2056,10 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
       assert_equal ["PUT"], server.calls.map(&.method)
       assert_equal "/api/fulfillment_requests/10", server.calls.last.path
       labels = output.lines.map(&.split(/\s+/, 2).first)
-      assert_equal %w[id state request product variant reserved printed shipped created_at updated_at], labels
-      assert_equal "reserved    6", output.lines[5]
-      assert_equal "printed     5", output.lines[6]
+      assert_equal %w[id state request product variant options reserved printed shipped created_at updated_at], labels
+      assert_equal "options     Тип: Стандарт", output.lines[5]
+      assert_equal "reserved    6", output.lines[6]
+      assert_equal "printed     5", output.lines[7]
 
       get_code, get_output, get_error = run_cli(
         ["fulfillment-requests", "get", "10"],
@@ -1038,12 +2081,13 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
       assert_equal 0, code
       assert_empty error
       parsed = JSON.parse(output)
-      assert_equal %w[id state request product variant reserved printed shipped created_at updated_at], parsed.as_h.keys
+      assert_equal %w[id state request product variant options reserved printed shipped created_at updated_at], parsed.as_h.keys
       assert_equal "10", parsed["id"].as_s
       assert_equal "approved", parsed["state"].as_s
       assert_equal "1", parsed["request"].as_s
       assert_equal "Tourniquet", parsed["product"].as_s
       assert_equal "MEGA (Тип: Стандарт)", parsed["variant"].as_s
+      assert_equal "Тип: Стандарт", parsed["options"].as_s
       assert_equal "6", parsed["reserved"].as_s
       assert_equal "5", parsed["printed"].as_s
       assert_equal "1", parsed["shipped"].as_s
@@ -2074,13 +3118,14 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
       assert_equal ["POST"], server.calls.map(&.method)
       assert_equal "/api/fulfillment_requests/10/cancel", server.calls.last.path
       labels = output.lines.map(&.split(/\s+/, 2).first)
-      assert_equal %w[id state request product variant reserved printed shipped created_at updated_at], labels
+      assert_equal %w[id state request product variant options reserved printed shipped created_at updated_at], labels
       refute_includes labels, "archived"
       fields = {} of String => String
       output.each_line do |line|
         label, value = line.chomp.split(/\s+/, 2)
         fields[label] = value.strip
       end
+      assert_equal "Тип: Стандарт", fields["options"]
       assert_equal "cancelled", fields["state"]
       assert_equal "1", fields["reserved"]
       assert_equal "1", fields["printed"]
@@ -2108,13 +3153,14 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
 
       assert_equal 0, code
       assert_empty error
-      assert_equal %w[id state request product variant reserved printed shipped created_at updated_at], parsed.as_h.keys
+      assert_equal %w[id state request product variant options reserved printed shipped created_at updated_at], parsed.as_h.keys
       refute parsed.as_h.has_key?("archived")
       assert_equal "10", parsed["id"].as_s
       assert_equal "cancelled", parsed["state"].as_s
       assert_equal "1", parsed["request"].as_s
       assert_equal "Tourniquet", parsed["product"].as_s
       assert_equal "MEGA (Тип: Стандарт)", parsed["variant"].as_s
+      assert_equal "Тип: Стандарт", parsed["options"].as_s
       assert_equal "1", parsed["reserved"].as_s
       assert_equal "1", parsed["printed"].as_s
       assert_equal "1", parsed["shipped"].as_s
@@ -2168,15 +3214,16 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
       assert_empty error
       assert_equal 3, lines.size
       header_cells = lines[0].split("|").map(&.strip).reject(&.empty?)
-      assert_equal %w[id state request product variant reserved printed shipped created_at updated_at], header_cells
+      assert_equal %w[id state request product variant options reserved printed shipped created_at updated_at], header_cells
       refute_includes lines[0], "archived"
       assert lines[1].starts_with?("| ---")
       row_cells = lines[2].split("|").map(&.strip).reject(&.empty?)
-      assert_equal 10, row_cells.size
+      assert_equal 11, row_cells.size
       assert_equal %w[10 cancelled 1 Tourniquet], row_cells[0, 4]
       assert_equal "MEGA (Тип: Стандарт)", row_cells[4]
-      assert_equal %w[1 1 1 2026-11-30T10:00:00Z], row_cells[5, 4]
-      assert_equal server.fulfillment_request_records.first["updated_at"].as_s, row_cells[9]
+      assert_equal "Тип: Стандарт", row_cells[5]
+      assert_equal %w[1 1 1 2026-11-30T10:00:00Z], row_cells[6, 4]
+      assert_equal server.fulfillment_request_records.first["updated_at"].as_s, row_cells[10]
 
       get_code, get_output, get_error = run_cli(
         ["fulfillment-requests", "get", "10", "--format=markdown"],
@@ -2328,7 +3375,7 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
 
       lines = output.lines
       assert_equal(
-        %w[id state request product variant reserved printed shipped created_at updated_at],
+        %w[id state request product variant options reserved printed shipped created_at updated_at],
         lines.map(&.split(/\s+/, 2).first),
       )
       assert_equal "id          10", lines[0]
@@ -2336,11 +3383,12 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
       assert_equal "request     1", lines[2]
       assert_equal "product     Tourniquet", lines[3]
       assert_equal "variant     MEGA (Тип: Стандарт)", lines[4]
-      assert_equal "reserved    1", lines[5]
-      assert_equal "printed     1", lines[6]
-      assert_equal "shipped     1", lines[7]
-      assert_equal "created_at  2026-11-30T10:00:00Z", lines[8]
-      assert lines[9].starts_with?("updated_at  ")
+      assert_equal "options     Тип: Стандарт", lines[5]
+      assert_equal "reserved    1", lines[6]
+      assert_equal "printed     1", lines[7]
+      assert_equal "shipped     1", lines[8]
+      assert_equal "created_at  2026-11-30T10:00:00Z", lines[9]
+      assert lines[10].starts_with?("updated_at  ")
       refute_includes output, "nested-secret"
       refute_includes output, "top-level-secret"
       refute_includes output, "archived"
@@ -2367,7 +3415,7 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
       assert_equal 1, server.calls.size
       parsed = JSON.parse(output)
       assert_equal(
-        %w[id state request product variant reserved printed shipped created_at updated_at],
+        %w[id state request product variant options reserved printed shipped created_at updated_at],
         parsed.as_h.keys,
       )
       assert_equal "10", parsed["id"].as_s
@@ -2375,6 +3423,7 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
       assert_equal "1", parsed["request"].as_s
       assert_equal "Tourniquet", parsed["product"].as_s
       assert_equal "MEGA (Тип: Стандарт)", parsed["variant"].as_s
+      assert_equal "Тип: Стандарт", parsed["options"].as_s
       assert_equal "1", parsed["reserved"].as_s
       assert_equal "1", parsed["printed"].as_s
       assert_equal "1", parsed["shipped"].as_s
@@ -2409,9 +3458,11 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
       assert_includes lines[0], "| id "
       assert_includes lines[0], "| state "
       assert_includes lines[0], "| variant "
+      assert_includes lines[0], "| options "
       refute_includes lines[0], "archived"
       assert_includes lines[2], "| 10  | cancelled |"
       assert_includes lines[2], "| Tourniquet | MEGA (Тип: Стандарт) |"
+      assert_includes lines[2], "| Тип: Стандарт |"
       assert_includes lines[2], "|        1 |       1 |       1 |"
       refute_includes output, "nested-secret"
 

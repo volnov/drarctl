@@ -116,7 +116,7 @@ module Drar
         @refresh_token = "fake-refresh-token"
         @request_records = [
           JSON.parse(%({"id": 1, "type": "print", "state": "confirmed", "quantity": 10, "product": {"name_uk": "Tourniquet"}, "product_print_specs": [{"id": 101, "name_uk": "Tourniquet", "quantity": 4}, {"id": 102, "name_en": "Patch", "quantity": 6}], "created_at": "2026-11-30T10:00:00Z"})),
-          JSON.parse(%({"id": 2, "type": "print", "state": "reserved", "quantity": 5, "product": {"name_uk": "Patch"}, "created_at": "2026-11-30T11:00:00Z"})),
+          JSON.parse(%q({"id": 2, "type": "print", "state": "reserved", "quantity": 5, "product": {"name_uk": "Patch", "contacts_for_pressman": "<div class=\"trix-content\">\n  <div>Telegram: @megazvezd</div>\n</div>\n", "curator_contacts": ["0979049727"]}, "contact": "tg:@volnov", "curators_contact_info": [{"nickname": "Вольнов", "telegram": "volnov", "whatsapp_pressmen": "+380 93 933 5924", "signal_pressman": "drukarmy.01", "avatar_url": "https://www.gravatar.com/avatar/e3eae15a6e566fcf1f954da9eaa2acf40f0efa69a18ef497dce69b3fcefec90f?d=mp&r=g&s=50"}, {"nickname": "Axon", "telegram": "hmbvb", "whatsapp_pressmen": "+38 093 494 43 62", "signal_pressman": "", "avatar_url": "https://www.gravatar.com/avatar/cdca9c28c426877a4c0d158f011996528949c385e9c7a620faaee2722d4802d4?d=mp&r=g&s=50"}], "created_at": "2026-11-30T11:00:00Z"})),
         ]
         @request_print_spec_records = Hash(String, Array(JSON::Any)).new
         @printer_manufacturer_records = [

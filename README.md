@@ -369,20 +369,41 @@ suffix (`Дніпропетровська`), comma separated. Names are matched
 case-insensitively, trimmed and sent in their canonical full spelling; an
 unknown or empty name is a usage error.
 
-`requests get` groups selected text output into `product` (name, variant and
-pressman images), `location` (locality, region and country), `print_details`
-(arrays joined by commas, filament type IDs mapped to names, HTML stripped and
-`&nbsp;` replaced by spaces in post-processing text), `print_specs`
-(one structured block per spec with `name`, `quantity` and nested
-`print_details`) and `progress` (printed, reserved and shipped) sections. When the request detail has no `product_print_specs`,
-`requests get` reads `/api/requests/<id>/print_specs`; a spec without a quantity
-shows a blank `quantity` line. Empty sections are omitted, along with raw helper
-fields
-such as `highlighted`, `request_key`, `plastic_return`, `address_id`,
+`requests get` groups selected text output into `product` (name, variant,
+variant options and pressman images), `description` (the request
+`description_uk`, else `description_en`, stripped of HTML and common entities
+in text; legacy `description` is ignored), `instructions` (the product
+pressman instruction files and audio links), `curator` (the contact entries
+from `curators_contact_info` when present, else a `curator` object or
+`curator_id`, the request `user`, the request `contact`, or the product
+pressman contacts: name or nickname, telegram, WhatsApp, Signal and the other
+fields in the payload, with missing or null fields left out, nested objects
+flattened with dotted keys, HTML stripped and common entities decoded in
+text), `location` (locality, region and country),
+`print_details` (arrays joined by commas, filament type IDs mapped to names,
+HTML stripped and `&nbsp;` replaced by spaces in post-processing text),
+`print_specs` (one structured block per spec with `name`, `quantity`, STL
+filename/url and nested `print_details`) and `progress` (printed, reserved and
+shipped) sections, plus a `quality_check` notice when `quality_check_passed`
+is false and a `fulfillment_reports` section when the payload includes
+shipping reports and tracking entries. The `curator` section only shows fields
+the API returns to the current token and is omitted when the request has no
+usable curator data. JSON and markdown keep the structured fields, including
+`stl_files` when print specs carry STL files. When the request detail has no
+`product_print_specs`, `requests get` reads
+`/api/requests/<id>/print_specs`; a spec without a quantity shows a blank
+`quantity` line. Empty sections are omitted, along with raw helper fields such
+as `highlighted`, `request_key`, `plastic_return`, `address_id`,
 `description`, `color` and `address`.
 `fulfillment-requests get` prints a concise summary of the fulfillment request,
 product, product variant (localized options, variant name, or SKU/slug),
-quantities and timestamps, without dumping the nested request JSON.
+quantities and timestamps, without dumping the nested request JSON. It adds
+the same `description`, `instructions`, `curator`, `fulfillment_reports` and
+`quality_check` sections from the nested request, plus a `stl_files` section
+when the request is a print request whose print specs carry STL files. JSON
+and markdown keep those structured fields. The other fulfillment-request
+commands print the same curated record and sections (only `get` reads the
+print-spec STL files).
 `fulfillment-requests create` takes an existing request with `--request-id=ID`
 and a `--reserved=N` from 1 to 100000, plus optional `--time-to-print=N` and
 `--printer-id=ID`. It refuses missing or invalid values before the API call; an
