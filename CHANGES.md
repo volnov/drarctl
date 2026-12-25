@@ -25,7 +25,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Request detail views add `description`, `instructions`, variant `options`,
   print-spec STL links, `fulfillment_reports` shipping/tracking details and a
   `quality_check` notice when the check was not passed. The curated
-  fulfillment-request record shares these sections across its commands.
+  fulfillment-request record shares these sections across its commands, shows
+  `quality_check` as `passed` or `not passed` when the result is present, and
+  keeps `quality_check_passed` and `quality_check_comment` in JSON/markdown.
 - `fulfillment-requests get|create|update|cancel|archive` show the related
   request's `print_specs` as the same curated section as `requests get` (and
   in JSON/markdown), preferring embedded specs and otherwise reading

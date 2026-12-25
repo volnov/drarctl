@@ -385,7 +385,8 @@ HTML stripped and `&nbsp;` replaced by spaces in post-processing text),
 `print_specs` (one structured block per spec with `name`, `quantity`, STL
 filename/url and nested `print_details`) and `progress` (printed, reserved and
 shipped) sections, plus a `quality_check` notice when `quality_check_passed`
-is false and a `fulfillment_reports` section when the payload includes
+is false (with its `comment` line when a comment is present) and a
+`fulfillment_reports` section when the payload includes
 shipping reports and tracking entries. The `curator` section only shows fields
 the API returns to the current token and is omitted when the request has no
 usable curator data. JSON and markdown keep the structured fields, including
@@ -400,11 +401,15 @@ product, product variant (localized options, variant name, or SKU/slug),
 quantities and timestamps, without dumping the nested request JSON. It adds
 the same `description`, `instructions`, `print_specs`, `curator`,
 `fulfillment_reports` and `quality_check` sections from the nested request,
-plus a `stl_files` section when the print specs carry STL files. `print_specs`
-uses the same per-spec blocks as `requests get`; embedded
-`product_print_specs` or `print_specs` on the nested request win, otherwise a
-print request reads `/api/requests/<id>/print_specs` through the HTTP cache,
-and an unavailable lookup omits the section. JSON and markdown keep the
+plus a `stl_files` section when the print specs carry STL files. The
+`quality_check` section prints `passed` or `not passed` when
+`quality_check_passed` is true or false (from the top-level field or the nested
+request) and adds the `quality_check_comment` when present; a missing or null
+result is omitted. `print_specs` uses the same per-spec blocks as
+`requests get`; embedded `product_print_specs` or `print_specs` on the nested
+request win, otherwise a print request reads
+`/api/requests/<id>/print_specs` through the HTTP cache, and an unavailable
+lookup omits the section. JSON and markdown keep the
 structured fields. Every fulfillment-request command that prints the curated
 record (`get`, `create`, `update`, `cancel`, `archive`) includes these sections.
 `fulfillment-requests create` takes an existing request with `--request-id=ID`

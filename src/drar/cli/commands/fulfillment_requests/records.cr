@@ -70,7 +70,7 @@ module Drar
           CuratorContacts.print_section(output, request, color)
           reports = data.as_h?.try { |hash| hash["fulfillment_reports"]? }
           RequestDetails.print_fulfillment_reports(output, reports, color)
-          RequestDetails.print_quality_check(output, data, request, color)
+          RequestDetails.print_quality_check(output, data, request, color, show_passed: true)
         else
           formatter.single output, curated
         end

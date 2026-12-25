@@ -488,12 +488,15 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
         shipped     1
         created_at  2026-11-30T10:00:00Z
         updated_at  2026-11-30T10:00:00Z
+        quality_check
+          passed
         TEXT
 
       assert_equal 0, code
       assert_equal "#{expected}\n", output
       assert_empty error
       assert_equal "/api/fulfillment_requests/10", server.calls.last.path
+      refute_includes output, "quality_check_passed"
     end
   end
 
@@ -509,6 +512,9 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
       assert_includes output, "#{KEY}id#{RESET}          #{ACCENT}10#{RESET}"
       assert_includes output, "#{KEY}request#{RESET}     #{ACCENT}1#{RESET}"
       assert_includes output, "#{KEY}product#{RESET}     #{ACCENT}Tourniquet#{RESET}"
+      plain = output.gsub(/\e\[[0-9;]*m/, "")
+      assert_equal ["  passed"], section(plain, "quality_check")
+      refute_includes plain, "quality_check_passed"
     end
   end
 
@@ -524,6 +530,8 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
       refute_includes output, "\e["
       assert_includes output, "request     1"
       assert_includes output, "product     Tourniquet"
+      assert_equal ["  passed"], section(output, "quality_check")
+      refute_includes output, "quality_check_passed"
     end
   end
 
@@ -551,17 +559,18 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
       )
       parsed = JSON.parse(output)
       expected = {
-        "id"         => "10",
-        "state"      => "approved",
-        "request"    => "1",
-        "product"    => "Tourniquet",
-        "variant"    => "MEGA (Тип: Стандарт)",
-        "options"    => "Тип: Стандарт",
-        "reserved"   => "4",
-        "printed"    => "2",
-        "shipped"    => "1",
-        "created_at" => "2026-11-30T10:00:00Z",
-        "updated_at" => "2026-11-30T10:00:00Z",
+        "id"                   => "10",
+        "state"                => "approved",
+        "request"              => "1",
+        "product"              => "Tourniquet",
+        "variant"              => "MEGA (Тип: Стандарт)",
+        "options"              => "Тип: Стандарт",
+        "reserved"             => "4",
+        "printed"              => "2",
+        "shipped"              => "1",
+        "created_at"           => "2026-11-30T10:00:00Z",
+        "updated_at"           => "2026-11-30T10:00:00Z",
+        "quality_check_passed" => "true",
       }
 
       assert_equal 0, code
@@ -584,9 +593,9 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
       assert_equal 0, code
       assert_empty error
       assert_equal 3, lines.size
-      assert_equal "| id  | state    | request | product    | variant              | options       | reserved | printed | shipped | created_at           | updated_at           |", lines[0]
-      assert_equal "| --- | -------- | ------- | ---------- | -------------------- | ------------- | -------: | ------: | ------: | -------------------- | -------------------- |", lines[1]
-      assert_equal "| 10  | approved | 1       | Tourniquet | MEGA (Тип: Стандарт) | Тип: Стандарт |        4 |       2 |       1 | 2026-11-30T10:00:00Z | 2026-11-30T10:00:00Z |", lines[2]
+      assert_equal "| id  | state    | request | product    | variant              | options       | reserved | printed | shipped | created_at           | updated_at           | quality_check_passed |", lines[0]
+      assert_equal "| --- | -------- | ------- | ---------- | -------------------- | ------------- | -------: | ------: | ------: | -------------------- | -------------------- | -------------------- |", lines[1]
+      assert_equal "| 10  | approved | 1       | Tourniquet | MEGA (Тип: Стандарт) | Тип: Стандарт |        4 |       2 |       1 | 2026-11-30T10:00:00Z | 2026-11-30T10:00:00Z | true                 |", lines[2]
     end
   end
 
@@ -982,13 +991,15 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
     end
   end
 
-  def test_get_text_shows_quality_check_only_when_not_passed_with_top_level_priority
+  def test_get_text_shows_quality_check_passed_and_not_passed_with_top_level_priority
     cases = [
-      {top: %("quality_check_passed": false), request: %q({"id": 1, "quality_check_passed": true, "product": {"name_uk": "Patch"}}), not_passed: true},
-      {top: "", request: %q({"id": 1, "quality_check_passed": false, "product": {"name_uk": "Patch"}}), not_passed: true},
-      {top: "", request: %q({"id": 1, "quality_check_passed": "false", "product": {"name_uk": "Patch"}}), not_passed: true},
-      {top: %("quality_check_passed": true), request: %q({"id": 1, "quality_check_passed": false, "product": {"name_uk": "Patch"}}), not_passed: false},
-      {top: "", request: %q({"id": 1, "quality_check_passed": true, "product": {"name_uk": "Patch"}}), not_passed: false},
+      {top: %("quality_check_passed": false), request: %q({"id": 1, "quality_check_passed": true, "product": {"name_uk": "Patch"}}), expected: ["  not passed"]},
+      {top: "", request: %q({"id": 1, "quality_check_passed": false, "product": {"name_uk": "Patch"}}), expected: ["  not passed"]},
+      {top: "", request: %q({"id": 1, "quality_check_passed": "false", "product": {"name_uk": "Patch"}}), expected: ["  not passed"]},
+      {top: %("quality_check_passed": true), request: %q({"id": 1, "quality_check_passed": false, "product": {"name_uk": "Patch"}}), expected: ["  passed"]},
+      {top: "", request: %q({"id": 1, "quality_check_passed": true, "product": {"name_uk": "Patch"}}), expected: ["  passed"]},
+      {top: %("quality_check_passed": "false"), request: %q({"id": 1, "quality_check_passed": true, "product": {"name_uk": "Patch"}}), expected: ["  not passed"]},
+      {top: %("quality_check_passed": "true"), request: %q({"id": 1, "quality_check_passed": false, "product": {"name_uk": "Patch"}}), expected: ["  passed"]},
     ]
 
     cases.each_with_index do |entry, index|
@@ -1001,20 +1012,19 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
         assert_equal 0, code, entry[:request]
         assert_empty error, entry[:request]
         refute_includes output, "quality_check_passed", entry[:request]
-        if entry[:not_passed]
-          assert_equal ["  not passed"], section(output, "quality_check"), entry[:request]
-        else
-          assert_nil section(output, "quality_check"), entry[:request]
-          refute output.lines.any? { |line| line.rstrip == "quality_check" }, entry[:request]
-        end
+        assert_equal entry[:expected], section(output, "quality_check"), entry[:request]
       end
     end
   end
 
   def test_get_in_json_and_markdown_keep_quality_check_passed
     cases = [
-      {top: %("quality_check_passed": false), request: %q({"id": 1, "quality_check_passed": true, "product": {"name_uk": "Patch"}})},
-      {top: "", request: %q({"id": 1, "quality_check_passed": false, "product": {"name_uk": "Patch"}})},
+      {top: %("quality_check_passed": false), request: %q({"id": 1, "quality_check_passed": true, "product": {"name_uk": "Patch"}}), expected: "false"},
+      {top: %("quality_check_passed": true), request: %q({"id": 1, "quality_check_passed": false, "product": {"name_uk": "Patch"}}), expected: "true"},
+      {top: "", request: %q({"id": 1, "quality_check_passed": false, "product": {"name_uk": "Patch"}}), expected: "false"},
+      {top: "", request: %q({"id": 1, "quality_check_passed": "true", "product": {"name_uk": "Patch"}}), expected: "true"},
+      {top: %("quality_check_passed": "false"), request: %q({"id": 1, "product": {"name_uk": "Patch"}}), expected: "false"},
+      {top: %("quality_check_passed": "true"), request: %q({"id": 1, "product": {"name_uk": "Patch"}}), expected: "true"},
     ]
 
     cases.each_with_index do |entry, index|
@@ -1027,7 +1037,7 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
 
         assert_equal 0, code, entry[:request]
         assert_empty error, entry[:request]
-        assert_equal "false", parsed["quality_check_passed"].as_s
+        assert_equal entry[:expected], parsed["quality_check_passed"].as_s
 
         code, output, error = run_cli(["fulfillment-requests", "get", "#{id}", "--format=markdown"], api_env(server))
         lines = output.lines
@@ -1036,20 +1046,427 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
 
         assert_equal 0, code, entry[:request]
         assert_empty error, entry[:request]
-        assert_equal "false", cells[headings.index("quality_check_passed").not_nil!]
+        assert_equal "quality_check_passed", headings.last
+        assert_equal entry[:expected], cells[headings.index("quality_check_passed").not_nil!]
+      end
+    end
+  end
+
+  def test_get_omits_quality_check_when_missing_null_or_blank_everywhere
+    cases = [
+      {top: "", request: %({"id": 1, "product": {"name_uk": "Patch"}})},
+      {top: %("quality_check_passed": null), request: %({"id": 1, "product": {"name_uk": "Patch"}})},
+      {top: %("quality_check_passed": ""), request: %({"id": 1, "product": {"name_uk": "Patch"}})},
+      {top: "", request: %({"id": 1, "quality_check_passed": null, "product": {"name_uk": "Patch"}})},
+      {top: "", request: %({"id": 1, "quality_check_passed": "", "product": {"name_uk": "Patch"}})},
+      {top: %("quality_check_passed": null), request: %({"id": 1, "quality_check_passed": null, "product": {"name_uk": "Patch"}})},
+      {top: %("quality_check_passed": ""), request: %({"id": 1, "quality_check_passed": "", "product": {"name_uk": "Patch"}})},
+    ]
+
+    cases.each_with_index do |entry, index|
+      with_server do |server|
+        id = 1300 + index
+        seed_fulfillment_request_with_request(server, id, entry[:request], entry[:top])
+
+        label = "#{entry[:top]} #{entry[:request]}"
+        code, output, error = run_cli(["fulfillment-requests", "get", "#{id}"], api_env(server))
+
+        assert_equal 0, code, label
+        assert_empty error, label
+        assert_nil section(output, "quality_check"), label
+        refute output.lines.any? { |line| line.rstrip == "quality_check" }, label
+        refute_includes output, "quality_check", label
+        refute_includes output, "null", label
+        assert_includes output, "Patch", label
+
+        code, output, error = run_cli(["fulfillment-requests", "get", "#{id}", "--format=json"], api_env(server))
+        parsed = JSON.parse(output)
+
+        assert_equal 0, code, label
+        assert_empty error, label
+        refute parsed.as_h.has_key?("quality_check_passed"), label
+        refute_includes output, "quality_check", label
+        refute_includes output, "null", label
+
+        code, output, error = run_cli(["fulfillment-requests", "get", "#{id}", "--format=markdown"], api_env(server))
+
+        assert_equal 0, code, label
+        assert_empty error, label
+        refute_includes output, "quality_check", label
+        refute_includes output, "null", label
+        assert_includes output, "Patch", label
+      end
+    end
+  end
+
+  def test_get_quality_check_ignores_whitespace_top_level_and_falls_back_to_nested
+    with_server do |server|
+      seed_fulfillment_request_with_request(
+        server,
+        1340,
+        %({"id": 1, "quality_check_passed": false, "product": {"name_uk": "Patch"}}),
+        %("quality_check_passed": "   "),
+      )
+
+      code, output, error = run_cli(["fulfillment-requests", "get", "1340"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal ["  not passed"], section(output, "quality_check")
+      refute_includes output, "quality_check_passed"
+      refute output.lines.any?(&.includes?("{"))
+      refute output.lines.any?(&.includes?("["))
+
+      code, output, error = run_cli(["fulfillment-requests", "get", "1340", "--format=json"], api_env(server))
+      parsed = JSON.parse(output)
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "false", parsed["quality_check_passed"].as_s
+
+      code, output, error = run_cli(["fulfillment-requests", "get", "1340", "--format=markdown"], api_env(server))
+      lines = output.lines
+      headings = lines[0].split('|')[1...-1].map(&.strip)
+      cells = lines[2].split('|')[1...-1].map(&.strip)
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "false", cells[headings.index("quality_check_passed").not_nil!]
+      refute_includes output, "["
+      refute_includes output, "{"
+    end
+  end
+
+  def test_get_omits_invalid_quality_check_passed_string_without_nested_fallback
+    with_server do |server|
+      seed_fulfillment_request_with_request(
+        server,
+        1341,
+        %({"id": 1, "product": {"name_uk": "Patch"}}),
+        %("quality_check_passed": "yes"),
+      )
+
+      code, output, error = run_cli(["fulfillment-requests", "get", "1341"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_nil section(output, "quality_check")
+      refute output.lines.any? { |line| line.rstrip == "quality_check" }
+      refute_includes output, "quality_check"
+      refute_includes output, "yes"
+
+      code, output, error = run_cli(["fulfillment-requests", "get", "1341", "--format=json"], api_env(server))
+      parsed = JSON.parse(output)
+
+      assert_equal 0, code
+      assert_empty error
+      refute parsed.as_h.has_key?("quality_check_passed")
+      refute_includes output, "yes"
+
+      code, output, error = run_cli(["fulfillment-requests", "get", "1341", "--format=markdown"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      refute_includes output, "quality_check"
+      refute_includes output, "yes"
+      assert_includes output, "Patch"
+    end
+  end
+
+  def test_get_normalizes_quality_check_passed_boolean_string_with_surrounding_whitespace
+    with_server do |server|
+      seed_fulfillment_request_with_request(
+        server,
+        1342,
+        %({"id": 1, "product": {"name_uk": "Patch"}}),
+        %("quality_check_passed": " true "),
+      )
+
+      code, output, error = run_cli(["fulfillment-requests", "get", "1342"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal ["  passed"], section(output, "quality_check")
+      refute_includes output, "quality_check_passed"
+
+      code, output, error = run_cli(["fulfillment-requests", "get", "1342", "--format=json"], api_env(server))
+      parsed = JSON.parse(output)
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "true", parsed["quality_check_passed"].as_s
+
+      code, output, error = run_cli(["fulfillment-requests", "get", "1342", "--format=markdown"], api_env(server))
+      lines = output.lines
+      headings = lines[0].split('|')[1...-1].map(&.strip)
+      raw_cells = lines[2].split('|')[1...-1]
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal " true                 ", raw_cells[headings.index("quality_check_passed").not_nil!]
+    end
+  end
+
+  def test_get_omits_quality_check_comment_when_quality_check_passed_is_missing
+    with_server do |server|
+      seed_fulfillment_request_with_request(
+        server,
+        1343,
+        %({"id": 1, "product": {"name_uk": "Patch"}}),
+        %("quality_check_comment": "Looks good"),
+      )
+
+      code, output, error = run_cli(["fulfillment-requests", "get", "1343"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_nil section(output, "quality_check")
+      refute output.lines.any? { |line| line.rstrip == "quality_check" }
+      refute_includes output, "quality_check"
+      refute_includes output, "comment:"
+      refute_includes output, "quality_check_comment"
+      refute_includes output, "Looks good"
+
+      code, output, error = run_cli(["fulfillment-requests", "get", "1343", "--format=json"], api_env(server))
+      parsed = JSON.parse(output)
+
+      assert_equal 0, code
+      assert_empty error
+      refute parsed.as_h.has_key?("quality_check_passed")
+      refute parsed.as_h.has_key?("quality_check_comment")
+      refute_includes output, "quality_check"
+      refute_includes output, "Looks good"
+
+      code, output, error = run_cli(["fulfillment-requests", "get", "1343", "--format=markdown"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      refute_includes output, "quality_check"
+      refute_includes output, "Looks good"
+      assert_includes output, "Patch"
+    end
+  end
+
+  def test_get_omits_non_scalar_quality_check_passed_values
+    [%(["bad"]), %({"bad": "yes"})].each_with_index do |value, index|
+      with_server do |server|
+        id = 1344 + index
+        seed_fulfillment_request_with_request(
+          server,
+          id,
+          %({"id": 1, "product": {"name_uk": "Patch"}}),
+          %("quality_check_passed": #{value}),
+        )
+
+        code, output, error = run_cli(["fulfillment-requests", "get", "#{id}"], api_env(server))
+
+        assert_equal 0, code, value
+        assert_empty error, value
+        assert_nil section(output, "quality_check"), value
+        refute output.lines.any? { |line| line.rstrip == "quality_check" }, value
+        refute_includes output, "quality_check", value
+        refute_includes output, "bad", value
+        refute_includes output, "yes", value
+        refute output.lines.any?(&.includes?("{")), value
+        refute output.lines.any?(&.includes?("[")), value
+
+        code, output, error = run_cli(["fulfillment-requests", "get", "#{id}", "--format=json"], api_env(server))
+        parsed = JSON.parse(output)
+
+        assert_equal 0, code, value
+        assert_empty error, value
+        refute parsed.as_h.has_key?("quality_check_passed"), value
+        refute_includes output, "bad", value
+        refute_includes output, "yes", value
+
+        code, output, error = run_cli(["fulfillment-requests", "get", "#{id}", "--format=markdown"], api_env(server))
+
+        assert_equal 0, code, value
+        assert_empty error, value
+        refute_includes output, "quality_check", value
+        refute_includes output, "bad", value
+        refute_includes output, "yes", value
+        assert_includes output, "Patch", value
+      end
+    end
+  end
+
+  def test_get_falls_back_to_nested_when_top_level_quality_check_is_non_scalar
+    cases = [
+      {top: %("quality_check_passed": ["bad"]), nested: false, expected_lines: ["  not passed"], json_value: "false"},
+      {top: %("quality_check_passed": {"bad": "yes"}), nested: true, expected_lines: ["  passed"], json_value: "true"},
+    ]
+
+    cases.each_with_index do |entry, index|
+      with_server do |server|
+        id = 1346 + index
+        request_json = %({"id": 1, "quality_check_passed": #{entry[:nested]}, "product": {"name_uk": "Patch"}})
+        seed_fulfillment_request_with_request(server, id, request_json, entry[:top])
+
+        code, output, error = run_cli(["fulfillment-requests", "get", "#{id}"], api_env(server))
+
+        assert_equal 0, code, entry[:top]
+        assert_empty error, entry[:top]
+        assert_equal entry[:expected_lines], section(output, "quality_check"), entry[:top]
+        refute_includes output, "quality_check_passed", entry[:top]
+        refute_includes output, "bad", entry[:top]
+        refute_includes output, "yes", entry[:top]
+        refute output.lines.any?(&.includes?("{")), entry[:top]
+        refute output.lines.any?(&.includes?("[")), entry[:top]
+
+        code, output, error = run_cli(["fulfillment-requests", "get", "#{id}", "--format=json"], api_env(server))
+        parsed = JSON.parse(output)
+
+        assert_equal 0, code, entry[:top]
+        assert_empty error, entry[:top]
+        assert_equal entry[:json_value], parsed["quality_check_passed"]?.try(&.as_s?), entry[:top]
+        refute_includes output, "bad", entry[:top]
+        refute_includes output, "yes", entry[:top]
+
+        code, output, error = run_cli(["fulfillment-requests", "get", "#{id}", "--format=markdown"], api_env(server))
+        lines = output.lines
+        headings = lines[0].split('|')[1...-1].map(&.strip)
+        cells = lines[2].split('|')[1...-1].map(&.strip)
+
+        assert_equal 0, code, entry[:top]
+        assert_empty error, entry[:top]
+        assert_equal entry[:json_value], cells[headings.index("quality_check_passed").not_nil!], entry[:top]
+        refute_includes output, "bad", entry[:top]
+        refute_includes output, "yes", entry[:top]
+      end
+    end
+  end
+
+  def test_get_text_renders_quality_check_comment_inside_the_section
+    cases = [
+      {passed: "true", comment: "Looks good", expected: ["  passed", "  comment: Looks good"]},
+      {passed: "false", comment: "Fix the layer shift", expected: ["  not passed", "  comment: Fix the layer shift"]},
+    ]
+
+    cases.each_with_index do |entry, index|
+      with_server do |server|
+        id = 1310 + index
+        seed_fulfillment_request_with_request(
+          server,
+          id,
+          %({"id": 1, "product": {"name_uk": "Patch"}}),
+          %("quality_check_passed": #{entry[:passed]}, "quality_check_comment": #{entry[:comment].to_json}),
+        )
+
+        code, output, error = run_cli(["fulfillment-requests", "get", "#{id}"], api_env(server))
+
+        assert_equal 0, code, entry[:comment]
+        assert_empty error, entry[:comment]
+        assert_equal entry[:expected], section(output, "quality_check"), entry[:comment]
+        refute_includes output, "quality_check_comment", entry[:comment]
+      end
+    end
+  end
+
+  def test_get_omits_blank_or_null_quality_check_comment
+    [%("quality_check_comment": null), %("quality_check_comment": "")].each_with_index do |comment, index|
+      with_server do |server|
+        id = 1320 + index
+        seed_fulfillment_request_with_request(
+          server,
+          id,
+          %({"id": 1, "product": {"name_uk": "Patch"}}),
+          %("quality_check_passed": true, #{comment}),
+        )
+
+        code, output, error = run_cli(["fulfillment-requests", "get", "#{id}"], api_env(server))
+
+        assert_equal 0, code, comment
+        assert_empty error, comment
+        assert_equal ["  passed"], section(output, "quality_check"), comment
+        refute_includes output, "comment:", comment
+        refute_includes output, "quality_check_comment", comment
+
+        code, output, error = run_cli(["fulfillment-requests", "get", "#{id}", "--format=json"], api_env(server))
+        parsed = JSON.parse(output)
+
+        assert_equal 0, code, comment
+        assert_empty error, comment
+        refute parsed.as_h.has_key?("quality_check_comment"), comment
+        refute_includes output, "null", comment
+
+        code, output, error = run_cli(["fulfillment-requests", "get", "#{id}", "--format=markdown"], api_env(server))
+
+        assert_equal 0, code, comment
+        assert_empty error, comment
+        refute_includes output, "quality_check_comment", comment
+        refute_includes output, "null", comment
+      end
+    end
+  end
+
+  def test_get_in_json_and_markdown_keep_quality_check_comment
+    with_server do |server|
+      seed_fulfillment_request_with_request(
+        server,
+        1325,
+        %({"id": 1, "product": {"name_uk": "Patch"}}),
+        %("quality_check_passed": false, "quality_check_comment": "Fix the layer shift"),
+      )
+
+      code, output, error = run_cli(["fulfillment-requests", "get", "1325", "--format=json"], api_env(server))
+      parsed = JSON.parse(output)
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "false", parsed["quality_check_passed"].as_s
+      assert_equal "Fix the layer shift", parsed["quality_check_comment"]?.try(&.as_s)
+
+      code, output, error = run_cli(["fulfillment-requests", "get", "1325", "--format=markdown"], api_env(server))
+      lines = output.lines
+      headings = lines[0].split('|')[1...-1].map(&.strip)
+      cells = lines[2].split('|')[1...-1].map(&.strip)
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "false", cells[headings.index("quality_check_passed").not_nil!]
+      assert_equal "Fix the layer shift", cells[headings.index("quality_check_comment").not_nil!]
+    end
+  end
+
+  def test_get_in_color_shows_quality_check_section_for_true_and_false
+    cases = [
+      {value: "true", expected: ["  passed"]},
+      {value: "false", expected: ["  not passed"]},
+    ]
+
+    cases.each_with_index do |entry, index|
+      with_server do |server|
+        id = 1330 + index
+        seed_fulfillment_request_with_request(
+          server,
+          id,
+          %({"id": 1, "product": {"name_uk": "Patch"}}),
+          %("quality_check_passed": #{entry[:value]}),
+        )
+
+        code, output, error = run_cli(["fulfillment-requests", "get", "#{id}", "--color"], api_env(server))
+
+        assert_equal 0, code, entry[:value]
+        assert_empty error, entry[:value]
+        assert_includes output, "\e[", entry[:value]
+        plain = output.gsub(/\e\[[0-9;]*m/, "")
+        assert_equal entry[:expected], section(plain, "quality_check"), entry[:value]
+        refute_includes plain, "quality_check_passed", entry[:value]
       end
     end
   end
 
   def test_get_text_orders_description_instructions_curator_and_quality_check_after_flat_fields
     with_server do |server|
-      seed_fulfillment_request_with_request(server, 1039, %({"id": 1, "description_uk": "<p>Опис</p>", "product": {"name_uk": "Patch", "pressman_instruction_files": [{"filename": "instruction.pdf", "url": "https://example.org/instruction.pdf"}]}, "curators_contact_info": [{"nickname": "Olena", "telegram": "@olena"}], "quality_check_passed": false}))
+      request_json = %({"id": 1, "description_uk": "<p>Опис</p>", "product": {"name_uk": "Patch", "pressman_instruction_files": [{"filename": "instruction.pdf", "url": "https://example.org/instruction.pdf"}]}, "product_print_specs": [{"name": "Spec A", "quantity": 2, "stl_filename": "model.stl", "stl_file_url": "https://example.org/model.stl"}], "curators_contact_info": [{"nickname": "Olena", "telegram": "@olena"}], "quality_check_passed": true, "quality_check_comment": "Looks good"})
+      seed_fulfillment_request_with_request(server, 1039, request_json, %("fulfillment_reports": #{sample_fulfillment_reports_json}))
 
       code, output, error = run_cli(["fulfillment-requests", "get", "1039"], api_env(server))
 
       assert_equal 0, code
       assert_empty error
-      titles = ["description", "instructions", "curator", "quality_check"]
+      titles = ["description", "instructions", "print_specs", "stl_files", "curator", "fulfillment_reports", "quality_check"]
       indexes = titles.map do |title|
         index = output.index("\n#{title}\n")
         assert index, "missing #{title} section in:\n#{output}"
@@ -1060,7 +1477,20 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
       refute_nil product_index
       assert product_index.not_nil! < indexes.first
       assert_equal ["  Опис"], section(output, "description")
-      assert_equal ["  not passed"], section(output, "quality_check")
+      assert_equal ["  passed", "  comment: Looks good"], section(output, "quality_check")
+
+      code, output, error = run_cli(["fulfillment-requests", "get", "1039", "--format=json"], api_env(server))
+      parsed = JSON.parse(output)
+
+      assert_equal 0, code
+      assert_empty error
+      keys = parsed.as_h.keys
+      ["print_specs", "curators_contact_info", "description_uk", "pressman_instruction_files", "fulfillment_reports"].each do |key|
+        assert_includes keys, key
+        assert keys.index(key).not_nil! < keys.index("quality_check_passed").not_nil!, key
+      end
+      assert_equal "true", parsed["quality_check_passed"].as_s
+      assert_equal "Looks good", parsed["quality_check_comment"].as_s
     end
   end
 
@@ -1994,9 +2424,10 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
 
   def test_get_falls_back_to_nested_quality_check_when_top_level_is_null_or_blank
     cases = [
-      {top: %("quality_check_passed": null), nested: false, not_passed: true, json_value: "false"},
-      {top: %("quality_check_passed": ""), nested: false, not_passed: true, json_value: "false"},
-      {top: %("quality_check_passed": null), nested: true, not_passed: false, json_value: "true"},
+      {top: %("quality_check_passed": null), nested: false, expected_lines: ["  not passed"], json_value: "false"},
+      {top: %("quality_check_passed": ""), nested: false, expected_lines: ["  not passed"], json_value: "false"},
+      {top: %("quality_check_passed": null), nested: true, expected_lines: ["  passed"], json_value: "true"},
+      {top: %("quality_check_passed": ""), nested: true, expected_lines: ["  passed"], json_value: "true"},
     ]
 
     cases.each_with_index do |entry, index|
@@ -2010,19 +2441,23 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
         assert_equal 0, code, entry[:top]
         assert_empty error, entry[:top]
         refute_includes output, "quality_check_passed", entry[:top]
-        if entry[:not_passed]
-          assert_equal ["  not passed"], section(output, "quality_check"), entry[:top]
-        else
-          assert_nil section(output, "quality_check"), entry[:top]
-          refute output.lines.any? { |line| line.rstrip == "quality_check" }, entry[:top]
-        end
+        assert_equal entry[:expected_lines], section(output, "quality_check"), entry[:top]
 
         code, output, error = run_cli(["fulfillment-requests", "get", "#{id}", "--format=json"], api_env(server))
         parsed = JSON.parse(output)
 
         assert_equal 0, code, entry[:top]
         assert_empty error, entry[:top]
-        assert_equal entry[:json_value], parsed["quality_check_passed"]?.try(&.as_s?), entry[:top]
+        assert_equal entry[:json_value], parsed["quality_check_passed"].as_s, entry[:top]
+
+        code, output, error = run_cli(["fulfillment-requests", "get", "#{id}", "--format=markdown"], api_env(server))
+        lines = output.lines
+        headings = lines[0].split('|')[1...-1].map(&.strip)
+        cells = lines[2].split('|')[1...-1].map(&.strip)
+
+        assert_equal 0, code, entry[:top]
+        assert_empty error, entry[:top]
+        assert_equal entry[:json_value], cells[headings.index("quality_check_passed").not_nil!], entry[:top]
       end
     end
   end
@@ -2560,11 +2995,14 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
       assert_empty error
       assert_equal ["PUT"], server.calls.map(&.method)
       assert_equal "/api/fulfillment_requests/10", server.calls.last.path
-      labels = output.lines.map(&.split(/\s+/, 2).first)
+      labels = output.lines.first(11).map(&.split(/\s+/, 2).first)
       assert_equal %w[id state request product variant options reserved printed shipped created_at updated_at], labels
       assert_equal "options     Тип: Стандарт", output.lines[5]
       assert_equal "reserved    6", output.lines[6]
       assert_equal "printed     5", output.lines[7]
+      assert_equal "quality_check", output.lines[11]?.try(&.chomp)
+      assert_equal "  passed", output.lines[12]?.try(&.chomp)
+      refute_includes output, "quality_check_passed"
 
       get_code, get_output, get_error = run_cli(
         ["fulfillment-requests", "get", "10"],
@@ -2586,7 +3024,7 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
       assert_equal 0, code
       assert_empty error
       parsed = JSON.parse(output)
-      assert_equal %w[id state request product variant options reserved printed shipped created_at updated_at], parsed.as_h.keys
+      assert_equal %w[id state request product variant options reserved printed shipped created_at updated_at quality_check_passed], parsed.as_h.keys
       assert_equal "10", parsed["id"].as_s
       assert_equal "approved", parsed["state"].as_s
       assert_equal "1", parsed["request"].as_s
@@ -2598,6 +3036,7 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
       assert_equal "1", parsed["shipped"].as_s
       assert_equal "2026-11-30T10:00:00Z", parsed["created_at"].as_s
       assert_equal server.fulfillment_request_records.first["updated_at"].as_s, parsed["updated_at"].as_s
+      assert_equal "true", parsed["quality_check_passed"].as_s
 
       get_code, get_output, get_error = run_cli(
         ["fulfillment-requests", "get", "10", "--format=json"],
@@ -2618,9 +3057,14 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
 
       assert_equal 0, code
       assert_empty error
-      assert_equal 3, output.chomp.split("\n").size
+      lines = output.chomp.split("\n")
+      headings = lines[0].split('|')[1...-1].map(&.strip)
+      cells = lines[2].split('|')[1...-1].map(&.strip)
+      assert_equal 3, lines.size
       assert_includes output, "reserved | printed | shipped"
       assert_includes output, "|        6 |       5 |       1 |"
+      assert_equal "quality_check_passed", headings.last
+      assert_equal "true", cells[headings.index("quality_check_passed").not_nil!]
 
       get_code, get_output, get_error = run_cli(
         ["fulfillment-requests", "get", "10", "--format=markdown"],
@@ -2629,6 +3073,51 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
       assert_equal 0, get_code
       assert_empty get_error
       assert_equal get_output, output
+    end
+  end
+
+  def test_update_preserves_and_displays_quality_check_passed_from_the_stored_record
+    cases = [
+      {format: "text", value: "true", expected: "  passed"},
+      {format: "text", value: "false", expected: "  not passed"},
+      {format: "json", value: "true", expected: "true"},
+      {format: "json", value: "false", expected: "false"},
+      {format: "markdown", value: "true", expected: "true"},
+      {format: "markdown", value: "false", expected: "false"},
+    ]
+
+    cases.each_with_index do |entry, index|
+      with_server do |server|
+        id = 1200 + index
+        seed_fulfillment_request_with_request(
+          server,
+          id,
+          %({"id": 1, "product": {"name_uk": "Patch"}}),
+          %("quality_check_passed": #{entry[:value]}),
+        )
+
+        args = ["fulfillment-requests", "update", "#{id}", "--reserved=5"]
+        args << "--format=#{entry[:format]}" unless entry[:format] == "text"
+        code, output, error = run_cli(args, api_env(server))
+
+        assert_equal 0, code, entry[:format]
+        assert_empty error, entry[:format]
+        assert_equal entry[:value] == "true", server.fulfillment_request_records.first["quality_check_passed"].as_bool, entry[:format]
+        case entry[:format]
+        when "text"
+          assert_equal [entry[:expected]], section(output, "quality_check"), entry[:format]
+          refute_includes output, "quality_check_passed", entry[:format]
+        when "json"
+          parsed = JSON.parse(output)
+          assert_equal entry[:expected], parsed["quality_check_passed"].as_s, entry[:format]
+          assert_equal "5", parsed["reserved"].as_s, entry[:format]
+        when "markdown"
+          lines = output.chomp.split("\n")
+          headings = lines[0].split('|')[1...-1].map(&.strip)
+          cells = lines[2].split('|')[1...-1].map(&.strip)
+          assert_equal entry[:expected], cells[headings.index("quality_check_passed").not_nil!], entry[:format]
+        end
+      end
     end
   end
 
@@ -3260,6 +3749,13 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
         "    quantity: 6",
         "    print_details:",
       ], section(output, "print_specs")
+      print_specs_index = output.index("\nprint_specs\n")
+      quality_index = output.index("\nquality_check\n")
+      refute_nil print_specs_index
+      refute_nil quality_index
+      assert print_specs_index.not_nil! < quality_index.not_nil!
+      assert_equal ["  not passed"], section(output, "quality_check")
+      refute_includes output, "quality_check_passed"
     end
   end
 
@@ -3279,8 +3775,7 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
       assert_equal 0, code
       assert_empty error
       keys = parsed.as_h.keys
-      assert_includes keys, "print_specs"
-      assert_equal %w[id state request product reserved printed shipped created_at updated_at], keys.reject { |key| key == "print_specs" }
+      assert_equal %w[id state request product reserved printed shipped created_at updated_at print_specs quality_check_passed], keys
       assert_equal ["Tourniquet x 4", "Patch x 6"], parsed["print_specs"].as_a.map(&.as_s)
       assert_equal "11", parsed["id"].as_s
       assert_equal "application", parsed["state"].as_s
@@ -3291,6 +3786,7 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
       assert_equal "0", parsed["shipped"].as_s
       assert_equal created_at, parsed["created_at"].as_s
       assert_equal updated_at, parsed["updated_at"].as_s
+      assert_equal "false", parsed["quality_check_passed"].as_s
       refute server.calls.any? { |call| call.path == "/api/requests/1/print_specs" }
     end
   end
@@ -3310,8 +3806,7 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
       assert_equal 0, code
       assert_empty error
       assert_equal 3, lines.size
-      assert_includes headings, "print_specs"
-      assert_equal %w[id state request product reserved printed shipped created_at updated_at], headings.reject { |heading| heading == "print_specs" }
+      assert_equal %w[id state request product reserved printed shipped created_at updated_at print_specs quality_check_passed], headings
       assert_equal "11", fields["id"]
       assert_equal "application", fields["state"]
       assert_equal "1", fields["request"]
@@ -3320,6 +3815,7 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
       assert_equal "0", fields["printed"]
       assert_equal "0", fields["shipped"]
       assert_equal "Tourniquet x 4, Patch x 6", fields["print_specs"]
+      assert_equal "false", fields["quality_check_passed"]
       refute_includes lines[0], "variant"
       refute server.calls.any? { |call| call.path == "/api/requests/1/print_specs" }
 
@@ -3761,6 +4257,52 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
     end
   end
 
+  def test_cancel_preserves_and_displays_quality_check_passed_from_the_stored_record
+    cases = [
+      {format: "text", value: "true", expected: "  passed"},
+      {format: "text", value: "false", expected: "  not passed"},
+      {format: "json", value: "true", expected: "true"},
+      {format: "json", value: "false", expected: "false"},
+      {format: "markdown", value: "true", expected: "true"},
+      {format: "markdown", value: "false", expected: "false"},
+    ]
+
+    cases.each_with_index do |entry, index|
+      with_server do |server|
+        id = 1210 + index
+        seed_fulfillment_request_with_request(
+          server,
+          id,
+          %({"id": 1, "product": {"name_uk": "Patch"}}),
+          %("quality_check_passed": #{entry[:value]}),
+          state: "accepted",
+        )
+
+        args = ["fulfillment-requests", "cancel", "#{id}"]
+        args << "--format=#{entry[:format]}" unless entry[:format] == "text"
+        code, output, error = run_cli(args, api_env(server))
+
+        assert_equal 0, code, entry[:format]
+        assert_empty error, entry[:format]
+        assert_equal entry[:value] == "true", server.fulfillment_request_records.first["quality_check_passed"].as_bool, entry[:format]
+        case entry[:format]
+        when "text"
+          assert_equal [entry[:expected]], section(output, "quality_check"), entry[:format]
+          refute_includes output, "quality_check_passed", entry[:format]
+        when "json"
+          parsed = JSON.parse(output)
+          assert_equal entry[:expected], parsed["quality_check_passed"].as_s, entry[:format]
+          assert_equal "cancelled", parsed["state"].as_s, entry[:format]
+        when "markdown"
+          lines = output.chomp.split("\n")
+          headings = lines[0].split('|')[1...-1].map(&.strip)
+          cells = lines[2].split('|')[1...-1].map(&.strip)
+          assert_equal entry[:expected], cells[headings.index("quality_check_passed").not_nil!], entry[:format]
+        end
+      end
+    end
+  end
+
   def test_cancel_without_credentials_exits_four
     with_server do |server|
       code, output, error = run_cli(
@@ -3999,6 +4541,52 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
       assert_equal 0, get_code
       assert_empty get_error
       assert_equal get_output, output
+    end
+  end
+
+  def test_archive_preserves_and_displays_quality_check_passed_from_the_stored_record
+    cases = [
+      {format: "text", value: "true", expected: "  passed"},
+      {format: "text", value: "false", expected: "  not passed"},
+      {format: "json", value: "true", expected: "true"},
+      {format: "json", value: "false", expected: "false"},
+      {format: "markdown", value: "true", expected: "true"},
+      {format: "markdown", value: "false", expected: "false"},
+    ]
+
+    cases.each_with_index do |entry, index|
+      with_server do |server|
+        id = 1220 + index
+        seed_fulfillment_request_with_request(
+          server,
+          id,
+          %({"id": 1, "product": {"name_uk": "Patch"}}),
+          %("quality_check_passed": #{entry[:value]}),
+          state: "accepted",
+        )
+
+        args = ["fulfillment-requests", "archive", "#{id}"]
+        args << "--format=#{entry[:format]}" unless entry[:format] == "text"
+        code, output, error = run_cli(args, api_env(server))
+
+        assert_equal 0, code, entry[:format]
+        assert_empty error, entry[:format]
+        assert_equal entry[:value] == "true", server.fulfillment_request_records.first["quality_check_passed"].as_bool, entry[:format]
+        case entry[:format]
+        when "text"
+          assert_equal [entry[:expected]], section(output, "quality_check"), entry[:format]
+          refute_includes output, "quality_check_passed", entry[:format]
+        when "json"
+          parsed = JSON.parse(output)
+          assert_equal entry[:expected], parsed["quality_check_passed"].as_s, entry[:format]
+          assert_equal "cancelled", parsed["state"].as_s, entry[:format]
+        when "markdown"
+          lines = output.chomp.split("\n")
+          headings = lines[0].split('|')[1...-1].map(&.strip)
+          cells = lines[2].split('|')[1...-1].map(&.strip)
+          assert_equal entry[:expected], cells[headings.index("quality_check_passed").not_nil!], entry[:format]
+        end
+      end
     end
   end
 

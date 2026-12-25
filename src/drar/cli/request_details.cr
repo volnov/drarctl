@@ -124,13 +124,17 @@ module Drar
         end
       end
 
-      # Adds the resolved quality check flag to a curated record for JSON and
-      # markdown, preferring the top-level field over the nested request.
+      # Adds the resolved quality check result and comment to a curated record
+      # for JSON and markdown, preferring the top-level fields over the nested
+      # request and skipping missing or blank values.
       def add_quality_check_field(record : Record, data : JSON::Any, request : JSON::Any?) : Nil
         value = quality_check_value(data, request)
-        return unless value
-        field = Fields.field("quality_check_passed", value)
-        record["quality_check_passed"] = field if usable?(field)
+        state = quality_check_state(value)
+        return unless state
+
+        record["quality_check_passed"] = Fields.field("quality_check_passed", JSON::Any.new(state == "passed"))
+        comment = quality_check_comment(data, request)
+        record["quality_check_comment"] = comment if comment
       end
 
       # Adds the shipping reports with their tracking entries to a curated
@@ -168,7 +172,7 @@ module Drar
 
       # The detail keys leave the flat text table and read as sections.
       def drop_fields(record : Record) : Nil
-        keys = DESCRIPTION_KEYS + INSTRUCTION_KEYS + %w[quality_check_passed fulfillment_reports stl_files print_specs]
+        keys = DESCRIPTION_KEYS + INSTRUCTION_KEYS + %w[quality_check_passed quality_check_comment fulfillment_reports stl_files print_specs]
         keys.each { |key| record.delete(key) }
       end
 
@@ -234,43 +238,57 @@ module Drar
         blocks.each { |block| print_block(output, block, formatter, color, bullet: false) }
       end
 
-      # Writes the `quality_check` notice when the check was not passed.
-      def print_quality_check(output : IO, data : JSON::Any, request : JSON::Any?, color : Bool) : Nil
+      # Writes the `quality_check` notice when the check was not passed, or
+      # both passed and not passed when *show_passed* is set.
+      def print_quality_check(
+        output : IO,
+        data : JSON::Any,
+        request : JSON::Any?,
+        color : Bool,
+        show_passed : Bool = false,
+      ) : Nil
         value = quality_check_value(data, request)
-        return unless quality_check_failed?(value)
+        state = quality_check_state(value)
+        return unless state
+        return if state == "passed" && !show_passed
 
         output.puts heading("quality_check", color)
-        output.puts "  not passed"
+        output.puts "  #{state}"
+        if comment = quality_check_comment(data, request)
+          output.puts "  comment: #{comment}"
+        end
       end
 
-      def quality_check_failed?(value : JSON::Any?) : Bool
-        return false unless value
+      def quality_check_state(value : JSON::Any?) : String?
+        return unless value
 
         case value.raw
-        when Bool   then !value.as_bool
-        when String then value.as_s == "false"
-        else             false
+        when Bool then value.as_bool ? "passed" : "not passed"
+        when String
+          case value.as_s.strip.downcase
+          when "true"  then "passed"
+          when "false" then "not passed"
+          end
         end
+      end
+
+      def quality_check_comment(data : JSON::Any, request : JSON::Any?) : String?
+        value = data.as_h?.try { |hash| hash["quality_check_comment"]? }
+        if text = value ? Fields.text(value) : nil
+          return text
+        end
+        nested = request.try(&.as_h?).try { |hash| hash["quality_check_comment"]? }
+        nested.try { |item| Fields.text(item) }
       end
 
       def quality_check_value(data : JSON::Any, request : JSON::Any?) : JSON::Any?
         hash = data.as_h?
         if hash
           value = hash["quality_check_passed"]?
-          return value if usable_quality_value?(value)
+          return value if quality_check_state(value)
         end
         value = request.try(&.as_h?).try { |entries| entries["quality_check_passed"]? }
-        usable_quality_value?(value) ? value : nil
-      end
-
-      private def usable_quality_value?(value : JSON::Any?) : Bool
-        return false unless value
-
-        case value.raw
-        when Nil    then false
-        when String then !value.as_s.empty?
-        else             true
-        end
+        quality_check_state(value) ? value : nil
       end
 
       def has_stl_fields?(entry : JSON::Any) : Bool
