@@ -1,3 +1,4 @@
+require "../../../client"
 require "../../record"
 require "../../curator_contacts"
 require "../../request_details"
@@ -11,7 +12,7 @@ module Drar
       # Curator source fields kept on the record for JSON and markdown.
       CURATOR_KEYS = %w[curators_contact_info curator curator_id contact user]
 
-      def record(json : JSON::Any) : Record
+      def record(json : JSON::Any, print_specs : Array(JSON::Any) = [] of JSON::Any) : Record
         json = Fields.unwrap(json)
         request = Fields.node(json, "request")
         record = Record{
@@ -31,6 +32,7 @@ module Drar
         record["shipped"] = Fields.value(json, "shipped")
         record["created_at"] = Fields.value(json, "created_at")
         record["updated_at"] = Fields.value(json, "updated_at")
+        add_print_specs_field(record, print_specs)
         add_curator_fields(record, request)
         RequestDetails.add_description_fields(record, request)
         RequestDetails.add_instruction_fields(record, request)
@@ -43,14 +45,15 @@ module Drar
       # curated sections when the payload provides their fields; JSON and
       # markdown keep the structured values.
       def single(
+        client : Client,
         formatter : Formatter,
         output : IO,
         json : JSON::Any,
-        print_specs : Array(JSON::Any) = [] of JSON::Any,
       ) : Nil
         data = Fields.unwrap(json)
         request = Fields.node(data, "request")
-        curated = FulfillmentRequestRecords.record(data)
+        print_specs = print_specs_for(client, request)
+        curated = FulfillmentRequestRecords.record(data, print_specs)
         if stl_files = RequestDetails.stl_files_field(print_specs)
           curated["stl_files"] = stl_files
         end
@@ -62,6 +65,7 @@ module Drar
           color = formatter.as(TextFormatter).color?(output)
           RequestDetails.print_description(output, request, color)
           RequestDetails.print_instructions(output, request, color)
+          RequestDetails.print_print_specs(output, print_specs, color)
           RequestDetails.print_stl_files(output, print_specs, color)
           CuratorContacts.print_section(output, request, color)
           reports = data.as_h?.try { |hash| hash["fulfillment_reports"]? }
@@ -70,6 +74,42 @@ module Drar
         else
           formatter.single output, curated
         end
+      end
+
+      private def print_specs_for(client : Client, request : JSON::Any?) : Array(JSON::Any)
+        return [] of JSON::Any unless request
+        if embedded = embedded_print_specs(request)
+          return embedded
+        end
+        return [] of JSON::Any unless Fields.text_field(request, "type") == "print"
+
+        request_id = Fields.text_field(request, "id")
+        return [] of JSON::Any unless request_id
+
+        client.request_print_specs(request_id).records
+      rescue ex : UnauthorizedError
+        raise ex
+      rescue ClientError
+        [] of JSON::Any
+      end
+
+      private def embedded_print_specs(request : JSON::Any) : Array(JSON::Any)?
+        hash = request.as_h?
+        return unless hash
+
+        %w[product_print_specs print_specs].each do |key|
+          value = hash[key]?
+          next unless value
+          if entries = value.as_a?
+            return entries
+          end
+        end
+        nil
+      end
+
+      private def add_print_specs_field(record : Record, print_specs : Array(JSON::Any)) : Nil
+        formatted = Fields.print_specs(print_specs)
+        record["print_specs"] = formatted unless formatted.empty?
       end
 
       private def add_curator_fields(record : Record, request : JSON::Any?) : Nil

@@ -184,13 +184,13 @@ module Drar
     end
 
     # Whether a Vary header names a request header this cache key does not
-    # account for. Only Authorization varies, because the key carries the
-    # credential scope.
+    # account for. The key carries the credential scope, and the client sends
+    # no Origin header, so both Authorization and Origin are safe to reuse.
     private def vary_unsupported?(headers : HTTP::Headers) : Bool
       headers.get?("Vary").try do |values|
         values.any? do |value|
           value.split(',').any? do |name|
-            name.strip.downcase != "authorization"
+            !%w[authorization origin].includes?(name.strip.downcase)
           end
         end
       end || false

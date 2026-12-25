@@ -12,32 +12,6 @@ module Drar
       getter arity : Arity = Arity::One
       getter usage_arguments : String = "<id>"
 
-      PRINT_SPEC_DETAIL_FIELDS = %w[
-        print_weight supports color filament_type_ids nozzle_diameters
-        layer_height infill bottom_layers top_layers wall_lines_count
-        model_height model_length model_width print_time resolution
-        optimized post_processing_enabled post_processing_uk
-        post_processing_en product_infill_type_id supports_weight
-      ]
-
-      # Filament type names from drar-api `FilamentType::SEED_DATA`.
-      FILAMENT_TYPES = {
-         1_i64 => "PLA",
-         2_i64 => "ABS",
-         3_i64 => "PETG",
-         5_i64 => "TPU",
-         8_i64 => "NYLON",
-         9_i64 => "ABS-Like",
-        10_i64 => "Standard",
-        11_i64 => "Standard +",
-        12_i64 => "Tough",
-        13_i64 => "High Dimension",
-        14_i64 => "Nylon-like",
-        15_i64 => "Rubber-like",
-        16_i64 => "High-Temp",
-        17_i64 => "LW-PLA",
-      }
-
       def run(options : Options, output : IO) : Int32
         id = id_argument(options)
         api_spec_entries = fetch_print_specs(options.client, id)
@@ -190,7 +164,7 @@ module Drar
         CuratorContacts.print_section(output, data, color)
         print_location(output, location, country, color) if location
         print_section(output, "print_details", print_details, color) if print_details
-        print_print_specs(output, print_spec_entries, color) unless print_spec_entries.empty?
+        RequestDetails.print_print_specs(output, print_spec_entries, color) unless print_spec_entries.empty?
         reports = data.as_h?.try { |hash| hash["fulfillment_reports"]? }
         RequestDetails.print_fulfillment_reports(output, reports, color)
       end
@@ -244,59 +218,6 @@ module Drar
         end
       end
 
-      private def print_print_specs(output : IO, entries : Array(JSON::Any), color : Bool) : Nil
-        print_entries = entries.select do |entry|
-          !Fields.print_spec_parts(entry).nil? || RequestDetails.has_stl_fields?(entry)
-        end
-        return if print_entries.empty?
-
-        output.puts section_title("print_specs", color)
-        print_entries.each { |entry| print_print_spec(output, entry, color) }
-      end
-
-      private def print_print_spec(output : IO, entry : JSON::Any, color : Bool) : Nil
-        parts = Fields.print_spec_parts(entry)
-        if parts
-          output.puts "  - #{styled_label("name", color)}: #{parts[:label]}"
-          quantity = parts[:quantity]
-          suffix = quantity ? " #{quantity}" : ""
-          output.puts "    #{styled_label("quantity", color)}:#{suffix}"
-          print_stl_lines(output, entry, color)
-        else
-          print_stl_only_spec(output, entry, color) || return
-        end
-        output.puts "    #{styled_label("print_details", color)}:"
-        hash = entry.as_h?
-        return unless hash
-
-        PRINT_SPEC_DETAIL_FIELDS.each do |field|
-          value = spec_detail_value(field, hash[field]?)
-          next unless value
-
-          styled = color ? TextFormatter.new.style_cell(field, value) : value
-          output.puts "      #{styled_label(field, color)}: #{styled}"
-        end
-      end
-
-      private def print_stl_lines(output : IO, entry : JSON::Any, color : Bool) : Nil
-        {"stl_filename", "stl_file_url"}.each do |key|
-          value = Fields.text_field(entry, key)
-          next unless value
-
-          output.puts "    #{styled_label(key, color)}: #{value}"
-        end
-      end
-
-      private def print_stl_only_spec(output : IO, entry : JSON::Any, color : Bool) : Bool
-        filename = Fields.text_field(entry, "stl_filename")
-        url = Fields.text_field(entry, "stl_file_url")
-        return false unless filename || url
-
-        output.puts "    #{styled_label("stl_filename", color)}: #{filename}" if filename
-        output.puts "    #{styled_label("stl_file_url", color)}: #{url}" if url
-        true
-      end
-
       private def add_product_options(record : Record, options : String?) : Nil
         record.delete("options")
         return unless options
@@ -315,30 +236,6 @@ module Drar
         ordered["options"] = options unless inserted
         record.clear
         ordered.each { |key, value| record[key] = value }
-      end
-
-      private def styled_label(label : String, color : Bool) : String
-        color ? "#{TextFormatter::KEY}#{label}#{TextFormatter::RESET}" : label
-      end
-
-      private def spec_detail_value(field : String, value : JSON::Any?) : String?
-        return unless value
-
-        text = if array = value.as_a?
-                 if field == "filament_type_ids"
-                   array.map { |item| filament_type_name(item) }.join(", ")
-                 else
-                   array.compact_map { |item| Fields.scalar(item) || item.to_json }.join(", ")
-                 end
-               else
-                 Fields.scalar(value) || value.to_json
-               end
-        text = sanitize_html(text) if field == "post_processing_uk" || field == "post_processing_en"
-        text unless text.empty?
-      end
-
-      private def sanitize_html(text : String) : String
-        text.gsub(/<[^>]*>/, "").gsub(/&nbsp;/i, " ").strip
       end
 
       private def print_section(output : IO, title : String, value : JSON::Any, color : Bool) : Nil
@@ -363,7 +260,7 @@ module Drar
       private def styled_section_value(entry_key : String, entry_value : JSON::Any, formatter : TextFormatter, color : Bool) : String
         if entry_key == "filament_type_ids" && (array = entry_value.as_a?)
           return array.map do |item|
-            name = filament_type_name(item)
+            name = RequestDetails.filament_type_name(item)
             color ? formatter.style_cell(entry_key, name) : name
           end.join(", ")
         end
@@ -377,15 +274,6 @@ module Drar
 
         text = Fields.scalar(entry_value) || entry_value.to_json
         color ? formatter.style_cell(entry_key, text) : text
-      end
-
-      private def filament_type_name(item : JSON::Any) : String
-        id = item.as_i64? || item.as_s?.try(&.to_i64?)
-        if id
-          return FILAMENT_TYPES[id]? || id.to_s
-        end
-
-        Fields.scalar(item) || item.to_json
       end
 
       private def print_location(output : IO, location : JSON::Any, country : JSON::Any?, color : Bool) : Nil

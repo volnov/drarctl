@@ -398,12 +398,15 @@ as `highlighted`, `request_key`, `plastic_return`, `address_id`,
 `fulfillment-requests get` prints a concise summary of the fulfillment request,
 product, product variant (localized options, variant name, or SKU/slug),
 quantities and timestamps, without dumping the nested request JSON. It adds
-the same `description`, `instructions`, `curator`, `fulfillment_reports` and
-`quality_check` sections from the nested request, plus a `stl_files` section
-when the request is a print request whose print specs carry STL files. JSON
-and markdown keep those structured fields. The other fulfillment-request
-commands print the same curated record and sections (only `get` reads the
-print-spec STL files).
+the same `description`, `instructions`, `print_specs`, `curator`,
+`fulfillment_reports` and `quality_check` sections from the nested request,
+plus a `stl_files` section when the print specs carry STL files. `print_specs`
+uses the same per-spec blocks as `requests get`; embedded
+`product_print_specs` or `print_specs` on the nested request win, otherwise a
+print request reads `/api/requests/<id>/print_specs` through the HTTP cache,
+and an unavailable lookup omits the section. JSON and markdown keep the
+structured fields. Every fulfillment-request command that prints the curated
+record (`get`, `create`, `update`, `cancel`, `archive`) includes these sections.
 `fulfillment-requests create` takes an existing request with `--request-id=ID`
 and a `--reserved=N` from 1 to 100000, plus optional `--time-to-print=N` and
 `--printer-id=ID`. It refuses missing or invalid values before the API call; an

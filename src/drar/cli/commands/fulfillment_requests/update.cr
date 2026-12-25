@@ -67,7 +67,7 @@ module Drar
         raise UsageError.new("fulfillment-requests update needs at least one field") if fields.empty?
 
         json = explain_not_found(NOT_FOUND_HINT) { options.client.update_fulfillment_request(id, fields) }
-        FulfillmentRequestRecords.single(options.formatter, output, json)
+        FulfillmentRequestRecords.single(options.client, options.formatter, output, json)
 
         EXIT_SUCCESS
       end

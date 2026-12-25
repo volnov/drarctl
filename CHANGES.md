@@ -26,6 +26,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   print-spec STL links, `fulfillment_reports` shipping/tracking details and a
   `quality_check` notice when the check was not passed. The curated
   fulfillment-request record shares these sections across its commands.
+- `fulfillment-requests get|create|update|cancel|archive` show the related
+  request's `print_specs` as the same curated section as `requests get` (and
+  in JSON/markdown), preferring embedded specs and otherwise reading
+  `/api/requests/<id>/print_specs` through the client cache.
 - `fulfillment-requests create` creates a fulfillment request from an existing
   request with a reserved quantity and optional print time and printer id
   (scope `manage:requests`), validates values and prints the created curated
@@ -392,6 +396,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - A bad `--format` is a usage error before any command reads or changes data,
   not only for lists.
+- Responses that vary only on `Origin` are cached, so
+  `/api/requests/<id>/print_specs` stays reusable.
 - `fulfillment-requests update` refuses a quality check comment longer than
   2000 characters before the API call.
 - `fulfillment-requests cancel`/`archive` and `fulfillment-reports

@@ -69,11 +69,12 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
     id : Int32,
     request_json : String,
     extra_json : String = "",
+    state : String = "approved",
   ) : Nil
     extra = extra_json.empty? ? "" : ", #{extra_json}"
     server.fulfillment_request_records.clear
     server.fulfillment_request_records << JSON.parse(
-      %({"id": #{id}, "state": "approved", "request": #{request_json}#{extra}, "reserved": 4, "printed": 2, "shipped": 1, "created_at": "2026-11-30T10:00:00Z", "updated_at": "2026-11-30T10:00:00Z"}),
+      %({"id": #{id}, "state": "#{state}", "request": #{request_json}#{extra}, "reserved": 4, "printed": 2, "shipped": 1, "created_at": "2026-11-30T10:00:00Z", "updated_at": "2026-11-30T10:00:00Z"}),
     )
   end
 
@@ -1306,6 +1307,510 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
       assert_includes output, "https://example.org/model-a.stl"
       assert_includes output, "model-b.stl"
       assert_includes output, "https://example.org/model-b.stl"
+    end
+  end
+
+  def test_get_text_renders_print_specs_with_details_and_filament_names
+    with_server do |server|
+      seed_fulfillment_request_with_request(server, 1090, %({"id": 77, "type": "print", "product": {"name_uk": "Patch"}}))
+      server.request_print_spec_records["77"] = [
+        JSON.parse(%({"name": "Detailed Spec", "quantity": 2, "print_weight": 12.5, "supports": false, "color": "any", "filament_type_ids": [2, 3], "nozzle_diameters": ["0.4", "0.6"], "layer_height": "0.2", "infill": "20%", "bottom_layers": "3", "top_layers": "4", "wall_lines_count": "2", "model_height": 50, "model_length": 100, "model_width": 60, "print_time": 120, "resolution": 200, "optimized": true, "post_processing_enabled": true, "post_processing_uk": "<p>Фарбування&nbsp;деталей</p>", "post_processing_en": "<b>Painting</b>", "product_infill_type_id": 7, "supports_weight": 3.5})),
+        JSON.parse(%({"id": 202, "name_uk": "Spec B", "nozzle_diameters": ["0.4"], "layer_height": "0.28", "stl_filename": "model-b.stl", "stl_file_url": "https://example.org/model-b.stl"})),
+      ]
+
+      code, output, error = run_cli(["fulfillment-requests", "get", "1090"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal 1, server.calls.count { |call| call.path == "/api/requests/77/print_specs" }
+      assert_equal [
+        "  - name: Detailed Spec",
+        "    quantity: 2",
+        "    print_details:",
+        "      print_weight: 12.5",
+        "      supports: false",
+        "      color: any",
+        "      filament_type_ids: ABS, PETG",
+        "      nozzle_diameters: 0.4, 0.6",
+        "      layer_height: 0.2",
+        "      infill: 20%",
+        "      bottom_layers: 3",
+        "      top_layers: 4",
+        "      wall_lines_count: 2",
+        "      model_height: 50",
+        "      model_length: 100",
+        "      model_width: 60",
+        "      print_time: 120",
+        "      resolution: 200",
+        "      optimized: true",
+        "      post_processing_enabled: true",
+        "      post_processing_uk: Фарбування деталей",
+        "      post_processing_en: Painting",
+        "      product_infill_type_id: 7",
+        "      supports_weight: 3.5",
+        "  - name: Spec B",
+        "    quantity:",
+        "    stl_filename: model-b.stl",
+        "    stl_file_url: https://example.org/model-b.stl",
+        "    print_details:",
+        "      nozzle_diameters: 0.4",
+        "      layer_height: 0.28",
+      ], section(output, "print_specs")
+      body = section(output, "print_specs")
+      body.try do |lines|
+        refute lines.any?(&.includes?("{"))
+        refute lines.any?(&.includes?("["))
+      end
+      refute_includes output, "product_print_specs"
+      assert_equal [
+        "  - stl_filename  model-b.stl",
+        "    stl_file_url  https://example.org/model-b.stl",
+      ], section(output, "stl_files")
+    end
+  end
+
+  def test_get_json_and_markdown_include_print_specs_strings
+    with_server do |server|
+      seed_fulfillment_request_with_request(server, 1091, %({"id": 77, "type": "print", "product": {"name_uk": "Patch"}}))
+      server.request_print_spec_records["77"] = [
+        JSON.parse(%({"name": "Spec A", "quantity": 2})),
+        JSON.parse(%({"name_uk": "Spec B", "quantity": 3})),
+        JSON.parse(%({"name": "Spec C"})),
+      ]
+
+      code, output, error = run_cli(["fulfillment-requests", "get", "1091", "--format=json"], api_env(server))
+      parsed = JSON.parse(output)
+
+      assert_equal 0, code
+      assert_empty error
+      assert parsed.as_h.has_key?("print_specs"), "missing print_specs key:\n#{output}"
+      assert_equal ["Spec A x 2", "Spec B x 3", "Spec C"], parsed["print_specs"].as_a.map(&.as_s)
+      assert_equal 1, server.calls.count { |call| call.path == "/api/requests/77/print_specs" }
+
+      code, output, error = run_cli(["fulfillment-requests", "get", "1091", "--format=markdown"], api_env(server))
+      lines = output.lines
+      headings = lines[0].split('|')[1...-1].map(&.strip)
+      cells = lines[2].split('|')[1...-1].map(&.strip)
+
+      assert_equal 0, code
+      assert_empty error
+      assert_includes headings, "print_specs"
+      assert_equal "Spec A x 2, Spec B x 3, Spec C", cells[headings.index("print_specs").not_nil!]
+      assert_equal 2, server.calls.count { |call| call.path == "/api/requests/77/print_specs" }
+    end
+  end
+
+  def test_get_prefers_embedded_print_specs_without_fetching
+    cases = [
+      {
+        request:     %({"id": 77, "type": "print", "product": {"name_uk": "Patch"}, "product_print_specs": [{"name": "Embedded A", "quantity": 2}]}),
+        request_id:  "77",
+        name:        "Embedded A",
+        json_string: "Embedded A x 2",
+      },
+      {
+        request:     %({"id": 78, "type": "print", "product": {"name_uk": "Patch"}, "print_specs": [{"name": "Embedded B", "quantity": 3}]}),
+        request_id:  "78",
+        name:        "Embedded B",
+        json_string: "Embedded B x 3",
+      },
+    ]
+
+    cases.each_with_index do |entry, index|
+      with_server do |server|
+        id = 1092 + index
+        seed_fulfillment_request_with_request(server, id, entry[:request])
+        server.request_print_spec_records[entry[:request_id]] = [
+          JSON.parse(%({"name": "Remote Spec", "quantity": 9})),
+        ]
+
+        code, output, error = run_cli(["fulfillment-requests", "get", "#{id}"], api_env(server))
+
+        assert_equal 0, code, entry[:request]
+        assert_empty error, entry[:request]
+        assert_includes output, entry[:name], entry[:request]
+        refute_includes output, "Remote Spec", entry[:request]
+        assert_equal 0, server.calls.count { |call| call.path == "/api/requests/#{entry[:request_id]}/print_specs" }, entry[:request]
+
+        code, output, error = run_cli(["fulfillment-requests", "get", "#{id}", "--format=json"], api_env(server))
+        parsed = JSON.parse(output)
+
+        assert_equal 0, code, entry[:request]
+        assert_empty error, entry[:request]
+        assert parsed.as_h.has_key?("print_specs"), "missing print_specs key:\n#{output}"
+        assert_equal [entry[:json_string]], parsed["print_specs"].as_a.map(&.as_s), entry[:request]
+        assert_equal 0, server.calls.count { |call| call.path == "/api/requests/#{entry[:request_id]}/print_specs" }, entry[:request]
+      end
+    end
+  end
+
+  def test_get_uses_embedded_empty_print_specs_array_without_fetching
+    cases = [
+      {request: %({"id": 77, "type": "print", "product": {"name_uk": "Patch"}, "product_print_specs": []}), request_id: "77"},
+      {request: %({"id": 78, "type": "print", "product": {"name_uk": "Patch"}, "print_specs": []}), request_id: "78"},
+    ]
+
+    cases.each_with_index do |entry, index|
+      with_server do |server|
+        id = 1094 + index
+        seed_fulfillment_request_with_request(server, id, entry[:request])
+        server.request_print_spec_records[entry[:request_id]] = [
+          JSON.parse(%({"name": "Unexpected Spec", "quantity": 1})),
+        ]
+
+        code, output, error = run_cli(["fulfillment-requests", "get", "#{id}"], api_env(server))
+
+        assert_equal 0, code, entry[:request]
+        assert_empty error, entry[:request]
+        refute_includes output, "Unexpected Spec", entry[:request]
+        refute_includes output, "print_specs", entry[:request]
+        assert_equal 0, server.calls.count { |call| call.path == "/api/requests/#{entry[:request_id]}/print_specs" }, entry[:request]
+
+        code, output, error = run_cli(["fulfillment-requests", "get", "#{id}", "--format=json"], api_env(server))
+        parsed = JSON.parse(output)
+
+        assert_equal 0, code, entry[:request]
+        assert_empty error, entry[:request]
+        refute parsed.as_h.has_key?("print_specs"), entry[:request]
+        assert_equal 0, server.calls.count { |call| call.path == "/api/requests/#{entry[:request_id]}/print_specs" }, entry[:request]
+
+        code, output, error = run_cli(["fulfillment-requests", "get", "#{id}", "--format=markdown"], api_env(server))
+
+        assert_equal 0, code, entry[:request]
+        assert_empty error, entry[:request]
+        refute_includes output, "print_specs", entry[:request]
+        assert_equal 0, server.calls.count { |call| call.path == "/api/requests/#{entry[:request_id]}/print_specs" }, entry[:request]
+      end
+    end
+  end
+
+  def test_get_omits_malformed_embedded_print_specs_in_all_formats_without_fetching
+    request_json = %({"id": 77, "type": "print", "product": {"name_uk": "Patch"}, "product_print_specs": ["not-a-spec", {"quantity": 9}, {"name_uk": {"x": 1}}]})
+
+    with_server do |server|
+      seed_fulfillment_request_with_request(server, 1096, request_json)
+      server.request_print_spec_records["77"] = [
+        JSON.parse(%({"name": "Unexpected Spec", "quantity": 1})),
+      ]
+
+      code, output, error = run_cli(["fulfillment-requests", "get", "1096"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      refute_includes output, "print_specs"
+      refute_includes output, "Unexpected Spec"
+      assert_equal 0, server.calls.count { |call| call.path == "/api/requests/77/print_specs" }
+
+      code, output, error = run_cli(["fulfillment-requests", "get", "1096", "--format=json"], api_env(server))
+      parsed = JSON.parse(output)
+
+      assert_equal 0, code
+      assert_empty error
+      refute parsed.as_h.has_key?("print_specs")
+      assert_equal 0, server.calls.count { |call| call.path == "/api/requests/77/print_specs" }
+
+      code, output, error = run_cli(["fulfillment-requests", "get", "1096", "--format=markdown"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      refute_includes output, "print_specs"
+      assert_equal 0, server.calls.count { |call| call.path == "/api/requests/77/print_specs" }
+    end
+  end
+
+  def test_get_fetches_print_specs_when_embedded_value_is_not_an_array
+    ["null", %("nope"), "{}"].each_with_index do |value, index|
+      with_server do |server|
+        id = 1097 + index
+        request_json = %({"id": 77, "type": "print", "product": {"name_uk": "Patch"}, "product_print_specs": #{value}})
+        seed_fulfillment_request_with_request(server, id, request_json)
+        server.request_print_spec_records["77"] = [
+          JSON.parse(%({"name": "Fetched Spec", "quantity": 4})),
+        ]
+
+        code, output, error = run_cli(["fulfillment-requests", "get", "#{id}"], api_env(server))
+
+        assert_equal 0, code, request_json
+        assert_empty error, request_json
+        assert_equal [
+          "  - name: Fetched Spec",
+          "    quantity: 4",
+          "    print_details:",
+        ], section(output, "print_specs"), request_json
+        assert_equal 1, server.calls.count { |call| call.path == "/api/requests/77/print_specs" }, request_json
+      end
+    end
+  end
+
+  def test_get_ignores_missing_print_type_and_request_id
+    cases = [
+      %({"id": 77, "product": {"name_uk": "Patch"}}),
+      %({"id": 77, "type": "plastic", "product": {"name_uk": "Patch"}}),
+      %({"type": "print", "product": {"name_uk": "Patch"}}),
+    ]
+
+    cases.each_with_index do |request_json, index|
+      with_server do |server|
+        id = 1100 + index
+        seed_fulfillment_request_with_request(server, id, request_json)
+        server.request_print_spec_records["77"] = [
+          JSON.parse(%({"name": "Unexpected Spec", "quantity": 1})),
+        ]
+
+        code, output, error = run_cli(["fulfillment-requests", "get", "#{id}"], api_env(server))
+
+        assert_equal 0, code, request_json
+        assert_empty error, request_json
+        refute_includes output, "print_specs", request_json
+        refute_includes output, "Unexpected Spec", request_json
+        assert_equal 0, server.calls.count { |call| call.path == "/api/requests/77/print_specs" }, request_json
+
+        code, output, error = run_cli(["fulfillment-requests", "get", "#{id}", "--format=json"], api_env(server))
+        parsed = JSON.parse(output)
+
+        assert_equal 0, code, request_json
+        assert_empty error, request_json
+        refute parsed.as_h.has_key?("print_specs"), request_json
+        assert_equal 0, server.calls.count { |call| call.path == "/api/requests/77/print_specs" }, request_json
+
+        code, output, error = run_cli(["fulfillment-requests", "get", "#{id}", "--format=markdown"], api_env(server))
+
+        assert_equal 0, code, request_json
+        assert_empty error, request_json
+        refute_includes output, "print_specs", request_json
+        assert_equal 0, server.calls.count { |call| call.path == "/api/requests/77/print_specs" }, request_json
+      end
+    end
+  end
+
+  def test_get_omits_print_specs_when_nested_request_is_missing
+    with_server do |server|
+      server.fulfillment_request_records.clear
+      server.fulfillment_request_records << JSON.parse(
+        %({"id": 1103, "state": "approved", "reserved": 4, "printed": 2, "shipped": 1, "created_at": "2026-11-30T10:00:00Z", "updated_at": "2026-11-30T10:00:00Z"}),
+      )
+
+      code, output, error = run_cli(["fulfillment-requests", "get", "1103"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_includes output, "1103"
+      refute_includes output, "print_specs"
+      refute server.calls.any?(&.path.ends_with?("/print_specs"))
+
+      code, output, error = run_cli(["fulfillment-requests", "get", "1103", "--format=json"], api_env(server))
+      parsed = JSON.parse(output)
+
+      assert_equal 0, code
+      assert_empty error
+      refute parsed.as_h.has_key?("print_specs")
+      refute server.calls.any?(&.path.ends_with?("/print_specs"))
+
+      code, output, error = run_cli(["fulfillment-requests", "get", "1103", "--format=markdown"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      refute_includes output, "print_specs"
+      refute server.calls.any?(&.path.ends_with?("/print_specs"))
+    end
+  end
+
+  def test_get_treats_print_specs_endpoint_404_as_empty_in_all_formats
+    with_server do |server|
+      seed_fulfillment_request_with_request(server, 1104, %({"id": 78, "type": "print", "product": {"name_uk": "Patch"}}))
+
+      code, output, error = run_cli(["fulfillment-requests", "get", "1104"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_includes output, "Patch"
+      refute_includes output, "print_specs"
+      assert_equal 1, server.calls.count { |call| call.path == "/api/requests/78/print_specs" }
+
+      code, output, error = run_cli(["fulfillment-requests", "get", "1104", "--format=json"], api_env(server))
+      parsed = JSON.parse(output)
+
+      assert_equal 0, code
+      assert_empty error
+      refute parsed.as_h.has_key?("print_specs")
+      assert_equal 2, server.calls.count { |call| call.path == "/api/requests/78/print_specs" }
+
+      code, output, error = run_cli(["fulfillment-requests", "get", "1104", "--format=markdown"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      refute_includes output, "print_specs"
+      assert_equal 3, server.calls.count { |call| call.path == "/api/requests/78/print_specs" }
+    end
+  end
+
+  def test_get_reuses_cached_print_specs_between_runs
+    with_server do |server|
+      seed_fulfillment_request_with_request(server, 1105, %({"id": 77, "type": "print", "product": {"name_uk": "Patch"}}))
+      server.request_print_spec_records["77"] = [
+        JSON.parse(%({"name": "Cached Spec", "quantity": 2})),
+      ]
+      headers = HTTP::Headers.new
+      headers["Cache-Control"] = "max-age=60"
+      headers["Vary"] = "origin"
+      server.path_headers["/api/requests/77/print_specs"] = headers
+
+      2.times do
+        code, output, error = run_cli(["fulfillment-requests", "get", "1105"], api_env(server))
+
+        assert_equal 0, code
+        assert_empty error
+        assert_includes output, "Cached Spec"
+        assert_equal [
+          "  - name: Cached Spec",
+          "    quantity: 2",
+          "    print_details:",
+        ], section(output, "print_specs")
+      end
+
+      assert_equal 1, server.calls.count { |call| call.path == "/api/requests/77/print_specs" }
+    end
+  end
+
+  def test_update_surfaces_fetched_print_specs_in_all_formats
+    ["text", "json", "markdown"].each do |output_format|
+      with_server do |server|
+        seed_fulfillment_request_with_request(server, 1106, %({"id": 77, "type": "print", "product": {"name_uk": "Patch"}}))
+        server.request_print_spec_records["77"] = [
+          JSON.parse(%({"name": "Update Spec", "quantity": 2, "filament_type_ids": [2, 3]})),
+        ]
+        args = ["fulfillment-requests", "update", "1106", "--reserved=5"]
+        args << "--format=#{output_format}" unless output_format == "text"
+
+        code, output, error = run_cli(args, api_env(server))
+
+        assert_equal 0, code, output_format
+        assert_empty error, output_format
+        assert server.calls.any? { |call| call.method == "PUT" && call.path == "/api/fulfillment_requests/1106" }, output_format
+        assert_equal 1, server.calls.count { |call| call.path == "/api/requests/77/print_specs" }, output_format
+        case output_format
+        when "text"
+          assert_includes output, "reserved    5", output_format
+          assert_equal [
+            "  - name: Update Spec",
+            "    quantity: 2",
+            "    print_details:",
+            "      filament_type_ids: ABS, PETG",
+          ], section(output, "print_specs"), output_format
+        when "json"
+          parsed = JSON.parse(output)
+          assert parsed.as_h.has_key?("print_specs"), "missing print_specs key:\n#{output}"
+          assert_equal ["Update Spec x 2"], parsed["print_specs"].as_a.map(&.as_s), output_format
+        when "markdown"
+          lines = output.lines
+          headings = lines[0].split('|')[1...-1].map(&.strip)
+          cells = lines[2].split('|')[1...-1].map(&.strip)
+          assert_includes headings, "print_specs", output_format
+          assert_equal "Update Spec x 2", cells[headings.index("print_specs").not_nil!], output_format
+        end
+      end
+    end
+  end
+
+  def test_update_treats_print_specs_404_as_empty
+    with_server do |server|
+      seed_fulfillment_request_with_request(server, 1107, %({"id": 404, "type": "print", "product": {"name_uk": "Patch"}}))
+
+      code, output, error = run_cli(["fulfillment-requests", "update", "1107", "--reserved=5"], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_includes output, "reserved    5"
+      refute_includes output, "print_specs"
+      assert_equal 1, server.calls.count { |call| call.path == "/api/requests/404/print_specs" }
+    end
+  end
+
+  def test_cancel_surfaces_embedded_print_specs_in_all_formats
+    ["text", "json", "markdown"].each do |output_format|
+      with_server do |server|
+        seed_fulfillment_request_with_request(
+          server,
+          1108,
+          %({"id": 78, "type": "print", "product": {"name_uk": "Patch"}, "product_print_specs": [{"name": "Cancel Spec", "quantity": 3}]}),
+          state: "accepted",
+        )
+        server.request_print_spec_records["78"] = [
+          JSON.parse(%({"name": "Remote Spec", "quantity": 9})),
+        ]
+        args = ["fulfillment-requests", "cancel", "1108"]
+        args << "--format=#{output_format}" unless output_format == "text"
+
+        code, output, error = run_cli(args, api_env(server))
+
+        assert_equal 0, code, output_format
+        assert_empty error, output_format
+        assert server.calls.any? { |call| call.method == "POST" && call.path == "/api/fulfillment_requests/1108/cancel" }, output_format
+        assert_equal 0, server.calls.count { |call| call.path == "/api/requests/78/print_specs" }, output_format
+        refute_includes output, "Remote Spec", output_format
+        case output_format
+        when "text"
+          assert_equal [
+            "  - name: Cancel Spec",
+            "    quantity: 3",
+            "    print_details:",
+          ], section(output, "print_specs"), output_format
+        when "json"
+          parsed = JSON.parse(output)
+          assert parsed.as_h.has_key?("print_specs"), "missing print_specs key:\n#{output}"
+          assert_equal ["Cancel Spec x 3"], parsed["print_specs"].as_a.map(&.as_s), output_format
+        when "markdown"
+          lines = output.lines
+          headings = lines[0].split('|')[1...-1].map(&.strip)
+          cells = lines[2].split('|')[1...-1].map(&.strip)
+          assert_includes headings, "print_specs", output_format
+          assert_equal "Cancel Spec x 3", cells[headings.index("print_specs").not_nil!], output_format
+        end
+      end
+    end
+  end
+
+  def test_archive_surfaces_embedded_print_specs_in_all_formats
+    ["text", "json", "markdown"].each do |output_format|
+      with_server do |server|
+        seed_fulfillment_request_with_request(
+          server,
+          1109,
+          %({"id": 79, "type": "print", "product": {"name_uk": "Patch"}, "print_specs": [{"name": "Archive Spec", "quantity": 4}]}),
+          state: "accepted",
+        )
+        server.request_print_spec_records["79"] = [
+          JSON.parse(%({"name": "Remote Spec", "quantity": 9})),
+        ]
+        args = ["fulfillment-requests", "archive", "1109"]
+        args << "--format=#{output_format}" unless output_format == "text"
+
+        code, output, error = run_cli(args, api_env(server))
+
+        assert_equal 0, code, output_format
+        assert_empty error, output_format
+        assert server.calls.any? { |call| call.method == "PUT" && call.path == "/api/fulfillment_requests/1109" }, output_format
+        assert_equal 0, server.calls.count { |call| call.path == "/api/requests/79/print_specs" }, output_format
+        refute_includes output, "Remote Spec", output_format
+        case output_format
+        when "text"
+          assert_equal [
+            "  - name: Archive Spec",
+            "    quantity: 4",
+            "    print_details:",
+          ], section(output, "print_specs"), output_format
+        when "json"
+          parsed = JSON.parse(output)
+          assert parsed.as_h.has_key?("print_specs"), "missing print_specs key:\n#{output}"
+          assert_equal ["Archive Spec x 4"], parsed["print_specs"].as_a.map(&.as_s), output_format
+        when "markdown"
+          lines = output.lines
+          headings = lines[0].split('|')[1...-1].map(&.strip)
+          cells = lines[2].split('|')[1...-1].map(&.strip)
+          assert_includes headings, "print_specs", output_format
+          assert_equal "Archive Spec x 4", cells[headings.index("print_specs").not_nil!], output_format
+        end
+      end
     end
   end
 
@@ -2726,6 +3231,7 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
       assert_empty error
       assert_equal ["POST"], server.calls.map(&.method)
       assert_equal "/api/fulfillment_requests", server.calls.last.path
+      refute server.calls.any? { |call| call.path == "/api/requests/1/print_specs" }
 
       stored = server.fulfillment_request_records.last
       created_at = stored["created_at"].as_s
@@ -2744,7 +3250,16 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
         created_at  #{created_at}
         updated_at  #{updated_at}
         TEXT
-      assert_equal "#{expected}\n", output
+      lines = output.lines
+      assert_equal expected.lines, lines.first(expected.lines.size)
+      assert_equal [
+        "  - name: Tourniquet",
+        "    quantity: 4",
+        "    print_details:",
+        "  - name: Patch",
+        "    quantity: 6",
+        "    print_details:",
+      ], section(output, "print_specs")
     end
   end
 
@@ -2763,7 +3278,10 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
 
       assert_equal 0, code
       assert_empty error
-      assert_equal %w[id state request product reserved printed shipped created_at updated_at], parsed.as_h.keys
+      keys = parsed.as_h.keys
+      assert_includes keys, "print_specs"
+      assert_equal %w[id state request product reserved printed shipped created_at updated_at], keys.reject { |key| key == "print_specs" }
+      assert_equal ["Tourniquet x 4", "Patch x 6"], parsed["print_specs"].as_a.map(&.as_s)
       assert_equal "11", parsed["id"].as_s
       assert_equal "application", parsed["state"].as_s
       assert_equal "1", parsed["request"].as_s
@@ -2773,6 +3291,7 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
       assert_equal "0", parsed["shipped"].as_s
       assert_equal created_at, parsed["created_at"].as_s
       assert_equal updated_at, parsed["updated_at"].as_s
+      refute server.calls.any? { |call| call.path == "/api/requests/1/print_specs" }
     end
   end
 
@@ -2783,21 +3302,26 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
         api_env(server),
       )
       lines = output.chomp.split("\n")
+      headings = lines[0].split("|")[1...-1].map(&.strip)
+      cells = lines[2].split("|")[1...-1].map(&.strip)
+      fields = {} of String => String
+      headings.each_with_index { |heading, index| fields[heading] = cells[index] }
 
       assert_equal 0, code
       assert_empty error
       assert_equal 3, lines.size
-      assert_includes lines[0], "| id "
-      assert_includes lines[0], "| state "
-      assert_includes lines[0], "| request "
-      assert_includes lines[0], "| product "
-      assert_includes lines[0], "| reserved "
-      assert_includes lines[0], "| printed "
-      assert_includes lines[0], "| shipped "
-      assert_includes lines[0], "| created_at "
-      assert_includes lines[0], "| updated_at "
-      assert_includes lines[2], "| 11  | application | 1       | Tourniquet |        5 |       0 |       0 |"
+      assert_includes headings, "print_specs"
+      assert_equal %w[id state request product reserved printed shipped created_at updated_at], headings.reject { |heading| heading == "print_specs" }
+      assert_equal "11", fields["id"]
+      assert_equal "application", fields["state"]
+      assert_equal "1", fields["request"]
+      assert_equal "Tourniquet", fields["product"]
+      assert_equal "5", fields["reserved"]
+      assert_equal "0", fields["printed"]
+      assert_equal "0", fields["shipped"]
+      assert_equal "Tourniquet x 4, Patch x 6", fields["print_specs"]
       refute_includes lines[0], "variant"
+      refute server.calls.any? { |call| call.path == "/api/requests/1/print_specs" }
 
       get_code, get_output, get_error = run_cli(
         ["fulfillment-requests", "get", "11", "--format=markdown"],
@@ -2941,7 +3465,9 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
 
       assert_equal 0, code
       assert_empty error
-      body = JSON.parse(server.calls.last.body.not_nil!)
+      post = server.calls.find { |call| call.method == "POST" && call.path == "/api/fulfillment_requests" }
+      refute_nil post
+      body = JSON.parse(post.not_nil!.body.not_nil!)
       assert_equal 2147483648_i64, body["request_id"].as_i64
       assert_equal 2147483648_i64, server.fulfillment_request_records.last["request_id"].as_i64
       assert_includes output, "request     2147483648"

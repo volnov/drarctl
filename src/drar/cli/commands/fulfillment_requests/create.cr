@@ -54,7 +54,7 @@ module Drar
         fields = create_fields(request, quantity, options)
 
         json = explain_not_found(NOT_FOUND_HINT) { options.client.create_fulfillment_request(fields) }
-        FulfillmentRequestRecords.single(options.formatter, output, json)
+        FulfillmentRequestRecords.single(options.client, options.formatter, output, json)
 
         EXIT_SUCCESS
       end

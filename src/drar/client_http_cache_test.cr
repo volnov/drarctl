@@ -492,6 +492,21 @@ class ClientHttpCacheTest < Minitest::Test
     end
   end
 
+  def test_a_vary_on_origin_is_reused
+    Drar::Fake::Server.run do |server|
+      server.path_headers["/api/requests"] =
+        headers(cache_control: "max-age=60", vary: "origin")
+      shared = cache
+
+      first = client(server, shared).requests
+      second = client(server, shared).requests
+
+      assert_equal first.records.map(&.to_json), second.records.map(&.to_json)
+      assert_equal [1, 2], second.records.map(&.["id"].as_i)
+      assert_equal 1, calls(server, "/api/requests")
+    end
+  end
+
   # --- Revalidation headers ----------------------------------------------
 
   def test_a_304_with_no_store_drops_the_entry

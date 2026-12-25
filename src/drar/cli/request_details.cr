@@ -15,6 +15,33 @@ module Drar
         audio_pressman_instruction_file
       ]
 
+      # The print spec detail fields shown under each spec, in reading order.
+      PRINT_SPEC_DETAIL_FIELDS = %w[
+        print_weight supports color filament_type_ids nozzle_diameters
+        layer_height infill bottom_layers top_layers wall_lines_count
+        model_height model_length model_width print_time resolution
+        optimized post_processing_enabled post_processing_uk
+        post_processing_en product_infill_type_id supports_weight
+      ]
+
+      # Filament type names from drar-api `FilamentType::SEED_DATA`.
+      FILAMENT_TYPES = {
+         1_i64 => "PLA",
+         2_i64 => "ABS",
+         3_i64 => "PETG",
+         5_i64 => "TPU",
+         8_i64 => "NYLON",
+         9_i64 => "ABS-Like",
+        10_i64 => "Standard",
+        11_i64 => "Standard +",
+        12_i64 => "Tough",
+        13_i64 => "High Dimension",
+        14_i64 => "Nylon-like",
+        15_i64 => "Rubber-like",
+        16_i64 => "High-Temp",
+        17_i64 => "LW-PLA",
+      }
+
       # The readable request description: Ukrainian when it has visible text,
       # then English. Legacy `description` is never used.
       def description_text(request : JSON::Any?) : String?
@@ -141,7 +168,7 @@ module Drar
 
       # The detail keys leave the flat text table and read as sections.
       def drop_fields(record : Record) : Nil
-        keys = DESCRIPTION_KEYS + INSTRUCTION_KEYS + %w[quality_check_passed fulfillment_reports stl_files]
+        keys = DESCRIPTION_KEYS + INSTRUCTION_KEYS + %w[quality_check_passed fulfillment_reports stl_files print_specs]
         keys.each { |key| record.delete(key) }
       end
 
@@ -172,6 +199,28 @@ module Drar
         output.puts heading("stl_files", color)
         formatter = TextFormatter.new
         blocks.each { |block| print_block(output, block, formatter, color) }
+      end
+
+      # Writes the `print_specs` section: one indented block per spec with its
+      # name, quantity, optional STL lines and print details.
+      def print_print_specs(output : IO, entries : Array(JSON::Any), color : Bool) : Nil
+        print_entries = entries.select do |entry|
+          !Fields.print_spec_parts(entry).nil? || has_stl_fields?(entry)
+        end
+        return if print_entries.empty?
+
+        output.puts heading("print_specs", color)
+        print_entries.each { |entry| print_print_spec(output, entry, color) }
+      end
+
+      # The display name of a filament type id or raw value.
+      def filament_type_name(item : JSON::Any) : String
+        id = item.as_i64? || item.as_s?.try(&.to_i64?)
+        if id
+          return FILAMENT_TYPES[id]? || id.to_s
+        end
+
+        Fields.scalar(item) || item.to_json
       end
 
       # Writes the `fulfillment_reports` section with shipping and tracking
@@ -335,6 +384,73 @@ module Drar
           styled_value = color ? formatter.style_cell(name, text) : text
           output.puts "  #{prefix}#{formatter.ljust_visible(styled_key, width)}  #{styled_value}"
         end
+      end
+
+      private def print_print_spec(output : IO, entry : JSON::Any, color : Bool) : Nil
+        parts = Fields.print_spec_parts(entry)
+        if parts
+          output.puts "  - #{styled_label("name", color)}: #{parts[:label]}"
+          quantity = parts[:quantity]
+          suffix = quantity ? " #{quantity}" : ""
+          output.puts "    #{styled_label("quantity", color)}:#{suffix}"
+          print_stl_lines(output, entry, color)
+        else
+          print_stl_only_spec(output, entry, color) || return
+        end
+        output.puts "    #{styled_label("print_details", color)}:"
+        hash = entry.as_h?
+        return unless hash
+
+        PRINT_SPEC_DETAIL_FIELDS.each do |field|
+          value = spec_detail_value(field, hash[field]?)
+          next unless value
+
+          styled = color ? TextFormatter.new.style_cell(field, value) : value
+          output.puts "      #{styled_label(field, color)}: #{styled}"
+        end
+      end
+
+      private def print_stl_lines(output : IO, entry : JSON::Any, color : Bool) : Nil
+        {"stl_filename", "stl_file_url"}.each do |key|
+          value = Fields.text_field(entry, key)
+          next unless value
+
+          output.puts "    #{styled_label(key, color)}: #{value}"
+        end
+      end
+
+      private def print_stl_only_spec(output : IO, entry : JSON::Any, color : Bool) : Bool
+        filename = Fields.text_field(entry, "stl_filename")
+        url = Fields.text_field(entry, "stl_file_url")
+        return false unless filename || url
+
+        output.puts "    #{styled_label("stl_filename", color)}: #{filename}" if filename
+        output.puts "    #{styled_label("stl_file_url", color)}: #{url}" if url
+        true
+      end
+
+      private def styled_label(label : String, color : Bool) : String
+        color ? "#{TextFormatter::KEY}#{label}#{TextFormatter::RESET}" : label
+      end
+
+      private def spec_detail_value(field : String, value : JSON::Any?) : String?
+        return unless value
+
+        text = if array = value.as_a?
+                 if field == "filament_type_ids"
+                   array.map { |item| filament_type_name(item) }.join(", ")
+                 else
+                   array.compact_map { |item| Fields.scalar(item) || item.to_json }.join(", ")
+                 end
+               else
+                 Fields.scalar(value) || value.to_json
+               end
+        text = sanitize_html(text) if field == "post_processing_uk" || field == "post_processing_en"
+        text unless text.empty?
+      end
+
+      private def sanitize_html(text : String) : String
+        text.gsub(/<[^>]*>/, "").gsub(/&nbsp;/i, " ").strip
       end
 
       private def heading(title : String, color : Bool) : String

@@ -25,7 +25,7 @@ module Drar
       def run(options : Options, output : IO) : Int32
         id = id_argument(options)
         json = explain_not_found(NOT_FOUND_HINT) { options.client.archive_fulfillment_request(id) }
-        FulfillmentRequestRecords.single(options.formatter, output, json)
+        FulfillmentRequestRecords.single(options.client, options.formatter, output, json)
 
         EXIT_SUCCESS
       end
