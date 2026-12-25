@@ -83,6 +83,7 @@ class CLICommandsListArgumentsTest < Minitest::Test
     {["fulfillment-requests", "list"], "--day-start"},
     {["fulfillment-requests", "list"], "--day-finish"},
     {["fulfillment-reports", "list"], "--limit"},
+    {["fulfillment-reports", "list"], "--fulfillment-request-id"},
     {["fulfillment-reports", "list"], "--day-start"},
     {["fulfillment-reports", "list"], "--day-finish"},
     {["printers", "list"], "--limit"},
@@ -491,8 +492,25 @@ class CLICommandsListArgumentsTest < Minitest::Test
       {"--sort=-created_at", "sort", "-created_at"},
       {"--sort=created_at,-id", "sort", "created_at,-id"},
       {"--day-start=2025-05-01", "day_start", "2025-05-01"},
+      {"--fulfillment-request-id=10", "fulfillment_request_id", "10"},
     ].each do |flag, name, value|
       assert_query(["fulfillment-reports", "list", flag], defaults({name => value}))
+    end
+  end
+
+  def test_fulfillment_reports_fulfillment_request_id_accepts_an_id_larger_than_int32
+    assert_query(
+      ["fulfillment-reports", "list", "--fulfillment-request-id=2147483648"],
+      defaults({"fulfillment_request_id" => "2147483648"}),
+    )
+  end
+
+  def test_fulfillment_reports_fulfillment_request_id_refuses_invalid_values
+    {"0", "-1", "abc", "1.5"}.each do |value|
+      assert_usage(
+        ["fulfillment-reports", "list", "--fulfillment-request-id=#{value}"],
+        "--fulfillment-request-id needs a positive number",
+      )
     end
   end
 
@@ -547,6 +565,7 @@ class CLICommandsListArgumentsTest < Minitest::Test
       "--sort=SORT",
       "--day-start=DATE",
       "--day-finish=DATE",
+      "--fulfillment-request-id=ID",
     ].each { |flag| assert_includes output, flag }
   end
 

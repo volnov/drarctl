@@ -166,6 +166,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   narrows the records locally.
 - `notifications list --unread` takes an optional boolean, and `notifications
   read` prints its record under `id` instead of `user_notification_id`.
+- `fulfillment-requests get|create|update|cancel|archive` show related
+  fulfillment reports from `fulfillment_reports`, or fetch them from
+  `/api/fulfillment_reports?fulfillment_request_id=<id>` when the payload omits
+  the field. Related reports keep useful scalar fields and tracking entries,
+  dropping nested request and product payloads. Text renders each report as a
+  nested block, markdown adds a `fulfillment_reports` report table, JSON keeps
+  the reports, and no reports omits the section. `fulfillment-reports list`
+  takes `--fulfillment-request-id=ID` and filters locally too; creating or
+  updating a report invalidates the cached fulfillment-request detail.
 - `fulfillment-reports get`, `create` and `update` print nested resources
   (fulfillment request, request, request product, images, quality checks and
   tracking entries) as titled sections in text output instead of raw JSON.

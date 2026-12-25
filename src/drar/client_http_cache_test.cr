@@ -397,6 +397,55 @@ class ClientHttpCacheTest < Minitest::Test
     end
   end
 
+  def test_creating_a_fulfillment_report_invalidates_related_request_and_report_cache
+    Drar::Fake::Server.run do |server|
+      server.path_headers["/api/fulfillment_requests/10"] = cache_control("max-age=60")
+      server.path_headers["/api/fulfillment_reports"] = cache_control("max-age=60")
+      api = client(server, cache)
+      filters = {"fulfillment_request_id" => "10"}
+
+      first_detail = api.fulfillment_request(10)
+      first_list = api.fulfillment_reports(filters: filters)
+      assert_equal first_detail.to_json, api.fulfillment_request(10).to_json
+      assert_equal first_list.total_count, api.fulfillment_reports(filters: filters).total_count
+      assert_equal 1, calls(server, "/api/fulfillment_requests/10", method: "GET")
+      assert_equal 1, calls(server, "/api/fulfillment_reports", method: "GET")
+
+      api.create_fulfillment_report({"fulfillment_request_id" => 10, "quantity_sent" => 5})
+
+      after_list = api.fulfillment_reports(filters: filters)
+      api.fulfillment_request(10)
+
+      assert_equal 2, calls(server, "/api/fulfillment_requests/10", method: "GET")
+      assert_equal 2, calls(server, "/api/fulfillment_reports", method: "GET")
+      assert_equal first_list.total_count + 1, after_list.total_count
+    end
+  end
+
+  def test_updating_a_fulfillment_report_invalidates_related_request_and_report_cache
+    Drar::Fake::Server.run do |server|
+      server.path_headers["/api/fulfillment_requests/10"] = cache_control("max-age=60")
+      server.path_headers["/api/fulfillment_reports"] = cache_control("max-age=60")
+      api = client(server, cache)
+      filters = {"fulfillment_request_id" => "10"}
+
+      api.fulfillment_request(10)
+      api.fulfillment_reports(filters: filters)
+      assert_equal 1, calls(server, "/api/fulfillment_requests/10", method: "GET")
+      assert_equal 1, calls(server, "/api/fulfillment_reports", method: "GET")
+
+      api.update_fulfillment_report(20, {"quantity_sent" => 7})
+
+      after_list = api.fulfillment_reports(filters: filters)
+      api.fulfillment_request(10)
+
+      assert_equal 2, calls(server, "/api/fulfillment_requests/10", method: "GET")
+      assert_equal 2, calls(server, "/api/fulfillment_reports", method: "GET")
+      updated = after_list.records.find { |record| record["id"].as_i == 20 }.not_nil!
+      assert_equal 7, updated["quantity_sent"].as_i
+    end
+  end
+
   def test_a_mutation_keeps_an_unrelated_cached_entry
     Drar::Fake::Server.run do |server|
       server.path_headers[Drar::Client::REQUESTS_PATH] = cache_control("max-age=60")

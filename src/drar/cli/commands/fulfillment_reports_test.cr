@@ -2,6 +2,7 @@ require "http/server"
 require "json"
 require "minitest/autorun"
 require "socket"
+require "uri"
 
 require "../../cli"
 require "../test_helper"
@@ -268,19 +269,21 @@ class CLICommandsFulfillmentReportsTest < Minitest::Test
     with_server do |server|
       code, output, error = run_cli(["fulfillment-reports", "get", "20"], api_env(server))
 
-      expected = <<-TEXT
+      scalars = <<-TEXT
         id               20
         quantity_sent    2
         ttn              20450000000000
         shipping_method  np
         created_at       2026-11-30T12:00:00Z
-        request
-          id  1
         TEXT
 
       assert_equal 0, code
-      assert_equal "#{expected}\n", output
       assert_empty error
+      assert_equal scalars.lines, output.lines.first(scalars.lines.size)
+      assert_equal ["  id  1"], section(output, "request")
+      assert_equal ["  id  10"], section(output, "fulfillment_request")
+      refute_includes output, %({"id":1})
+      refute_includes output, %({"id":10})
       assert_equal "#{Drar::Client::FULFILLMENT_REPORTS_PATH}/20", server.calls.last.path
     end
   end
@@ -296,6 +299,7 @@ class CLICommandsFulfillmentReportsTest < Minitest::Test
       assert_equal 0, code
       assert_equal "20", parsed["id"].as_s
       assert_equal %({"id":1}), parsed["request"].as_s
+      assert_equal %({"id":10}), parsed["fulfillment_request"].as_s
       assert_equal "20450000000000", parsed["ttn"].as_s
       assert_equal "np", parsed["shipping_method"].as_s
     end
@@ -314,10 +318,107 @@ class CLICommandsFulfillmentReportsTest < Minitest::Test
       assert_equal 3, lines.size
       headings = markdown_cells(lines[0])
       cells = markdown_cells(lines[2])
-      assert_equal %w[id request quantity_sent ttn shipping_method created_at], headings
-      assert_equal "20", cells[0]
+      assert_equal %w[id request quantity_sent ttn shipping_method created_at fulfillment_request].sort, headings.sort
+      assert_equal "20", cells[headings.index("id").not_nil!]
       assert_equal %({"id":1}), cells[headings.index("request").not_nil!]
+      assert_equal "2", cells[headings.index("quantity_sent").not_nil!]
       assert_equal "20450000000000", cells[headings.index("ttn").not_nil!]
+      assert_equal "np", cells[headings.index("shipping_method").not_nil!]
+      assert_equal "2026-11-30T12:00:00Z", cells[headings.index("created_at").not_nil!]
+      assert_equal %({"id":10}), cells[headings.index("fulfillment_request").not_nil!]
+    end
+  end
+
+  def test_list_filters_by_fulfillment_request_id_matching_top_level_or_nested
+    with_server do |server|
+      server.fulfillment_report_records.clear
+      server.fulfillment_report_records << JSON.parse(%({"id": 30, "fulfillment_request_id": 10, "request": {"id": 1}, "quantity_sent": 1, "ttn": "20450000000030", "shipping_method": "np", "created_at": "2026-12-01T00:00:00Z"}))
+      server.fulfillment_report_records << JSON.parse(%({"id": 31, "fulfillment_request": {"id": 11}, "request": {"id": 2}, "quantity_sent": 2, "ttn": "20450000000031", "shipping_method": "np", "created_at": "2026-12-02T00:00:00Z"}))
+      server.fulfillment_report_records << JSON.parse(%({"id": 32, "fulfillment_request": {"id": 10}, "request": {"id": 1}, "quantity_sent": 3, "ttn": "20450000000032", "shipping_method": "datn", "created_at": "2026-12-03T00:00:00Z"}))
+      server.fulfillment_report_records << JSON.parse(%({"id": 33, "fulfillment_request_id": 11, "request": {"id": 2}, "quantity_sent": 4, "ttn": "20450000000033", "shipping_method": "np", "created_at": "2026-12-04T00:00:00Z"}))
+
+      code, output, error = run_cli(
+        ["fulfillment-reports", "list", "--fulfillment-request-id=10", "--format=json"],
+        api_env(server),
+      )
+      parsed = JSON.parse(output)
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal ["30", "32"], parsed.as_a.map(&.["id"].as_s)
+      query = URI::Params.parse(server.calls.last.query || "")
+      assert_equal "10", query["fulfillment_request_id"]
+      assert_equal "1", query["page"]
+      assert_equal "30", query["per_page"]
+
+      code, output, error = run_cli(
+        ["fulfillment-reports", "list", "--fulfillment-request-id=10"],
+        api_env(server),
+      )
+
+      assert_equal 0, code
+      assert_empty error
+      assert_includes output, "Showing 2 of 2 fulfillment-reports"
+      assert_includes output, "30"
+      assert_includes output, "32"
+      refute_includes output, "31"
+      refute_includes output, "33"
+    end
+  end
+
+  def test_list_filters_locally_when_server_returns_unfiltered_fulfillment_reports
+    calls = [] of Tuple(String, String)
+    body = <<-JSON
+      {"total_pages":1,"total_count":6,"results":[
+        {"id": 70, "fulfillment_request_id": 10, "request": {"id": 1}, "quantity_sent": 1, "ttn": "20450000000070", "shipping_method": "np", "created_at": "2026-12-01T00:00:00Z"},
+        {"id": 71, "fulfillment_request": {"id": 10}, "request": {"id": 1}, "quantity_sent": 2, "ttn": "20450000000071", "shipping_method": "np", "created_at": "2026-12-02T00:00:00Z"},
+        {"id": 72, "fulfillment_request": null, "request": {"id": 1}, "quantity_sent": 3, "ttn": "20450000000072", "shipping_method": "np", "created_at": "2026-12-03T00:00:00Z"},
+        {"id": 73, "request": {"id": 1}, "quantity_sent": 4, "ttn": "20450000000073", "shipping_method": "np", "created_at": "2026-12-04T00:00:00Z"},
+        {"id": 74, "fulfillment_request": {"id": 11}, "request": {"id": 1}, "quantity_sent": 5, "ttn": "20450000000074", "shipping_method": "np", "created_at": "2026-12-05T00:00:00Z"},
+        {"id": 75, "fulfillment_request_id": 11, "request": {"id": 1}, "quantity_sent": 6, "ttn": "20450000000075", "shipping_method": "np", "created_at": "2026-12-06T00:00:00Z"}
+      ]}
+      JSON
+    stub = HTTP::Server.new do |context|
+      calls << {context.request.path, context.request.query || ""}
+      context.response.content_type = "application/json"
+      context.response.print(body)
+    end
+    address = stub.bind_tcp("127.0.0.1", 0)
+    spawn { stub.listen unless stub.closed? }
+
+    begin
+      env = {
+        "DRAR_API_URL"      => "http://#{address.address}:#{address.port}",
+        "DRAR_ACCESS_TOKEN" => "some-token",
+      }
+      code, output, error = run_cli(
+        ["fulfillment-reports", "list", "--fulfillment-request-id=10", "--format=json"],
+        env,
+      )
+      parsed = JSON.parse(output)
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal ["70", "71"], parsed.as_a.map(&.["id"].as_s)
+      query = URI::Params.parse(calls.last[1])
+      assert_equal "10", query["fulfillment_request_id"]
+      assert_equal "1", query["page"]
+      assert_equal "30", query["per_page"]
+
+      calls.clear
+      code, output, error = run_cli(
+        ["fulfillment-reports", "list", "--fulfillment-request-id=10"],
+        env,
+      )
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "Showing 2 of 2 fulfillment-reports", output.lines.first
+      rows = output.lines[3..].map(&.split(/\s+/, 2).first)
+      assert_equal ["70", "71"], rows
+      refute_includes output, "fulfillment_request_id"
+    ensure
+      stub.close
     end
   end
 
@@ -1405,7 +1506,7 @@ class CLICommandsFulfillmentReportsTest < Minitest::Test
       parsed = JSON.parse(output)
 
       %w[
-        id request quantity_sent ttn ttn_status shipping_method
+        id request fulfillment_request quantity_sent ttn ttn_status shipping_method
         fulfillment_request_comment created_at
       ].each do |field|
         assert parsed.as_h.has_key?(field), "the JSON output is missing #{field}:\n#{output}"
@@ -1443,7 +1544,7 @@ class CLICommandsFulfillmentReportsTest < Minitest::Test
 
       header = lines[0].split('|').map(&.strip).reject(&.empty?)
       %w[
-        id request quantity_sent ttn ttn_status shipping_method
+        id request fulfillment_request quantity_sent ttn ttn_status shipping_method
         fulfillment_request_comment created_at
       ].each do |field|
         assert_includes header, field
@@ -1456,6 +1557,7 @@ class CLICommandsFulfillmentReportsTest < Minitest::Test
 
       cells = markdown_cells(lines[2])
       assert_equal %({"id":1}), cells[header.index("request").not_nil!]
+      assert_equal %({"id":10}), cells[header.index("fulfillment_request").not_nil!]
     end
   end
 

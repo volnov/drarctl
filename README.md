@@ -167,7 +167,8 @@ drarctl fulfillment-requests remove <attachment-id>
 
 drarctl fulfillment-reports list [--limit=N]
     [--query=TEXT] [-S TEXT] [--search=TEXT] [--sort=SORT]
-    [--day-start=DATE] [--day-finish=DATE] [--web]
+    [--fulfillment-request-id=ID] [--day-start=DATE] [--day-finish=DATE]
+    [--web]
 drarctl fulfillment-reports get <id>
 drarctl fulfillment-reports create --fulfillment-request-id=ID --quantity=N
     [--comment=TEXT]
@@ -276,6 +277,9 @@ the API's 64-bit range), and
 `fulfillment-reports` need a `YYYY-MM-DD` date, with `--day-start` not after
 `--day-finish`. The dates are inclusive and sent to the API as `day_start` and
 `day_end`; `fulfillment-reports` also sends the endpoint's `day_finish` name.
+`fulfillment-reports list --fulfillment-request-id=ID` narrows reports to one
+fulfillment request, forwarding `fulfillment_request_id` and filtering the
+returned records too.
 The local catalog lists
 validate too: `printers list` takes `--status` (`working`, `updating`, `broken`
 or `maintenance`), `--type` (`FDM` or `SLA`, case-insensitively, or the type id
@@ -412,6 +416,13 @@ request win, otherwise a print request reads
 lookup omits the section. JSON and markdown keep the
 structured fields. Every fulfillment-request command that prints the curated
 record (`get`, `create`, `update`, `cancel`, `archive`) includes these sections.
+Related reports come from the payload's `fulfillment_reports`, or are fetched
+from `/api/fulfillment_reports?fulfillment_request_id=<id>` when the field is
+left out; an embedded empty or null list is authoritative. Related reports keep
+their useful scalar fields and tracking entries, dropping nested request and
+product payloads. Text prints each report as a nested block with its tracking
+entries, markdown adds a `fulfillment_reports` report table after the detail
+table, and JSON keeps the reports array; no related reports omits the section.
 `fulfillment-requests create` takes an existing request with `--request-id=ID`
 and a `--reserved=N` from 1 to 100000, plus optional `--time-to-print=N` and
 `--printer-id=ID`. It refuses missing or invalid values before the API call; an
@@ -451,6 +462,8 @@ WEBM audio formats and refuses unreadable, empty, unsupported or 100 MB-or-large
 files before the API call. `fulfillment-requests remove <attachment-id>`
 deletes one quality check attachment and prints its id. Both commands need the
 `manage:requests` scope.
+`fulfillment-reports list` takes `--fulfillment-request-id=ID` to show reports
+of one fulfillment request.
 `fulfillment-reports get` prints the scalar fields as a table, with nested
 resources as sections in text; JSON and markdown keep every field.
 `fulfillment-reports create` adds a fulfillment report to a fulfillment request.

@@ -1,6 +1,8 @@
 require "./record"
 require "./curator_contacts"
 require "./formatters/text"
+require "./formatters/markdown"
+require "./sectioned_view"
 
 module Drar
   module CLI
@@ -137,12 +139,31 @@ module Drar
         record["quality_check_comment"] = comment if comment
       end
 
+      # The report table columns shown in markdown, in reading order.
+      REPORT_TABLE_COLUMNS = %w[
+        id code quantity_sent quality quality_notes status
+        ttn ttn_status shipping_method fulfillment_request_comment
+        weight product_print_weight images_count pressman_quantity_sent
+        created_at updated_at
+      ]
+
       # Adds the shipping reports with their tracking entries to a curated
       # record for JSON and markdown.
       def add_fulfillment_reports_field(record : Record, data : JSON::Any) : Nil
         value = data.as_h?.try { |entries| entries["fulfillment_reports"]? }
         return unless value
 
+        add_fulfillment_reports_value(record, value)
+      end
+
+      # Adds the resolved shipping reports to a curated record.
+      def add_fulfillment_reports_field(record : Record, reports : Array(JSON::Any)) : Nil
+        return if reports.empty?
+
+        add_fulfillment_reports_value(record, JSON::Any.new(reports))
+      end
+
+      private def add_fulfillment_reports_value(record : Record, value : JSON::Any) : Nil
         field = Fields.field("fulfillment_reports", value)
         record["fulfillment_reports"] = field if usable?(field)
       end
@@ -227,15 +248,149 @@ module Drar
         Fields.scalar(item) || item.to_json
       end
 
+      # Keeps the useful fields of each related report: scalar values and
+      # tracking entries, dropping unrelated nested payload sections.
+      def curate_fulfillment_reports(reports : Array(JSON::Any)) : Array(JSON::Any)
+        reports.compact_map do |report|
+          hash = report.as_h?
+          next unless hash
+
+          fields = {} of String => JSON::Any
+          hash.each do |name, value|
+            if name == "tracking_entries"
+              fields[name] = value if tracking_entries_text(value)
+            elsif report_value_text(name, value)
+              fields[name] = value
+            end
+          end
+          fields.empty? ? nil : JSON::Any.new(fields)
+        end
+      end
+
       # Writes the `fulfillment_reports` section with shipping and tracking
       # details, omitted when there are no reports.
       def print_fulfillment_reports(output : IO, reports : JSON::Any?, color : Bool) : Nil
-        blocks = report_blocks(reports)
-        return if blocks.empty?
+        entries = reports.try(&.as_a?)
+        return unless entries
 
-        output.puts heading("fulfillment_reports", color)
         formatter = TextFormatter.new
-        blocks.each { |block| print_block(output, block, formatter, color, bullet: false) }
+        filtered = entries.select do |entry|
+          !entry.as_h?.nil? && !SectionedView.lines(entry, 2, "fulfillment_reports", formatter, color).empty?
+        end
+        return if filtered.empty?
+
+        SectionedView.section output, "fulfillment_reports", JSON::Any.new(filtered), 0, formatter, color
+      end
+
+      # Writes the `fulfillment_reports` section for already resolved reports.
+      def print_fulfillment_reports(output : IO, reports : Array(JSON::Any), color : Bool) : Nil
+        return if reports.empty?
+
+        print_fulfillment_reports(output, JSON::Any.new(reports), color)
+      end
+
+      # A compact readable summary of each report for the main markdown table.
+      def fulfillment_report_summaries(reports : Array(JSON::Any)) : Array(String)
+        reports.compact_map do |report|
+          hash = report.as_h?
+          next unless hash
+
+          parts = [] of String
+          if id = report_value_text("id", hash["id"]?)
+            parts << "id #{id}"
+          end
+          if code = report_value_text("code", hash["code"]?)
+            parts << code
+          end
+          if quantity = report_value_text("quantity_sent", hash["quantity_sent"]?)
+            parts << "#{quantity} sent"
+          end
+          if quality = report_value_text("quality", hash["quality"]?)
+            parts << quality
+          end
+          if ttn = report_value_text("ttn", hash["ttn"]?)
+            parts << "ttn #{ttn}"
+          end
+          if shipping = report_value_text("shipping_method", hash["shipping_method"]?)
+            parts << shipping
+          end
+          if created = report_value_text("created_at", hash["created_at"]?)
+            parts << created
+          end
+          parts.join(" ") unless parts.empty?
+        end
+      end
+
+      # Writes a readable markdown table of the related reports after the
+      # curated record table.
+      def print_markdown_fulfillment_reports(
+        output : IO,
+        reports : Array(JSON::Any),
+        formatter : MarkdownFormatter,
+      ) : Nil
+        entries = reports.compact_map(&.as_h?)
+        columns = report_table_columns(entries)
+        return if entries.empty? || columns.empty?
+
+        records = entries.map do |hash|
+          record = Record.new
+          columns.each do |name|
+            record[name] = if name == "tracking_entries"
+                             tracking_entries_text(hash[name]?)
+                           else
+                             report_value_text(name, hash[name]?)
+                           end
+          end
+          record
+        end
+
+        output.puts
+        output.puts "## fulfillment_reports"
+        output.puts
+        formatter.list output, records
+      end
+
+      private def report_table_columns(entries : Array(Hash(String, JSON::Any))) : Array(String)
+        columns = [] of String
+        REPORT_TABLE_COLUMNS.each do |name|
+          columns << name if entries.any? { |hash| report_value_text(name, hash[name]?) }
+        end
+        entries.each do |hash|
+          hash.each_key do |name|
+            next if REPORT_TABLE_COLUMNS.includes?(name) || name == "tracking_entries"
+            next unless report_value_text(name, hash[name]?)
+            columns << name unless columns.includes?(name)
+          end
+        end
+        if entries.any? { |hash| tracking_entries_text(hash["tracking_entries"]?) }
+          columns << "tracking_entries"
+        end
+        columns
+      end
+
+      private def report_value_text(name : String, value : JSON::Any?) : String?
+        return unless value
+        return if !value.as_h?.nil? || !value.as_a?.nil?
+
+        text = Fields.at(name, value) || Fields.scalar(value)
+        text.presence
+      end
+
+      private def tracking_entries_text(value : JSON::Any?) : String?
+        array = value.try(&.as_a?)
+        return unless array
+
+        entries = array.compact_map do |entry|
+          hash = entry.as_h?
+          next unless hash
+
+          pairs = hash.compact_map do |key, item|
+            text = report_value_text(key, item)
+            text ? "#{key}: #{text}" : nil
+          end
+          pairs.empty? ? nil : pairs.join(", ")
+        end
+        entries.empty? ? nil : entries.join("; ")
       end
 
       # Writes the `quality_check` notice when the check was not passed, or
@@ -313,48 +468,6 @@ module Drar
           blocks << block unless block.empty?
         end
         blocks
-      end
-
-      private def report_blocks(value : JSON::Any?) : Array(Array(Tuple(String, String)))
-        array = value.try(&.as_a?)
-        return [] of Array(Tuple(String, String)) unless array
-
-        array.compact_map do |report|
-          hash = report.as_h?
-          next unless hash
-
-          entries = [] of Tuple(String, String)
-          flatten_report(report, "", entries)
-          entries.empty? ? nil : entries
-        end
-      end
-
-      private def flatten_report(node : JSON::Any, prefix : String, entries : Array(Tuple(String, String))) : Nil
-        if hash = node.as_h?
-          hash.each do |key, value|
-            flatten_report_value(value, prefix.empty? ? key : "#{prefix}.#{key}", entries)
-          end
-        elsif array = node.as_a?
-          array.each_with_index do |item, index|
-            flatten_report_value(item, prefix.empty? ? (index + 1).to_s : "#{prefix}.#{index + 1}", entries)
-          end
-        end
-      end
-
-      private def flatten_report_value(value : JSON::Any, name : String, entries : Array(Tuple(String, String))) : Nil
-        if value.as_h?
-          flatten_report(value, name, entries)
-        elsif array = value.as_a?
-          containers = array.any? { |item| !item.as_h?.nil? || !item.as_a?.nil? }
-          if !containers
-            scalars = array.compact_map { |item| Fields.scalar(item) }.reject(&.empty?)
-            entries << {name, scalars.join(", ")} unless scalars.empty?
-          else
-            flatten_report(value, name, entries)
-          end
-        elsif text = Fields.at(name, value) || Fields.scalar(value)
-          entries << {name, text} unless text.empty?
-        end
       end
 
       private def instruction_block(value : JSON::Any) : Array(Tuple(String, String))?

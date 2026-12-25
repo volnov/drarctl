@@ -134,7 +134,7 @@ module Drar
           JSON.parse(%({"id": 10, "state": "approved", "request": {"id": 1, "product": {"name_uk": "Tourniquet"}, "product_variant": {"sku": "MEGA", "slug": "Standard", "options": [{"variant": "Type", "variant_uk": "Тип", "variant_en": "Type", "value": "Standard", "value_uk": "Стандарт", "value_en": "Standard"}]}}, "quality_check_passed": true, "reserved": 4, "printed": 2, "shipped": 1, "created_at": "2026-11-30T10:00:00Z", "updated_at": "2026-11-30T10:00:00Z"})),
         ]
         @fulfillment_report_records = [
-          JSON.parse(%({"id": 20, "request": {"id": 1}, "quantity_sent": 2, "ttn": "20450000000000", "shipping_method": "np", "created_at": "2026-11-30T12:00:00Z"})),
+          JSON.parse(%({"id": 20, "request": {"id": 1}, "fulfillment_request": {"id": 10}, "quantity_sent": 2, "ttn": "20450000000000", "shipping_method": "np", "created_at": "2026-11-30T12:00:00Z"})),
         ]
         @attachment_records = [] of JSON::Any
         @discussion_thread_records = [
@@ -585,14 +585,88 @@ module Drar
         when path == Client::FULFILLMENT_REQUESTS_PATH
           list context, request, fulfillment_request_records
         when path.starts_with?("#{Client::FULFILLMENT_REQUESTS_PATH}/")
-          find context, path, Client::FULFILLMENT_REQUESTS_PATH, fulfillment_request_records
+          find_fulfillment_request context, path, fulfillment_request_records
         when path == Client::FULFILLMENT_REPORTS_PATH
-          list context, request, fulfillment_report_records
+          list context, request, filtered_fulfillment_reports(request)
         when path.starts_with?("#{Client::FULFILLMENT_REPORTS_PATH}/")
           find context, path, Client::FULFILLMENT_REPORTS_PATH, fulfillment_report_records
         else
           error context, HTTP::Status::NOT_FOUND, "unknown endpoint"
         end
+      end
+
+      # The report records matching the request's filters.
+      private def filtered_fulfillment_reports(request : HTTP::Request) : Array(JSON::Any)
+        params = URI::Params.parse(request.query || "")
+        records = fulfillment_report_records
+
+        if raw = params["fulfillment_request_id"]?
+          if id = raw.to_i64?
+            records = records.select { |record| report_fulfillment_request_id(record) == id }
+          else
+            records = [] of JSON::Any
+          end
+        end
+
+        if raw = params["request_id"]?
+          if id = raw.to_i64?
+            records = records.select { |record| report_request_id(record) == id }
+          else
+            records = [] of JSON::Any
+          end
+        end
+
+        records
+      end
+
+      # The fulfillment request id a report links to, by its top-level id or
+      # its nested `fulfillment_request` reference.
+      private def report_fulfillment_request_id(record : JSON::Any) : Int64?
+        explicit_id(record["fulfillment_request_id"]?) ||
+          explicit_id(record["fulfillment_request"]?.try(&.["id"]?))
+      end
+
+      # The request id a report links to.
+      private def report_request_id(record : JSON::Any) : Int64?
+        explicit_id(record["request_id"]?) ||
+          explicit_id(record["request"]?.try(&.["id"]?))
+      end
+
+      private def explicit_id(value : JSON::Any?) : Int64?
+        value.try(&.as_i64?) || value.try(&.as_s?).try(&.to_i64?)
+      end
+
+      # Writes a fulfillment request response. When no report is linked and
+      # the record omits the key, exposes an empty report list like the API.
+      # Linked reports stay out so the list fallback stays exercised.
+      private def write_fulfillment_request(context : HTTP::Server::Context, record : JSON::Any) : Nil
+        hash = record.as_h?
+        if hash && !hash.has_key?("fulfillment_reports") && linked_fulfillment_reports(record).empty?
+          copy = JSON.parse(record.to_json)
+          copy.as_h["fulfillment_reports"] = JSON.parse("[]")
+          return context.response.print(copy.to_json)
+        end
+
+        context.response.print(record.to_json)
+      end
+
+      private def linked_fulfillment_reports(record : JSON::Any) : Array(JSON::Any)
+        id = explicit_id(record["id"]?)
+        return [] of JSON::Any unless id
+
+        fulfillment_report_records.select { |report| report_fulfillment_request_id(report) == id }
+      end
+
+      private def find_fulfillment_request(
+        context : HTTP::Server::Context,
+        path : String,
+        records : Array(JSON::Any),
+      ) : Nil
+        id = path.lchop("#{Client::FULFILLMENT_REQUESTS_PATH}/")
+        record = records.find { |entry| entry["id"]?.try(&.as_i64?).to_s == id }
+        return error context, HTTP::Status::NOT_FOUND, "unknown record" unless record
+
+        write_fulfillment_request(context, record)
       end
 
       private def list(context : HTTP::Server::Context, request : HTTP::Request, records : Array(JSON::Any)) : Nil
@@ -1273,7 +1347,7 @@ module Drar
         record = build_fulfillment_request_record(request, hash, request_id, quantity)
         fulfillment_request_records << record
         context.response.status = HTTP::Status::CREATED
-        context.response.print(record.to_json)
+        write_fulfillment_request(context, record)
       end
 
       private def build_fulfillment_request_record(
@@ -1363,7 +1437,7 @@ module Drar
         target["updated_at"] = JSON::Any.new(Time.utc.to_rfc3339)
 
         context.response.status = HTTP::Status::CREATED
-        context.response.print(record.to_json)
+        write_fulfillment_request(context, record)
       end
 
       private def update_fulfillment_request(context : HTTP::Server::Context, path : String, body : String?) : Nil
@@ -1383,7 +1457,7 @@ module Drar
         return invalid(context, errors) unless errors.empty?
 
         apply_fulfillment_request_update(record, hash)
-        context.response.print(record.to_json)
+        write_fulfillment_request(context, record)
       end
 
       # The validations the API runs before it updates a fulfillment request.

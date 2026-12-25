@@ -800,7 +800,9 @@ module Drar
     # `POST /api/fulfillment_reports`: creates a fulfillment report for a
     # fulfillment request.
     def create_fulfillment_report(fields : Hash(String, _) = {} of String => String?) : JSON::Any
-      create_record(FULFILLMENT_REPORTS_PATH, fields)
+      report = create_record(FULFILLMENT_REPORTS_PATH, fields)
+      invalidate_cache(FULFILLMENT_REQUESTS_PATH)
+      report
     end
 
     def create_fulfillment_report(**fields) : JSON::Any
@@ -812,7 +814,9 @@ module Drar
     # `PUT /api/fulfillment_reports/:id`: updates a fulfillment report,
     # sending only the given fields.
     def update_fulfillment_report(id : String | Int32, fields : Hash(String, _) = {} of String => String?) : JSON::Any
-      update_record(FULFILLMENT_REPORTS_PATH, id, fields)
+      report = update_record(FULFILLMENT_REPORTS_PATH, id, fields)
+      invalidate_cache(FULFILLMENT_REQUESTS_PATH)
+      report
     end
 
     def update_fulfillment_report(id : String | Int32, **fields) : JSON::Any

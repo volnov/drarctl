@@ -33,6 +33,122 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
     stop ? body[0, stop] : body
   end
 
+  # One report decoded from the nested `fulfillment_reports` text section: its
+  # scalar fields, nested tracking entry objects, and the absolute value column
+  # of each key-value line so alignment can be checked per nesting level.
+  alias FulfillmentReportTextSection = NamedTuple(
+    fields: Hash(String, String),
+    tracking: Array(Hash(String, String)),
+    columns: Array(Int32),
+    tracking_columns: Array(Int32),
+  )
+
+  private def parse_fulfillment_reports_text(lines : Array(String)) : Array(FulfillmentReportTextSection)
+    FulfillmentReportTextParser.new.parse(lines)
+  end
+
+  # Walks the indented report lines, keeping the report and tracking-entry
+  # objects they belong to.
+  # :nodoc:
+  private class FulfillmentReportTextParser
+    getter reports : Array(FulfillmentReportTextSection) = [] of FulfillmentReportTextSection
+    @current : FulfillmentReportTextSection? = nil
+    @in_tracking = false
+    @tracking : Hash(String, String)? = nil
+
+    def parse(lines : Array(String)) : Array(FulfillmentReportTextSection)
+      lines.each { |line| consume(line) }
+      @reports
+    end
+
+    private def consume(line : String) : Nil
+      indent = line.size - line.lstrip.size
+
+      if line.starts_with?("  - ")
+        start_report(line)
+      elsif line == "    tracking_entries"
+        @in_tracking = true
+        @tracking = nil
+      elsif @in_tracking && indent > 4
+        consume_tracking_line(line)
+      elsif indent <= 4
+        leave_tracking
+        add_report_line(line)
+      elsif @tracking
+        add_tracking_line(line)
+      end
+    end
+
+    private def start_report(line : String) : Nil
+      @current = {
+        fields:           {} of String => String,
+        tracking:         [] of Hash(String, String),
+        columns:          [] of Int32,
+        tracking_columns: [] of Int32,
+      }
+      @reports << @current.not_nil!
+      leave_tracking
+      add_report_line(line)
+    end
+
+    private def leave_tracking : Nil
+      @in_tracking = false
+      @tracking = nil
+    end
+
+    private def consume_tracking_line(line : String) : Nil
+      if line.lstrip.starts_with?("- ")
+        @tracking = {} of String => String
+        @current.not_nil![:tracking] << @tracking.not_nil!
+      end
+      add_tracking_line(line) if @tracking
+    end
+
+    private def add_report_line(line : String) : Nil
+      entry = parse_line(line)
+      return unless entry
+
+      @current.not_nil![:fields][entry[:key]] = entry[:value]
+      @current.not_nil![:columns] << entry[:column]
+    end
+
+    private def add_tracking_line(line : String) : Nil
+      entry = parse_line(line)
+      return unless entry
+
+      @tracking.not_nil![entry[:key]] = entry[:value]
+      @current.not_nil![:tracking_columns] << entry[:column]
+    end
+
+    private def parse_line(line : String) : NamedTuple(key: String, value: String, column: Int32)?
+      match = /\A( *)(- )?(\S+)(\s+)(.*)\z/.match(line)
+      return unless match
+
+      key = match[3]
+      value = match[5]
+      column = match[1].size + (match[2]?.try(&.size) || 0) + key.size + match[4].size
+      {key: key, value: value, column: column}
+    end
+  end
+
+  # Splits one Markdown table line into its trimmed cell values.
+  private def markdown_table_cells(line : String) : Array(String)
+    line[1, line.size - 2].split('|').map(&.strip)
+  end
+
+  private def assert_no_fulfillment_reports_output(output : String, output_format : String, label : String) : Nil
+    refute_includes output, "fulfillment_reports", label
+    case output_format
+    when "text"
+      refute output.lines.any? { |line| line.strip == "-" }, label
+    when "json"
+      refute JSON.parse(output).as_h.has_key?("fulfillment_reports"), label
+    when "markdown"
+      refute_includes markdown_table_cells(output.chomp.split("\n").first), "fulfillment_reports", label
+      refute_includes output, "## fulfillment_reports", label
+    end
+  end
+
   # The two curator contacts from the production request payload sample.
   private def curators_contact_info_json : String
     %q([{"nickname":"Вольнов","telegram":"volnov","whatsapp_pressmen":"+380 93 933 5924","signal_pressman":"drukarmy.01","avatar_url":"https://www.gravatar.com/avatar/e3eae15a6e566fcf1f954da9eaa2acf40f0efa69a18ef497dce69b3fcefec90f?d=mp&r=g&s=50"},{"nickname":"Axon","telegram":"hmbvb","whatsapp_pressmen":"+38 093 494 43 62","signal_pressman":"","avatar_url":"https://www.gravatar.com/avatar/cdca9c28c426877a4c0d158f011996528949c385e9c7a620faaee2722d4802d4?d=mp&r=g&s=50"}])
@@ -476,7 +592,7 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
     with_server do |server|
       code, output, error = run_cli(["fulfillment-requests", "get", "10"], api_env(server))
 
-      expected = <<-TEXT
+      flat = <<-TEXT
         id          10
         state       approved
         request     1
@@ -488,15 +604,36 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
         shipped     1
         created_at  2026-11-30T10:00:00Z
         updated_at  2026-11-30T10:00:00Z
-        quality_check
-          passed
         TEXT
 
       assert_equal 0, code
-      assert_equal "#{expected}\n", output
       assert_empty error
-      assert_equal "/api/fulfillment_requests/10", server.calls.last.path
+      assert_equal flat.lines, output.lines.first(flat.lines.size)
+      assert_equal "fulfillment_reports", output.lines[flat.lines.size]
+
+      body = section(output, "fulfillment_reports")
+      refute_nil body, "missing fulfillment_reports section:\n#{output}"
+      reports = parse_fulfillment_reports_text(body.not_nil!)
+      assert_equal 1, reports.size
+      assert_equal "20", reports.first[:fields]["id"]
+      assert_equal "2", reports.first[:fields]["quantity_sent"]
+      assert_equal "20450000000000", reports.first[:fields]["ttn"]
+      assert_equal "np", reports.first[:fields]["shipping_method"]
+      assert_equal "2026-11-30T12:00:00Z", reports.first[:fields]["created_at"]
+      refute body.not_nil!.any? { |line| %w[request fulfillment_request].includes?(line.strip) }
+      refute body.not_nil!.any?(&.matches?(/\A\s+id\s+10\z/))
+      assert_equal ["  passed"], section(output, "quality_check")
+      report_index = output.index("\nfulfillment_reports\n")
+      quality_index = output.index("\nquality_check\n")
+      refute_nil report_index
+      refute_nil quality_index
+      assert report_index.not_nil! < quality_index.not_nil!
       refute_includes output, "quality_check_passed"
+
+      assert_equal "/api/fulfillment_requests/10", server.calls.first.path
+      report_call = server.calls.find { |call| call.path == "/api/fulfillment_reports" }
+      refute_nil report_call
+      assert_equal "10", URI::Params.parse(report_call.not_nil!.query || "")["fulfillment_request_id"]
     end
   end
 
@@ -570,6 +707,7 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
         "shipped"              => "1",
         "created_at"           => "2026-11-30T10:00:00Z",
         "updated_at"           => "2026-11-30T10:00:00Z",
+        "fulfillment_reports"  => [] of String,
         "quality_check_passed" => "true",
       }
 
@@ -577,8 +715,18 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
       assert_empty error
       assert_equal expected.keys, parsed.as_h.keys
       expected.each do |name, value|
+        next if name == "fulfillment_reports"
+
         assert_equal value, parsed[name].as_s
       end
+      report_entries = parsed["fulfillment_reports"].as_a
+      assert_equal 1, report_entries.size
+      assert_instance_of String, report_entries.first.raw
+      report = JSON.parse(report_entries.first.as_s)
+      assert_equal 20, report["id"].as_i
+      assert_equal "20450000000000", report["ttn"].as_s
+      refute report.as_h.has_key?("fulfillment_request")
+      refute report.as_h.has_key?("request")
     end
   end
 
@@ -592,10 +740,44 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
 
       assert_equal 0, code
       assert_empty error
-      assert_equal 3, lines.size
-      assert_equal "| id  | state    | request | product    | variant              | options       | reserved | printed | shipped | created_at           | updated_at           | quality_check_passed |", lines[0]
-      assert_equal "| --- | -------- | ------- | ---------- | -------------------- | ------------- | -------: | ------: | ------: | -------------------- | -------------------- | -------------------- |", lines[1]
-      assert_equal "| 10  | approved | 1       | Tourniquet | MEGA (Тип: Стандарт) | Тип: Стандарт |        4 |       2 |       1 | 2026-11-30T10:00:00Z | 2026-11-30T10:00:00Z | true                 |", lines[2]
+      headings = markdown_table_cells(lines[0])
+      cells = markdown_table_cells(lines[2])
+      assert_equal %w[
+        id state request product variant options reserved printed shipped
+        created_at updated_at fulfillment_reports quality_check_passed
+      ], headings
+      fields = headings.zip(cells).to_h
+      assert_equal "10", fields["id"]
+      assert_equal "approved", fields["state"]
+      assert_equal "1", fields["request"]
+      assert_equal "Tourniquet", fields["product"]
+      assert_equal "MEGA (Тип: Стандарт)", fields["variant"]
+      assert_equal "Тип: Стандарт", fields["options"]
+      assert_equal "4", fields["reserved"]
+      assert_equal "2", fields["printed"]
+      assert_equal "1", fields["shipped"]
+      assert_equal "2026-11-30T10:00:00Z", fields["created_at"]
+      assert_equal "2026-11-30T10:00:00Z", fields["updated_at"]
+      assert_equal "true", fields["quality_check_passed"]
+      summary = fields["fulfillment_reports"]
+      refute_includes summary, "{"
+      refute_includes summary, "["
+      refute_includes summary, %("id":)
+      assert_includes summary, "20"
+      assert_includes summary, "20450000000000"
+
+      heading_index = lines.index("## fulfillment_reports")
+      refute_nil heading_index, "missing markdown fulfillment_reports section:\n#{output}"
+      section_lines = lines[(heading_index.not_nil! + 1)..]
+      table_lines = section_lines.select(&.starts_with?("|"))
+      refute_empty table_lines, "missing report table:\n#{output}"
+      report_headings = markdown_table_cells(table_lines[0])
+      assert_includes report_headings, "id"
+      assert_includes report_headings, "ttn"
+      assert_equal 3, table_lines.size
+      assert_includes table_lines[2], "20"
+      assert_includes table_lines[2], "20450000000000"
+      refute_includes output, %({"id":)
     end
   end
 
@@ -2255,51 +2437,55 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
       body = section(output, "fulfillment_reports")
       refute_nil body, "missing fulfillment_reports section:\n#{output}"
       lines = body.not_nil!
-      parsed = lines.map do |line|
-        match = /\A(\s*(?:- )?)(\S+)(\s+)(.*)\z/.match(line)
-        refute_nil match, "unexpected report line #{line.inspect}"
-        {match.not_nil![2], match.not_nil![4], match.not_nil![1].size + match.not_nil![2].size + match.not_nil![3].size}
-      end
-      expected_keys = %w[
+      reports = parse_fulfillment_reports_text(lines)
+      assert_equal 1, reports.size
+      report = reports.first
+
+      expected_fields = %w[
         id code created_at shipping_method quantity_sent weight product_print_weight
         ttn_status quality fulfillment_request_comment images_count
-        tracking_entries.1.provider tracking_entries.1.number tracking_entries.1.note tracking_entries.1.url tracking_entries.1.status tracking_entries.1.created_at
-        tracking_entries.2.provider tracking_entries.2.number tracking_entries.2.note tracking_entries.2.url tracking_entries.2.status tracking_entries.2.created_at
       ]
-      assert_equal expected_keys, parsed.map(&.[0])
-      value_columns = parsed.map(&.[2])
-      value_columns.uniq!
-      assert_equal 1, value_columns.size, "keys are not aligned to one value column:\n#{output}"
+      assert_equal expected_fields.sort, report[:fields].keys.sort!
+      assert_equal 1, report[:columns].uniq.size, "report keys are not aligned:\n#{output}"
+      refute_includes lines, "tracking_entries.1.provider"
 
-      values = {} of String => String
-      parsed.each { |entry| values[entry[0]] = entry[1] }
-      assert_equal "729031", values["id"]
-      assert_equal "DA261223150735449", values["code"]
-      assert_equal "2026-12-23T15:07:35Z", values["created_at"]
-      assert_equal "np", values["shipping_method"]
-      assert_equal "1", values["quantity_sent"]
-      assert_equal "23.12", values["weight"]
-      assert_equal "23.12", values["product_print_weight"]
-      assert_equal "registered", values["ttn_status"]
-      assert_equal "perfect", values["quality"]
-      assert_equal "Please pack carefully", values["fulfillment_request_comment"]
-      assert_equal "2", values["images_count"]
-      assert_equal "np", values["tracking_entries.1.provider"]
-      assert_equal "20450000000001", values["tracking_entries.1.number"]
-      assert_equal "first", values["tracking_entries.1.note"]
-      assert_equal "https://track.example/1", values["tracking_entries.1.url"]
-      assert_equal "in_transit", values["tracking_entries.1.status"]
-      assert_equal "2026-12-23T16:00:00Z", values["tracking_entries.1.created_at"]
-      assert_equal "ukrposhta", values["tracking_entries.2.provider"]
-      assert_equal "UA123456", values["tracking_entries.2.number"]
-      assert_equal "second", values["tracking_entries.2.note"]
-      assert_equal "https://track.example/2", values["tracking_entries.2.url"]
-      assert_equal "delivered", values["tracking_entries.2.status"]
-      assert_equal "2026-12-24T10:00:00Z", values["tracking_entries.2.created_at"]
-      refute values.has_key?("ttn")
-      refute values.has_key?("quality_notes")
+      fields = report[:fields]
+      assert_equal "729031", fields["id"]
+      assert_equal "DA261223150735449", fields["code"]
+      assert_equal "2026-12-23T15:07:35Z", fields["created_at"]
+      assert_equal "np", fields["shipping_method"]
+      assert_equal "1", fields["quantity_sent"]
+      assert_equal "23.12", fields["weight"]
+      assert_equal "23.12", fields["product_print_weight"]
+      assert_equal "registered", fields["ttn_status"]
+      assert_equal "perfect", fields["quality"]
+      assert_equal "Please pack carefully", fields["fulfillment_request_comment"]
+      assert_equal "2", fields["images_count"]
+      refute fields.has_key?("ttn")
+      refute fields.has_key?("quality_notes")
+
+      assert_equal 2, report[:tracking].size
+      assert_equal 1, report[:tracking_columns].uniq.size, "tracking keys are not aligned:\n#{output}"
+      report[:tracking].each do |entry|
+        assert_equal %w[provider number note url status created_at].sort, entry.keys.sort!
+      end
+      first = report[:tracking][0]
+      assert_equal "np", first["provider"]
+      assert_equal "20450000000001", first["number"]
+      assert_equal "first", first["note"]
+      assert_equal "https://track.example/1", first["url"]
+      assert_equal "in_transit", first["status"]
+      assert_equal "2026-12-23T16:00:00Z", first["created_at"]
+      second = report[:tracking][1]
+      assert_equal "ukrposhta", second["provider"]
+      assert_equal "UA123456", second["number"]
+      assert_equal "second", second["note"]
+      assert_equal "https://track.example/2", second["url"]
+      assert_equal "delivered", second["status"]
+      assert_equal "2026-12-24T10:00:00Z", second["created_at"]
       refute lines.any?(&.includes?("{"))
       refute lines.any?(&.includes?("["))
+      assert_equal 0, server.calls.count { |call| call.path == "/api/fulfillment_reports" }
     end
   end
 
@@ -2350,13 +2536,15 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
 
       assert_equal 0, code
       assert_empty error
-      assert_includes output, "fulfillment_reports"
+      assert_includes output, "## fulfillment_reports"
       assert_includes output, "729031"
       assert_includes output, "DA261223150735449"
       assert_includes output, "20450000999999"
       assert_includes output, "20450000000001"
       assert_includes output, "UA123456"
       assert_includes output, "https://track.example/2"
+      refute_includes output, %({"id":)
+      assert_equal 0, server.calls.count { |call| call.path == "/api/fulfillment_reports" }
     end
   end
 
@@ -2389,6 +2577,553 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
         refute_includes output, "fulfillment_reports", extra
         assert_includes output, "Patch", extra
       end
+    end
+  end
+
+  def test_get_fetches_related_fulfillment_reports_when_payload_has_no_key
+    with_server do |server|
+      request_id = 2001
+      seed_fulfillment_request_with_request(server, request_id, %({"id": 1, "product": {"name_uk": "Patch"}}))
+      server.fulfillment_report_records.clear
+      server.fulfillment_report_records << JSON.parse(<<-JSON)
+        {"id": 729031, "fulfillment_request_id": 2001, "code": "DA261223150735449", "quality": "perfect", "quantity_sent": 1, "ttn": "20450000000001", "ttn_status": "registered", "shipping_method": "np", "fulfillment_request_comment": "Please pack carefully", "created_at": "2026-12-23T15:07:35Z", "updated_at": "2026-12-23T15:10:00Z", "request": {"id": 77, "product": {"name_uk": "HIDDEN-REQUEST-A"}}, "request_product": {"code": "HIDDEN-PRODUCT-A", "name": "Hidden Product A"}, "images": [{"id": 31, "filename": "hidden-a.jpg"}], "check_quality_images": [{"id": 32, "filename": "hidden-check-a.jpg"}], "tracking_entries": [{"provider": "np", "number": "20450000000001", "note": "first", "url": "https://track.example/1", "status": "in_transit", "created_at": "2026-12-23T16:00:00Z"}]}
+        JSON
+      server.fulfillment_report_records << JSON.parse(<<-JSON)
+        {"id": 729032, "fulfillment_request": {"id": 2001, "internal_note": "HIDDEN-FULFILLMENT-B"}, "code": "DA261223150735450", "quality": "ok", "quantity_sent": 2, "ttn": "20450000000002", "ttn_status": "untracked", "shipping_method": "datn", "created_at": 1700000000, "updated_at": 1700000005, "request": {"id": 78, "product": {"name_uk": "HIDDEN-REQUEST-B"}}, "request_product": {"code": "HIDDEN-PRODUCT-B"}, "images": [{"id": 33, "filename": "hidden-b.jpg"}], "check_quality_images": [{"id": 34, "filename": "hidden-check-b.jpg"}], "tracking_entries": [{"provider": "ukrposhta", "number": "UA123456", "status": "delivered", "created_at": "2026-12-24T10:00:00Z"}]}
+        JSON
+
+      code, output, error = run_cli(["fulfillment-requests", "get", request_id.to_s], api_env(server))
+
+      assert_equal 0, code
+      assert_empty error
+      assert_equal "/api/fulfillment_requests/2001", server.calls.first.path
+      report_calls = server.calls.select { |call| call.path == "/api/fulfillment_reports" }
+      assert_equal 1, report_calls.size
+      query = URI::Params.parse(report_calls.first.query || "")
+      assert_equal "2001", query["fulfillment_request_id"]
+      assert_equal "1", query["page"]
+      assert_equal "100", query["per_page"]
+
+      body = section(output, "fulfillment_reports")
+      refute_nil body, "missing fulfillment_reports section:\n#{output}"
+      lines = body.not_nil!
+      starts = lines.select(&.matches?(/\A  - id\s+/))
+      assert_equal 2, starts.size, "multiple reports should each start with - id:\n#{output}"
+      reports = parse_fulfillment_reports_text(lines)
+      assert_equal 2, reports.size
+      assert_equal "729031", reports[0][:fields]["id"]
+      assert_equal "729032", reports[1][:fields]["id"]
+      assert_equal 1, reports[0][:columns].uniq.size
+      assert_equal 1, reports[1][:columns].uniq.size
+
+      first = reports[0][:fields]
+      assert_equal "DA261223150735449", first["code"]
+      assert_equal "perfect", first["quality"]
+      assert_equal "1", first["quantity_sent"]
+      assert_equal "20450000000001", first["ttn"]
+      assert_equal "registered", first["ttn_status"]
+      assert_equal "np", first["shipping_method"]
+      assert_equal "Please pack carefully", first["fulfillment_request_comment"]
+      assert_equal "2026-12-23T15:07:35Z", first["created_at"]
+      assert_equal "2026-12-23T15:10:00Z", first["updated_at"]
+      assert_equal 1, reports[0][:tracking].size
+      assert_equal "np", reports[0][:tracking][0]["provider"]
+      assert_equal "20450000000001", reports[0][:tracking][0]["number"]
+      assert_equal "https://track.example/1", reports[0][:tracking][0]["url"]
+      assert_equal "2026-12-23T16:00:00Z", reports[0][:tracking][0]["created_at"]
+
+      second = reports[1][:fields]
+      assert_equal "DA261223150735450", second["code"]
+      assert_equal "ok", second["quality"]
+      assert_equal "2", second["quantity_sent"]
+      assert_equal "2023-11-14T22:13:20Z", second["created_at"]
+      assert_equal "2023-11-14T22:13:25Z", second["updated_at"]
+      assert_equal "UA123456", reports[1][:tracking][0]["number"]
+      nested_payload_keys = %w[request request_product images check_quality_images fulfillment_request]
+      refute lines.any? { |line| nested_payload_keys.includes?(line.strip) },
+        "related report text should omit nested payload sections:\n#{output}"
+      %w[HIDDEN-REQUEST-A HIDDEN-REQUEST-B HIDDEN-FULFILLMENT-B HIDDEN-PRODUCT-A HIDDEN-PRODUCT-B hidden-a.jpg hidden-b.jpg].each do |marker|
+        refute_includes output, marker
+      end
+      refute lines.any?(&.includes?("{"))
+      refute lines.any?(&.includes?("["))
+
+      code, output, error = run_cli(["fulfillment-requests", "get", request_id.to_s, "--format=json"], api_env(server))
+      parsed = JSON.parse(output)
+
+      assert_equal 0, code
+      assert_empty error
+      entries = parsed["fulfillment_reports"].as_a
+      assert_equal 2, entries.size
+      assert entries.all? { |entry| entry.raw.is_a?(String) }
+      first_json = JSON.parse(entries[0].as_s)
+      second_json = JSON.parse(entries[1].as_s)
+      [first_json, second_json].each do |report|
+        nested_payload_keys.each do |key|
+          refute report.as_h.has_key?(key), "related report JSON should omit nested #{key}:\n#{report.to_json}"
+        end
+      end
+      assert_equal 729031, first_json["id"].as_i
+      assert_equal "DA261223150735449", first_json["code"].as_s
+      assert_equal "Please pack carefully", first_json["fulfillment_request_comment"].as_s
+      assert_equal 1, first_json["tracking_entries"].as_a.size
+      assert_equal 729032, second_json["id"].as_i
+      assert_equal "DA261223150735450", second_json["code"].as_s
+      assert_equal 2, second_json["quantity_sent"].as_i
+      assert_equal 1, second_json["tracking_entries"].as_a.size
+      assert_equal "UA123456", second_json["tracking_entries"].as_a.first["number"].as_s
+      %w[HIDDEN-REQUEST-A HIDDEN-REQUEST-B HIDDEN-FULFILLMENT-B HIDDEN-PRODUCT-A HIDDEN-PRODUCT-B hidden-a.jpg hidden-b.jpg].each do |marker|
+        refute_includes output, marker
+      end
+
+      code, output, error = run_cli(["fulfillment-requests", "get", request_id.to_s, "--format=markdown"], api_env(server))
+      assert_equal 0, code
+      assert_empty error
+      lines = output.chomp.split("\n")
+      base_headings = markdown_table_cells(lines[0])
+      base_cells = markdown_table_cells(lines[2])
+      summary = base_cells[base_headings.index("fulfillment_reports").not_nil!]
+      refute_includes summary, "{"
+      refute_includes summary, "["
+      assert_includes summary, "DA261223150735449"
+      assert_includes summary, "DA261223150735450"
+
+      heading_index = lines.index("## fulfillment_reports")
+      refute_nil heading_index, "missing markdown fulfillment_reports section:\n#{output}"
+      markdown_section = lines[(heading_index.not_nil! + 1)..]
+      table_lines = markdown_section.select(&.starts_with?("|"))
+      refute_empty table_lines
+      report_headings = markdown_table_cells(table_lines.first)
+      %w[
+        id code quantity_sent quality ttn ttn_status shipping_method
+        fulfillment_request_comment created_at updated_at
+      ].each do |column|
+        assert_includes report_headings, column
+      end
+      nested_payload_keys.each { |column| refute_includes report_headings, column }
+      assert table_lines.any? { |line| line.includes?("729031") && line.includes?("DA261223150735449") }
+      assert table_lines.any? { |line| line.includes?("729032") && line.includes?("DA261223150735450") }
+      assert_includes output, "in_transit"
+      assert_includes output, "https://track.example/1"
+      assert_includes output, "UA123456"
+      assert_includes output, "delivered"
+      %w[HIDDEN-REQUEST-A HIDDEN-REQUEST-B HIDDEN-FULFILLMENT-B HIDDEN-PRODUCT-A HIDDEN-PRODUCT-B hidden-a.jpg hidden-b.jpg].each do |marker|
+        refute_includes output, marker
+      end
+      refute_includes output, %({"id":)
+      refute_includes output, %({"provider":)
+      refute_includes output, "[{"
+    end
+  end
+
+  def test_get_fetches_related_fulfillment_reports_filters_unrelated_records_strictly
+    calls = [] of Tuple(String, String)
+    page = <<-JSON
+      {"total_pages":1,"total_count":6,"results":[
+        {"id": 601, "fulfillment_request": null, "code": "UNRELATED-NULL", "quantity_sent": 1, "ttn": "20450000000601", "shipping_method": "np", "created_at": "2026-12-01T00:00:00Z"},
+        {"id": 602, "fulfillment_request_id": 2100, "code": "MATCH-TOP", "quantity_sent": 2, "ttn": "20450000000602", "shipping_method": "np", "created_at": "2026-12-02T00:00:00Z", "tracking_entries": [{"provider": "np", "number": "20450000000602", "status": "in_transit"}]},
+        {"id": 603, "code": "UNRELATED-MISSING", "quantity_sent": 3, "ttn": "20450000000603", "shipping_method": "np", "created_at": "2026-12-03T00:00:00Z"},
+        {"id": 604, "fulfillment_request": {"id": 9999}, "code": "UNRELATED-NESTED", "quantity_sent": 4, "ttn": "20450000000604", "shipping_method": "np", "created_at": "2026-12-04T00:00:00Z"},
+        {"id": 605, "fulfillment_request": {"id": 2100}, "code": "MATCH-NESTED", "quantity_sent": 5, "ttn": "20450000000605", "shipping_method": "np", "created_at": "2026-12-05T00:00:00Z"},
+        {"id": 606, "fulfillment_request_id": 9999, "code": "UNRELATED-ID", "quantity_sent": 6, "ttn": "20450000000606", "shipping_method": "np", "created_at": "2026-12-06T00:00:00Z"}
+      ]}
+      JSON
+    stub = HTTP::Server.new do |context|
+      path = context.request.path
+      query = context.request.query || ""
+      calls << {path, query}
+      context.response.content_type = "application/json"
+      if path == "/api/fulfillment_reports"
+        context.response.print(page)
+      else
+        context.response.print(%({"id": 2100, "state": "approved", "request": {"id": 1, "product": {"name_uk": "Patch"}}, "reserved": 4, "printed": 2, "shipped": 1, "created_at": "2026-11-30T10:00:00Z", "updated_at": "2026-11-30T10:00:00Z"}))
+      end
+    end
+    address = stub.bind_tcp("127.0.0.1", 0)
+    spawn { stub.listen unless stub.closed? }
+
+    begin
+      env = {
+        "DRAR_API_URL"      => "http://#{address.address}:#{address.port}",
+        "DRAR_ACCESS_TOKEN" => "some-token",
+      }
+      unrelated = %w[UNRELATED-NULL UNRELATED-MISSING UNRELATED-NESTED UNRELATED-ID]
+      ["text", "json", "markdown"].each do |output_format|
+        calls.clear
+        args = ["fulfillment-requests", "get", "2100"]
+        args << "--format=#{output_format}" unless output_format == "text"
+        code, output, error = run_cli(args, env)
+
+        assert_equal 0, code, output_format
+        assert_empty error, output_format
+        list_call = calls.find { |(path, _)| path == "/api/fulfillment_reports" }
+        refute_nil list_call, output_format
+        assert_equal "2100", URI::Params.parse(list_call.not_nil![1])["fulfillment_request_id"], output_format
+        unrelated.each { |marker| refute_includes output, marker, output_format }
+
+        case output_format
+        when "text"
+          body = section(output, "fulfillment_reports")
+          refute_nil body, "missing fulfillment_reports section:\n#{output}"
+          reports = parse_fulfillment_reports_text(body.not_nil!)
+          assert_equal ["602", "605"], reports.map(&.[:fields]["id"]), output_format
+          assert_includes output, "MATCH-TOP"
+          assert_includes output, "MATCH-NESTED"
+          assert_includes output, "20450000000602"
+        when "json"
+          entries = JSON.parse(output)["fulfillment_reports"].as_a
+          ids = entries.map { |entry| JSON.parse(entry.as_s)["id"].to_s }
+          assert_equal ["602", "605"], ids, output_format
+        when "markdown"
+          lines = output.chomp.split("\n")
+          base_headings = markdown_table_cells(lines[0])
+          summary = markdown_table_cells(lines[2])[base_headings.index("fulfillment_reports").not_nil!]
+          assert_includes summary, "MATCH-TOP"
+          assert_includes summary, "MATCH-NESTED"
+          heading_index = lines.index("## fulfillment_reports")
+          refute_nil heading_index
+          table_lines = lines[(heading_index.not_nil! + 1)..].select(&.starts_with?("|"))
+          assert table_lines.any? { |line| line.includes?("602") && line.includes?("MATCH-TOP") }
+          assert table_lines.any? { |line| line.includes?("605") && line.includes?("MATCH-NESTED") }
+        end
+      end
+    ensure
+      stub.close
+    end
+  end
+
+  def test_get_omits_related_reports_when_fetched_list_is_empty
+    calls = [] of Tuple(String, String)
+    stub = HTTP::Server.new do |context|
+      path = context.request.path
+      query = context.request.query || ""
+      calls << {path, query}
+      context.response.content_type = "application/json"
+      if path == "/api/fulfillment_reports"
+        context.response.print(%({"total_pages":0,"total_count":0,"results":[]}))
+      else
+        context.response.print(%({"id": 2005, "state": "approved", "request": {"id": 1, "product": {"name_uk": "Patch"}}, "reserved": 4, "printed": 2, "shipped": 1, "created_at": "2026-11-30T10:00:00Z", "updated_at": "2026-11-30T10:00:00Z"}))
+      end
+    end
+    address = stub.bind_tcp("127.0.0.1", 0)
+    spawn { stub.listen unless stub.closed? }
+
+    begin
+      env = {
+        "DRAR_API_URL"      => "http://#{address.address}:#{address.port}",
+        "DRAR_ACCESS_TOKEN" => "some-token",
+      }
+      ["text", "json", "markdown"].each do |output_format|
+        calls.clear
+        args = ["fulfillment-requests", "get", "2005"]
+        args << "--format=#{output_format}" unless output_format == "text"
+        code, output, error = run_cli(args, env)
+
+        assert_equal 0, code, output_format
+        assert_empty error, output_format
+        assert_nil section(output, "fulfillment_reports"), output_format
+        refute_includes output, "fulfillment_reports", output_format
+        refute_includes output, "OTHER", output_format
+        if output_format == "json"
+          refute JSON.parse(output).as_h.has_key?("fulfillment_reports")
+        end
+        if output_format == "markdown"
+          refute_includes markdown_table_cells(output.chomp.split("\n").first), "fulfillment_reports"
+        end
+        list_call = calls.find { |(path, _)| path == "/api/fulfillment_reports" }
+        refute_nil list_call, "#{output_format} did not fetch related reports"
+        assert_equal "2005", URI::Params.parse(list_call.not_nil![1])["fulfillment_request_id"]
+      end
+    ensure
+      stub.close
+    end
+  end
+
+  def test_get_treats_embedded_fulfillment_reports_as_authoritative_without_list_call
+    [
+      %("fulfillment_reports": []),
+      %("fulfillment_reports": null),
+    ].each_with_index do |extra, index|
+      with_server do |server|
+        request_id = 2003 + index
+        seed_fulfillment_request_with_request(server, request_id, %({"id": 1, "product": {"name_uk": "Patch"}}), extra)
+        server.fulfillment_report_records.clear
+        server.fulfillment_report_records << JSON.parse(<<-JSON)
+          {"id": #{800 + index}, "fulfillment_request_id": #{request_id}, "code": "UNEXPECTED", "quantity_sent": 1, "created_at": "2026-12-23T15:07:35Z"}
+          JSON
+
+        ["text", "json", "markdown"].each do |output_format|
+          args = ["fulfillment-requests", "get", request_id.to_s]
+          args << "--format=#{output_format}" unless output_format == "text"
+          code, output, error = run_cli(args, api_env(server))
+
+          assert_equal 0, code, extra
+          assert_empty error, extra
+          refute_includes output, "fulfillment_reports", extra
+          refute_includes output, "UNEXPECTED", extra
+        end
+        assert_equal 0, server.calls.count { |call| call.path == "/api/fulfillment_reports" }
+      end
+    end
+  end
+
+  def test_get_omits_malformed_or_empty_embedded_fulfillment_reports_in_all_formats
+    [
+      {"empty-object", %("fulfillment_reports": [{}])},
+      {"null-entry", %("fulfillment_reports": [null])},
+      {"blank-field", %("fulfillment_reports": [{"foo": ""}])},
+    ].each_with_index do |(label, extra), index|
+      with_server do |server|
+        request_id = 2110 + index
+        seed_fulfillment_request_with_request(server, request_id, %({"id": 1, "product": {"name_uk": "Patch"}}), extra)
+
+        ["text", "json", "markdown"].each do |output_format|
+          args = ["fulfillment-requests", "get", request_id.to_s]
+          args << "--format=#{output_format}" unless output_format == "text"
+          code, output, error = run_cli(args, api_env(server))
+
+          assert_equal 0, code, "#{label} #{output_format}"
+          assert_empty error, "#{label} #{output_format}"
+          assert_no_fulfillment_reports_output(output, output_format, "#{label} #{output_format}")
+          assert_includes output, "Patch", "#{label} #{output_format}"
+        end
+      end
+    end
+  end
+
+  def test_get_omits_malformed_or_empty_fetched_fulfillment_reports_in_all_formats
+    calls = [] of Tuple(String, String)
+    page = <<-JSON
+      {"total_pages":1,"total_count":2,"results":[{},{"fulfillment_request":{"id":2120},"code":"","quality":null,"foo":""}]}
+      JSON
+    stub = HTTP::Server.new do |context|
+      path = context.request.path
+      query = context.request.query || ""
+      calls << {path, query}
+      context.response.content_type = "application/json"
+      if path == "/api/fulfillment_reports"
+        context.response.print(page)
+      else
+        context.response.print(%({"id": 2120, "state": "approved", "request": {"id": 1, "product": {"name_uk": "Patch"}}, "reserved": 4, "printed": 2, "shipped": 1, "created_at": "2026-11-30T10:00:00Z", "updated_at": "2026-11-30T10:00:00Z"}))
+      end
+    end
+    address = stub.bind_tcp("127.0.0.1", 0)
+    spawn { stub.listen unless stub.closed? }
+
+    begin
+      env = {
+        "DRAR_API_URL"      => "http://#{address.address}:#{address.port}",
+        "DRAR_ACCESS_TOKEN" => "some-token",
+      }
+      ["text", "json", "markdown"].each do |output_format|
+        args = ["fulfillment-requests", "get", "2120"]
+        args << "--format=#{output_format}" unless output_format == "text"
+        code, output, error = run_cli(args, env)
+
+        assert_equal 0, code, output_format
+        assert_empty error, output_format
+        assert_no_fulfillment_reports_output(output, output_format, output_format)
+        assert_includes output, "Patch", output_format
+      end
+      assert_equal 3, calls.count { |(path, _)| path == "/api/fulfillment_reports" }
+      calls.each do |(path, query)|
+        next unless path == "/api/fulfillment_reports"
+        assert_equal "2120", URI::Params.parse(query)["fulfillment_request_id"]
+      end
+    ensure
+      stub.close
+    end
+  end
+
+  def test_get_plain_and_color_fulfillment_reports_text_are_consistent
+    with_server do |server|
+      request_id = 2007
+      seed_fulfillment_request_with_request(server, request_id, %({"id": 1, "product": {"name_uk": "Patch"}}), %("fulfillment_reports": #{sample_fulfillment_reports_json}))
+
+      code, plain, error = run_cli(["fulfillment-requests", "get", request_id.to_s, "--no-color"], api_env(server))
+      assert_equal 0, code
+      assert_empty error
+      refute_includes plain, "\e["
+
+      code, colored, error = run_cli(["fulfillment-requests", "get", request_id.to_s, "--color"], api_env(server))
+      assert_equal 0, code
+      assert_empty error
+      assert_includes colored, "\e["
+      assert_equal plain, colored.gsub(/\e\[[0-9;]*m/, "")
+      body = section(plain, "fulfillment_reports")
+      refute_nil body
+      reports = parse_fulfillment_reports_text(body.not_nil!)
+      assert_equal 1, reports.size
+      assert_equal "729031", reports.first[:fields]["id"]
+      assert_equal "DA261223150735449", reports.first[:fields]["code"]
+      assert_equal 2, reports.first[:tracking].size
+    end
+  end
+
+  def test_get_reuses_cached_fulfillment_reports_between_runs
+    with_server do |server|
+      request_id = 2006
+      seed_fulfillment_request_with_request(server, request_id, %({"id": 1, "product": {"name_uk": "Patch"}}))
+      server.fulfillment_report_records.clear
+      server.fulfillment_report_records << JSON.parse(<<-JSON)
+        {"id": 820, "fulfillment_request_id": 2006, "code": "DA-CACHED", "quantity_sent": 1, "created_at": "2026-12-23T15:07:35Z"}
+        JSON
+      headers = HTTP::Headers.new
+      headers["Cache-Control"] = "max-age=60"
+      headers["Vary"] = "origin"
+      server.path_headers["/api/fulfillment_reports"] = headers
+
+      2.times do
+        code, output, error = run_cli(["fulfillment-requests", "get", request_id.to_s], api_env(server))
+        assert_equal 0, code
+        assert_empty error
+        assert_includes output, "DA-CACHED"
+        body = section(output, "fulfillment_reports")
+        refute_nil body
+        assert_equal "820", parse_fulfillment_reports_text(body.not_nil!).first.not_nil![:fields]["id"]
+      end
+
+      assert_equal 1, server.calls.count { |call| call.path == "/api/fulfillment_reports" }
+    end
+  end
+
+  def test_get_treats_fulfillment_reports_list_client_errors_as_no_reports
+    [
+      {HTTP::Status::NOT_FOUND, %({"success":false,"error":{"code":"not_found","message":"Not Found"}})},
+      {HTTP::Status::UNPROCESSABLE_ENTITY, %({"success":false,"error":{"code":"invalid","message":"Invalid"}})},
+    ].each_with_index do |(status, failure_body), index|
+      with_server do |server|
+        request_id = 2015 + index
+        seed_fulfillment_request_with_request(server, request_id, %({"id": 1, "product": {"name_uk": "Patch"}}))
+        server.fulfillment_report_records.clear
+        server.fulfillment_report_records << JSON.parse(<<-JSON)
+          {"id": #{830 + index}, "fulfillment_request_id": #{request_id}, "code": "HIDDEN", "quantity_sent": 1, "created_at": "2026-12-23T15:07:35Z"}
+          JSON
+        server.path_failures["/api/fulfillment_reports"] = {status, failure_body}
+
+        code, output, error = run_cli(["fulfillment-requests", "get", request_id.to_s], api_env(server))
+        assert_equal 0, code, status.to_s
+        assert_empty error, status.to_s
+        refute_includes output, "fulfillment_reports", status.to_s
+        refute_includes output, "HIDDEN", status.to_s
+
+        code, output, error = run_cli(["fulfillment-requests", "get", request_id.to_s, "--format=json"], api_env(server))
+        parsed = JSON.parse(output)
+        assert_equal 0, code, status.to_s
+        assert_empty error, status.to_s
+        refute parsed.as_h.has_key?("fulfillment_reports")
+        refute_includes output, "HIDDEN", status.to_s
+        assert_equal 2, server.calls.count { |call| call.path == "/api/fulfillment_reports" }
+      end
+    end
+  end
+
+  def test_get_exits_four_when_fulfillment_reports_list_is_unauthorized
+    with_server do |server|
+      request_id = 2020
+      seed_fulfillment_request_with_request(server, request_id, %({"id": 1, "product": {"name_uk": "Patch"}}))
+      server.fulfillment_report_records.clear
+      server.fulfillment_report_records << JSON.parse(<<-JSON)
+        {"id": 840, "fulfillment_request_id": 2020, "code": "HIDDEN", "quantity_sent": 1, "created_at": "2026-12-23T15:07:35Z"}
+        JSON
+      server.path_failures["/api/fulfillment_reports"] = {HTTP::Status::UNAUTHORIZED, %({"error":"unauthorized"})}
+
+      code, output, error = run_cli(["fulfillment-requests", "get", request_id.to_s], api_env(server))
+
+      assert_equal 4, code
+      assert_empty output
+      assert_includes error, "refused the credentials"
+      assert_includes error, server.api_url
+      assert_includes error, "drarctl auth login"
+      refute_includes error, "the server rejected these values"
+    end
+  end
+
+  def test_get_fails_when_fulfillment_reports_list_returns_500
+    with_server do |server|
+      request_id = 2021
+      seed_fulfillment_request_with_request(server, request_id, %({"id": 1, "product": {"name_uk": "Patch"}}))
+      server.fulfillment_report_records.clear
+      server.fulfillment_report_records << JSON.parse(<<-JSON)
+        {"id": 841, "fulfillment_request_id": 2021, "code": "HIDDEN", "quantity_sent": 1, "created_at": "2026-12-23T15:07:35Z"}
+        JSON
+      server.path_failures["/api/fulfillment_reports"] = {HTTP::Status::INTERNAL_SERVER_ERROR, %({"error":"boom"})}
+
+      code, output, error = run_cli(["fulfillment-requests", "get", request_id.to_s], api_env(server))
+
+      assert_equal 1, code
+      assert_empty output
+      refute_empty error
+      assert_includes error, "boom"
+    end
+  end
+
+  def test_update_cancel_and_archive_include_related_fulfillment_reports
+    [
+      {"update", "accepted"},
+      {"cancel", "accepted"},
+      {"archive", "accepted"},
+    ].each_with_index do |(action, state), index|
+      ["text", "json", "markdown"].each do |output_format|
+        with_server do |server|
+          request_id = 2030 + index
+          seed_fulfillment_request_with_request(server, request_id, %({"id": 1, "product": {"name_uk": "Patch"}}), state: state)
+          server.fulfillment_report_records.clear
+          server.fulfillment_report_records << JSON.parse(<<-JSON)
+            {"id": #{900 + index}, "fulfillment_request": {"id": #{request_id}}, "code": "DA-REL-#{index}", "quality": "perfect", "quantity_sent": 3, "ttn": "2045000000#{index}", "ttn_status": "registered", "shipping_method": "np", "created_at": "2026-12-23T15:07:35Z"}
+            JSON
+          base_args = action == "update" ? ["fulfillment-requests", "update", request_id.to_s, "--reserved=5"] : ["fulfillment-requests", action, request_id.to_s]
+          args = output_format == "text" ? base_args : base_args + ["--format=#{output_format}"]
+
+          code, output, error = run_cli(args, api_env(server))
+          assert_equal 0, code, "#{action} #{output_format}"
+          assert_empty error, "#{action} #{output_format}"
+          report_call = server.calls.find { |call| call.path == "/api/fulfillment_reports" }
+          refute_nil report_call, "#{action} #{output_format}"
+          assert_equal request_id.to_s, URI::Params.parse(report_call.not_nil!.query || "")["fulfillment_request_id"]
+
+          case output_format
+          when "text"
+            body = section(output, "fulfillment_reports")
+            refute_nil body, "#{action} output is missing related reports:\n#{output}"
+            assert body.not_nil!.any?(&.includes?("DA-REL-#{index}")), output
+          when "json"
+            parsed = JSON.parse(output)
+            assert parsed.as_h.has_key?("fulfillment_reports"), "#{action} JSON is missing related reports:\n#{output}"
+            assert_includes output, "DA-REL-#{index}"
+          when "markdown"
+            assert_includes output, "## fulfillment_reports", action
+            assert_includes output, "DA-REL-#{index}", action
+            refute_includes output, %({"id":)
+          end
+        end
+      end
+    end
+  end
+
+  def test_create_omits_related_fulfillment_reports_when_there_are_none
+    with_server do |server|
+      server.fulfillment_report_records.clear
+      base_args = ["fulfillment-requests", "create", "--request-id=1", "--reserved=5"]
+
+      code, output, error = run_cli(base_args, api_env(server))
+      assert_equal 0, code
+      assert_empty error
+      refute_includes output, "fulfillment_reports"
+
+      code, output, error = run_cli(base_args + ["--format=json"], api_env(server))
+      parsed = JSON.parse(output)
+      assert_equal 0, code
+      assert_empty error
+      refute parsed.as_h.has_key?("fulfillment_reports")
+      refute_includes output, "fulfillment_reports"
+
+      code, output, error = run_cli(base_args + ["--format=markdown"], api_env(server))
+      assert_equal 0, code
+      assert_empty error
+      refute_includes output, "fulfillment_reports"
+
+      assert_equal 0, server.calls.count { |call| call.path == "/api/fulfillment_reports" }
     end
   end
 
@@ -2503,15 +3238,13 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
       assert_empty error
       body = section(output, "fulfillment_reports")
       refute_nil body, "missing fulfillment_reports section:\n#{output}"
-      values = {} of String => String
-      body.not_nil!.each do |line|
-        pair = line.strip.split(/\s+/, 2)
-        values[pair[0]] = pair[1]? || ""
-      end
-      assert_equal "2023-11-14T22:13:20Z", values["created_at"]
-      assert_equal "2023-11-14T22:13:21Z", values["tracking_entries.1.created_at"]
-      assert_equal "729031", values["id"]
-      assert_equal "20450000000001", values["tracking_entries.1.number"]
+      reports = parse_fulfillment_reports_text(body.not_nil!)
+      assert_equal 1, reports.size
+      report = reports.first
+      assert_equal "2023-11-14T22:13:20Z", report[:fields]["created_at"]
+      assert_equal "2023-11-14T22:13:21Z", report[:tracking].first["created_at"]
+      assert_equal "729031", report[:fields]["id"]
+      assert_equal "20450000000001", report[:tracking].first["number"]
       refute_includes output, "1700000000"
       refute_includes output, "1700000001"
       refute body.not_nil!.any?(&.includes?("{"))
@@ -2890,6 +3623,7 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
     ]
     cases.each do |flags, field, expected_json|
       with_server do |server|
+        server.fulfillment_report_records.clear
         code, _output, error = run_cli(
           ["fulfillment-requests", "update", "10"] + flags,
           api_env(server),
@@ -2911,6 +3645,7 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
 
   def test_update_sends_only_the_flags_it_was_given
     with_server do |server|
+      server.fulfillment_report_records.clear
       code, output, error = run_cli(
         ["fulfillment-requests", "update", "10", "--reserved=6", "--archived=false"],
         api_env(server),
@@ -2929,6 +3664,7 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
 
   def test_update_sends_all_provided_flags_in_one_put
     with_server do |server|
+      server.fulfillment_report_records.clear
       code, _output, error = run_cli(
         [
           "fulfillment-requests", "update", "10",
@@ -2970,6 +3706,7 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
       "--time-to-print=0" => "time_to_print",
     }.each do |flag, field|
       with_server do |server|
+        server.fulfillment_report_records.clear
         code, _output, error = run_cli(
           ["fulfillment-requests", "update", "10", flag],
           api_env(server),
@@ -2993,15 +3730,21 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
 
       assert_equal 0, code
       assert_empty error
-      assert_equal ["PUT"], server.calls.map(&.method)
-      assert_equal "/api/fulfillment_requests/10", server.calls.last.path
+      assert_equal "PUT", server.calls.first.method
+      assert_equal "/api/fulfillment_requests/10", server.calls.first.path
+      report_call = server.calls.find { |call| call.path == "/api/fulfillment_reports" }
+      refute_nil report_call
+      assert_equal "10", URI::Params.parse(report_call.not_nil!.query || "")["fulfillment_request_id"]
       labels = output.lines.first(11).map(&.split(/\s+/, 2).first)
       assert_equal %w[id state request product variant options reserved printed shipped created_at updated_at], labels
       assert_equal "options     Тип: Стандарт", output.lines[5]
       assert_equal "reserved    6", output.lines[6]
       assert_equal "printed     5", output.lines[7]
-      assert_equal "quality_check", output.lines[11]?.try(&.chomp)
-      assert_equal "  passed", output.lines[12]?.try(&.chomp)
+      assert_equal "fulfillment_reports", output.lines[11]?.try(&.chomp)
+      body = section(output, "fulfillment_reports")
+      refute_nil body
+      assert body.not_nil!.any?(&.includes?("20450000000000")), "missing related report:\n#{output}"
+      assert_equal ["  passed"], section(output, "quality_check")
       refute_includes output, "quality_check_passed"
 
       get_code, get_output, get_error = run_cli(
@@ -3024,7 +3767,7 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
       assert_equal 0, code
       assert_empty error
       parsed = JSON.parse(output)
-      assert_equal %w[id state request product variant options reserved printed shipped created_at updated_at quality_check_passed], parsed.as_h.keys
+      assert_equal %w[id state request product variant options reserved printed shipped created_at updated_at fulfillment_reports quality_check_passed], parsed.as_h.keys
       assert_equal "10", parsed["id"].as_s
       assert_equal "approved", parsed["state"].as_s
       assert_equal "1", parsed["request"].as_s
@@ -3036,6 +3779,8 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
       assert_equal "1", parsed["shipped"].as_s
       assert_equal "2026-11-30T10:00:00Z", parsed["created_at"].as_s
       assert_equal server.fulfillment_request_records.first["updated_at"].as_s, parsed["updated_at"].as_s
+      assert_equal 1, parsed["fulfillment_reports"].as_a.size
+      assert_equal 20, JSON.parse(parsed["fulfillment_reports"].as_a.first.as_s)["id"].as_i
       assert_equal "true", parsed["quality_check_passed"].as_s
 
       get_code, get_output, get_error = run_cli(
@@ -3058,13 +3803,15 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
       assert_equal 0, code
       assert_empty error
       lines = output.chomp.split("\n")
-      headings = lines[0].split('|')[1...-1].map(&.strip)
-      cells = lines[2].split('|')[1...-1].map(&.strip)
-      assert_equal 3, lines.size
+      headings = markdown_table_cells(lines[0])
+      cells = markdown_table_cells(lines[2])
       assert_includes output, "reserved | printed | shipped"
       assert_includes output, "|        6 |       5 |       1 |"
       assert_equal "quality_check_passed", headings.last
+      assert_includes headings, "fulfillment_reports"
       assert_equal "true", cells[headings.index("quality_check_passed").not_nil!]
+      assert_includes output, "## fulfillment_reports"
+      assert_includes output, "20450000000000"
 
       get_code, get_output, get_error = run_cli(
         ["fulfillment-requests", "get", "10", "--format=markdown"],
@@ -3215,6 +3962,7 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
     }.each do |flag, field|
       ["0", "1", "2147483647"].each do |value|
         with_server do |server|
+          server.fulfillment_report_records.clear
           code, _output, error = run_cli(
             ["fulfillment-requests", "update", "10", "--#{flag}=#{value}"],
             api_env(server),
@@ -3245,6 +3993,7 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
   def test_update_accepts_positive_printer_model_ids_up_to_int64
     ["1", "10", "9223372036854775807"].each do |value|
       with_server do |server|
+        server.fulfillment_report_records.clear
         code, _output, error = run_cli(
           ["fulfillment-requests", "update", "10", "--printer-model-id=#{value}"],
           api_env(server),
@@ -3298,6 +4047,7 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
 
   def test_update_accepts_a_quality_check_comment_of_2000_characters
     with_server do |server|
+      server.fulfillment_report_records.clear
       comment = "a" * 2000
       code, _output, error = run_cli(
         ["fulfillment-requests", "update", "10", "--quality-check-comment=#{comment}"],
@@ -3429,6 +4179,7 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
 
   def test_update_of_a_cancelled_fulfillment_request_applies_only_archived
     with_server do |server|
+      server.fulfillment_report_records.clear
       server.fulfillment_request_records.clear
       server.fulfillment_request_records << JSON.parse(%({"id": 10, "state": "cancelled", "request": {"id": 1}, "archived": false, "reserved": 4, "printed": 2, "shipped": 1, "created_at": "2026-11-30T10:00:00Z", "updated_at": "2026-11-30T10:00:00Z"}))
 
@@ -4111,6 +4862,7 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
       {["--archived=false"], %({"archived":false}), false},
     ].each do |flags, expected_body, archived|
       with_server do |server|
+        server.fulfillment_report_records.clear
         seed_cancelable_fulfillment_request(server)
         code, _output, error = run_cli(
           ["fulfillment-requests", "cancel", "10"] + flags,
@@ -4137,13 +4889,17 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
 
       assert_equal 0, code
       assert_empty error
-      assert_equal ["POST"], server.calls.map(&.method)
-      assert_equal "/api/fulfillment_requests/10/cancel", server.calls.last.path
-      labels = output.lines.map(&.split(/\s+/, 2).first)
+      assert_equal "POST", server.calls.first.method
+      assert_equal "/api/fulfillment_requests/10/cancel", server.calls.first.path
+      report_call = server.calls.find { |call| call.path == "/api/fulfillment_reports" }
+      refute_nil report_call
+      assert_equal "10", URI::Params.parse(report_call.not_nil!.query || "")["fulfillment_request_id"]
+      flat_lines = output.lines.first(11)
+      labels = flat_lines.map(&.split(/\s+/, 2).first)
       assert_equal %w[id state request product variant options reserved printed shipped created_at updated_at], labels
       refute_includes labels, "archived"
       fields = {} of String => String
-      output.each_line do |line|
+      flat_lines.each do |line|
         label, value = line.chomp.split(/\s+/, 2)
         fields[label] = value.strip
       end
@@ -4152,6 +4908,10 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
       assert_equal "1", fields["reserved"]
       assert_equal "1", fields["printed"]
       assert_equal "1", fields["shipped"]
+      assert_equal "fulfillment_reports", output.lines[11].chomp
+      body = section(output, "fulfillment_reports")
+      refute_nil body
+      assert body.not_nil!.any?(&.includes?("20450000000000")), "missing related report:\n#{output}"
       refute_includes output, "archived"
 
       get_code, get_output, get_error = run_cli(
@@ -4175,7 +4935,7 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
 
       assert_equal 0, code
       assert_empty error
-      assert_equal %w[id state request product variant options reserved printed shipped created_at updated_at], parsed.as_h.keys
+      assert_equal %w[id state request product variant options reserved printed shipped created_at updated_at fulfillment_reports], parsed.as_h.keys
       refute parsed.as_h.has_key?("archived")
       assert_equal "10", parsed["id"].as_s
       assert_equal "cancelled", parsed["state"].as_s
@@ -4189,6 +4949,7 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
       assert_equal "2026-11-30T10:00:00Z", parsed["created_at"].as_s
       assert_equal server.fulfillment_request_records.first["updated_at"].as_s, parsed["updated_at"].as_s
       refute_equal "2026-11-30T10:00:00Z", parsed["updated_at"].as_s
+      assert_equal 20, JSON.parse(parsed["fulfillment_reports"].as_a.first.as_s)["id"].as_i
 
       get_code, get_output, get_error = run_cli(
         ["fulfillment-requests", "get", "10", "--format=json"],
@@ -4202,6 +4963,7 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
 
   def test_cancel_in_json_omits_the_variant_when_the_request_has_none
     with_server do |server|
+      server.fulfillment_report_records.clear
       server.fulfillment_request_records.clear
       server.fulfillment_request_records << JSON.parse(%({"id": 10, "state": "application", "request": {"id": 1, "product": {"name": "Patch"}}, "reserved": 5, "printed": 3, "shipped": 0, "created_at": "2026-11-30T10:00:00Z", "updated_at": "2026-11-30T10:00:00Z"}))
       code, output, error = run_cli(
@@ -4234,18 +4996,21 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
 
       assert_equal 0, code
       assert_empty error
-      assert_equal 3, lines.size
       header_cells = lines[0].split("|").map(&.strip).reject(&.empty?)
-      assert_equal %w[id state request product variant options reserved printed shipped created_at updated_at], header_cells
+      assert_equal %w[id state request product variant options reserved printed shipped created_at updated_at fulfillment_reports], header_cells
       refute_includes lines[0], "archived"
       assert lines[1].starts_with?("| ---")
       row_cells = lines[2].split("|").map(&.strip).reject(&.empty?)
-      assert_equal 11, row_cells.size
+      assert_equal 12, row_cells.size
       assert_equal %w[10 cancelled 1 Tourniquet], row_cells[0, 4]
       assert_equal "MEGA (Тип: Стандарт)", row_cells[4]
       assert_equal "Тип: Стандарт", row_cells[5]
       assert_equal %w[1 1 1 2026-11-30T10:00:00Z], row_cells[6, 4]
       assert_equal server.fulfillment_request_records.first["updated_at"].as_s, row_cells[10]
+      refute_includes row_cells[11], "{"
+      assert_includes row_cells[11], "20"
+      assert_includes output, "## fulfillment_reports"
+      assert_includes output, "20450000000000"
 
       get_code, get_output, get_error = run_cli(
         ["fulfillment-requests", "get", "10", "--format=markdown"],
@@ -4434,17 +5199,20 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
 
       assert_equal 0, code
       assert_empty error
-      assert_equal 1, server.calls.size
-      call = server.calls.last
-      assert_equal "PUT", call.method
+      assert_equal "PUT", server.calls.first.method
+      call = server.calls.first
       assert_equal "/api/fulfillment_requests/10", call.path
       assert_equal "Bearer fake-access-token", call.headers["Authorization"]?
       assert_equal %({"archived":true}), call.body
+      report_call = server.calls.find { |candidate| candidate.path == "/api/fulfillment_reports" }
+      refute_nil report_call
+      assert_equal "10", URI::Params.parse(report_call.not_nil!.query || "")["fulfillment_request_id"]
+      assert_equal 2, server.calls.size
 
       lines = output.lines
       assert_equal(
         %w[id state request product variant options reserved printed shipped created_at updated_at],
-        lines.map(&.split(/\s+/, 2).first),
+        lines.first(11).map(&.split(/\s+/, 2).first),
       )
       assert_equal "id          10", lines[0]
       assert_equal "state       cancelled", lines[1]
@@ -4457,6 +5225,10 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
       assert_equal "shipped     1", lines[8]
       assert_equal "created_at  2026-11-30T10:00:00Z", lines[9]
       assert lines[10].starts_with?("updated_at  ")
+      assert_equal "fulfillment_reports", lines[11].chomp
+      body = section(output, "fulfillment_reports")
+      refute_nil body
+      assert body.not_nil!.any?(&.includes?("20450000000000")), "missing related report:\n#{output}"
       refute_includes output, "nested-secret"
       refute_includes output, "top-level-secret"
       refute_includes output, "archived"
@@ -4480,10 +5252,10 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
 
       assert_equal 0, code
       assert_empty error
-      assert_equal 1, server.calls.size
+      assert_equal 2, server.calls.size
       parsed = JSON.parse(output)
       assert_equal(
-        %w[id state request product variant options reserved printed shipped created_at updated_at],
+        %w[id state request product variant options reserved printed shipped created_at updated_at fulfillment_reports],
         parsed.as_h.keys,
       )
       assert_equal "10", parsed["id"].as_s
@@ -4497,6 +5269,7 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
       assert_equal "1", parsed["shipped"].as_s
       assert_equal "2026-11-30T10:00:00Z", parsed["created_at"].as_s
       Time.parse_rfc3339(parsed["updated_at"].as_s)
+      assert_equal 20, JSON.parse(parsed["fulfillment_reports"].as_a.first.as_s)["id"].as_i
       refute_includes output, "nested-secret"
       refute_includes output, "top-level-secret"
       refute_includes output, "product_variant"
@@ -4521,17 +5294,20 @@ class CLICommandsFulfillmentRequestsTest < Minitest::Test
 
       assert_equal 0, code
       assert_empty error
-      assert_equal 1, server.calls.size
-      assert_equal 3, lines.size
+      assert_equal 2, server.calls.size
       assert_includes lines[0], "| id "
       assert_includes lines[0], "| state "
       assert_includes lines[0], "| variant "
       assert_includes lines[0], "| options "
+      assert_includes lines[0], "| fulfillment_reports "
       refute_includes lines[0], "archived"
       assert_includes lines[2], "| 10  | cancelled |"
       assert_includes lines[2], "| Tourniquet | MEGA (Тип: Стандарт) |"
       assert_includes lines[2], "| Тип: Стандарт |"
       assert_includes lines[2], "|        1 |       1 |       1 |"
+      assert_includes output, "## fulfillment_reports"
+      assert_includes output, "20450000000000"
+      refute_includes output, %({"id":)
       refute_includes output, "nested-secret"
 
       get_code, get_output, get_error = run_cli(

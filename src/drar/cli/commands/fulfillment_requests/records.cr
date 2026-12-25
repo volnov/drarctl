@@ -12,7 +12,11 @@ module Drar
       # Curator source fields kept on the record for JSON and markdown.
       CURATOR_KEYS = %w[curators_contact_info curator curator_id contact user]
 
-      def record(json : JSON::Any, print_specs : Array(JSON::Any) = [] of JSON::Any) : Record
+      def record(
+        json : JSON::Any,
+        print_specs : Array(JSON::Any) = [] of JSON::Any,
+        reports : Array(JSON::Any)? = nil,
+      ) : Record
         json = Fields.unwrap(json)
         request = Fields.node(json, "request")
         record = Record{
@@ -36,7 +40,11 @@ module Drar
         add_curator_fields(record, request)
         RequestDetails.add_description_fields(record, request)
         RequestDetails.add_instruction_fields(record, request)
-        RequestDetails.add_fulfillment_reports_field(record, json)
+        if reports
+          RequestDetails.add_fulfillment_reports_field(record, reports)
+        else
+          RequestDetails.add_fulfillment_reports_field(record, json)
+        end
         RequestDetails.add_quality_check_field(record, json, request)
         record
       end
@@ -53,7 +61,8 @@ module Drar
         data = Fields.unwrap(json)
         request = Fields.node(data, "request")
         print_specs = print_specs_for(client, request)
-        curated = FulfillmentRequestRecords.record(data, print_specs)
+        reports = RequestDetails.curate_fulfillment_reports(related_reports(client, data))
+        curated = FulfillmentRequestRecords.record(data, print_specs, reports)
         if stl_files = RequestDetails.stl_files_field(print_specs)
           curated["stl_files"] = stl_files
         end
@@ -68,12 +77,77 @@ module Drar
           RequestDetails.print_print_specs(output, print_specs, color)
           RequestDetails.print_stl_files(output, print_specs, color)
           CuratorContacts.print_section(output, request, color)
-          reports = data.as_h?.try { |hash| hash["fulfillment_reports"]? }
           RequestDetails.print_fulfillment_reports(output, reports, color)
           RequestDetails.print_quality_check(output, data, request, color, show_passed: true)
+        elsif formatter.is_a?(MarkdownFormatter)
+          markdown = curated.dup
+          if reports.empty?
+            markdown.delete("fulfillment_reports")
+          else
+            markdown["fulfillment_reports"] = RequestDetails.fulfillment_report_summaries(reports)
+          end
+          formatter.single output, markdown
+          RequestDetails.print_markdown_fulfillment_reports(output, reports, formatter) unless reports.empty?
         else
           formatter.single output, curated
         end
+      end
+
+      # The reports embedded in the fulfillment request, or the related ones
+      # from the reports list when the detail payload leaves the field out.
+      private def related_reports(client : Client, data : JSON::Any) : Array(JSON::Any)
+        hash = data.as_h?
+        return [] of JSON::Any unless hash
+
+        if hash.has_key?("fulfillment_reports")
+          return hash["fulfillment_reports"]?.try(&.as_a?) || [] of JSON::Any
+        end
+
+        id = Fields.text_field(data, "id")
+        return [] of JSON::Any unless id
+
+        fetch_related_reports(client, id)
+      end
+
+      private def fetch_related_reports(client : Client, id : String) : Array(JSON::Any)
+        records = [] of JSON::Any
+        page_number = 1
+
+        loop do
+          page = client.fulfillment_reports(
+            page: page_number,
+            per_page: Drar::MAX_PAGE_SIZE,
+            filters: {"fulfillment_request_id" => id},
+          )
+          records.concat(page.records)
+          break if page.records.empty?
+          break if page.records.size < Drar::MAX_PAGE_SIZE
+          break if page.total_pages > 0 && page_number >= page.total_pages
+          break if page.total_count > 0 && records.size >= page.total_count
+
+          page_number += 1
+        end
+
+        records.select { |record| related_report?(record, id) }
+      rescue ex : UnauthorizedError
+        raise ex
+      rescue ClientError
+        [] of JSON::Any
+      end
+
+      # Whether *record* belongs to the fulfillment request *id* through its
+      # top-level id or nested reference.
+      private def related_report?(record : JSON::Any, id : String) : Bool
+        if request_id = Fields.text_field(record, "fulfillment_request_id")
+          return request_id == id
+        end
+        nested = Fields.node(record, "fulfillment_request")
+        if nested
+          nested_id = Fields.text_field(nested, "id")
+          return nested_id == id if nested_id
+        end
+
+        false
       end
 
       private def print_specs_for(client : Client, request : JSON::Any?) : Array(JSON::Any)

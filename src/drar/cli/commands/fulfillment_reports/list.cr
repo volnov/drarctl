@@ -13,6 +13,7 @@ module Drar
       def examples : Array(String)
         [
           "drarctl fulfillment-reports list",
+          "drarctl fulfillment-reports list --fulfillment-request-id=10",
           "drarctl fulfillment-reports list --day-start=2024-01-01 --day-finish=2024-01-31",
           "drarctl fulfillment-reports list --query=TTN123",
         ]
@@ -37,12 +38,23 @@ module Drar
         setup_output parser, flags
         setup_search parser, flags
         setup_dates parser, flags
+        flags.on parser, "--fulfillment-request-id=ID", "Related fulfillment request id"
       end
 
       def records_for(options : Options) : Array(Record)
         filters = filters(options)
-        records = fetch_pages(options) do |page, per_page|
-          options.client.fulfillment_reports(page, per_page, filters)
+        request_id = fulfillment_request_id(options)
+        records = if request_id
+                    filtered_reports(options, filters, request_id)
+                  else
+                    fetch_pages(options) do |page, per_page|
+                      options.client.fulfillment_reports(page, per_page, filters)
+                    end
+                  end
+
+        if request_id
+          remember_total(records.size)
+          records = records.first(page_size(options))
         end
 
         records.map do |json|
@@ -66,8 +78,39 @@ module Drar
         # `day_end` (the name the API's own specs pass). Send both so the
         # filter keeps working whichever name the API settles on.
         add_dates filters, options, day_finish: true
+        add filters, "fulfillment_request_id", fulfillment_request_id(options)
 
         filters
+      end
+
+      private def fulfillment_request_id(options : Options) : String?
+        optional_id(options, "fulfillment-request-id").try(&.to_s)
+      end
+
+      private def filtered_reports(
+        options : Options,
+        filters : Hash(String, String),
+        id : String,
+      ) : Array(JSON::Any)
+        records = fetch_pages(options, all: true) do |page, per_page|
+          options.client.fulfillment_reports(page, per_page, filters)
+        end
+        records.select { |json| related_report?(json, id) }
+      end
+
+      # Whether *json* belongs to the fulfillment request *id* through its
+      # top-level id or nested reference.
+      private def related_report?(json : JSON::Any, id : String) : Bool
+        if request_id = Fields.text_field(json, "fulfillment_request_id")
+          return request_id == id
+        end
+        nested = Fields.node(json, "fulfillment_request")
+        if nested
+          nested_id = Fields.text_field(nested, "id")
+          return nested_id == id if nested_id
+        end
+
+        false
       end
     end
 
